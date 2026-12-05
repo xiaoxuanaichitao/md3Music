@@ -5707,6 +5707,14 @@ class _AmStyleFullPlayerState extends State<AmStyleFullPlayer>
                 // 宫格组合容器：上行 MV/专辑/歌手/曲谱（一行四格），分割线，
                 // 下行 均衡器/音效/定时关闭/播放速度（原 ListTile 收进行内）。
                 // 与标准版 full_player 同款。
+                // 恢复应用内音量调节滑块（支持三态：应用音量 / USB 独占 / Direct PCM 锁定，与播放与输出面板同步）
+                const Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 4,
+                  ),
+                  child: PlayerVolumeBar(amStyle: false),
+                ),
                 Container(
                   margin: const EdgeInsets.symmetric(
                     horizontal: 16,

@@ -5097,6 +5097,14 @@ class _FullPlayerState extends State<FullPlayer>
                 // 下行 均衡器/音效/定时关闭。同一 MenuActionCell 样式。
                 // 音量与投屏**不在这里**：它们连同音质一起收进了顶栏「播放与输出」面板
                 // （单一入口，免得两处状态各说一套）。
+                // 恢复应用内音量调节滑块（支持三态：应用音量 / USB 独占 / Direct PCM 锁定，与播放与输出面板同步）
+                const Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 4,
+                  ),
+                  child: PlayerVolumeBar(amStyle: false),
+                ),
                 Container(
                   margin: const EdgeInsets.symmetric(
                     horizontal: 16,

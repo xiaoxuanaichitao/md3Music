@@ -128,6 +128,8 @@ class ThemeProvider extends ChangeNotifier {
   Color? _backgroundSeedColor;
   // 强调排版（M3E Emphasized Typography）：默认开启，关闭后回退常规字重
   bool _emphasizedTypography = true;
+  // MD3E 表现力组件样式（胶囊按钮/新版弹层/开关主题）：默认关闭，保留经典风格
+  bool _md3eComponentTheme = false;
 
   ThemeMode get themeMode => _themeMode;
   bool get useDynamicColor => _useDynamicColor;
@@ -183,6 +185,7 @@ class ThemeProvider extends ChangeNotifier {
   double get textShadowBlur => _textShadowBlur;
   Color? get backgroundSeedColor => _backgroundSeedColor;
   bool get emphasizedTypographyEnabled => _emphasizedTypography;
+  bool get md3eComponentThemeEnabled => _md3eComponentTheme;
 
   /// 文字阴影是否实际生效：开关本身开启 **且** 已启用自定义背景图片。
   /// 未启用背景图时纯色主题自带足够对比度，阴影只会让文字发虚，故不生效。
@@ -261,6 +264,7 @@ class ThemeProvider extends ChangeNotifier {
     _loadBackgroundImage();
     _loadAmPlayerBlur();
     _loadEmphasizedTypography();
+    _loadMd3eComponentTheme();
     _loadColorSchemeVariant();
   }
 
@@ -273,6 +277,7 @@ class ThemeProvider extends ChangeNotifier {
       _loadCustomTextColor(), _loadArtistPhotoBackground(),
       _loadLyricDoubleTapToJump(), _loadBackgroundImage(),
       _loadAmPlayerBlur(), _loadEmphasizedTypography(),
+      _loadMd3eComponentTheme(),
       _loadColorSchemeVariant(),
     ]);
   }
@@ -545,6 +550,21 @@ class ThemeProvider extends ChangeNotifier {
     _emphasizedTypography = enabled;
     notifyListeners();
     await SettingsRepository().setEmphasizedTypographyEnabled(enabled);
+  }
+
+  /// 加载「MD3E 表现力组件样式」开关（默认关闭，保留经典 MD3 风格）。
+  Future<void> _loadMd3eComponentTheme() async {
+    _md3eComponentTheme =
+        await SettingsRepository().getMd3eComponentThemeEnabled();
+    notifyListeners();
+  }
+
+  /// 切换「MD3E 表现力组件样式」开关并持久化。
+  Future<void> setMd3eComponentThemeEnabled(bool enabled) async {
+    if (_md3eComponentTheme == enabled) return;
+    _md3eComponentTheme = enabled;
+    notifyListeners();
+    await SettingsRepository().setMd3eComponentThemeEnabled(enabled);
   }
 
   /// MD3E 配色风格（`DynamicSchemeVariant`）。

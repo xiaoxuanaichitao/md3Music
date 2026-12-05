@@ -701,29 +701,17 @@ class _PersonalFmSectionState extends State<PersonalFmSection> {
     );
   }
 
-  /// 律动线：长在右栏的缝里，靠负偏移贯穿到卡片左右两边，不留边距。
-  ///
-  /// [Stack] 不裁剪，越出的那段落在封面所在的层之下。[IgnorePointer] 让手势穿过去。
+  /// 律动线：位于右栏歌曲信息与底排操作之间，不横穿左侧封面图。
   Widget _buildWaveBand(ColorScheme cs, bool isPlaying) {
     return SizedBox(
       height: _kWaveBandHeight,
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          Positioned(
-            left: -(_kPanelPadding + _kCoverSize + _kCoverGap),
-            right: -_kPanelPadding,
-            top: 0,
-            height: _kWaveBandHeight,
-            child: IgnorePointer(
-              child: WavyPlaybackLine(
-                isPlaying: isPlaying,
-                color: isPlaying ? cs.primary : cs.outlineVariant,
-                height: _kWaveBandHeight,
-              ),
-            ),
-          ),
-        ],
+      width: double.infinity,
+      child: IgnorePointer(
+        child: WavyPlaybackLine(
+          isPlaying: isPlaying,
+          color: isPlaying ? cs.primary : cs.outlineVariant,
+          height: _kWaveBandHeight,
+        ),
       ),
     );
   }

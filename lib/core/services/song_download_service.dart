@@ -1148,7 +1148,7 @@ class _BatchSongPickerDialogState extends State<_BatchSongPickerDialog> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(20, 18, 12, 8),
+              padding: const EdgeInsets.fromLTRB(20, 18, 12, 10),
               child: Row(
                 children: [
                   Expanded(
@@ -1161,16 +1161,20 @@ class _BatchSongPickerDialogState extends State<_BatchSongPickerDialog> {
                             fontWeight: FontWeight.bold,
                           ),
                         ),
-                        if (widget.playlistTitle != null &&
-                            widget.playlistTitle!.isNotEmpty)
-                          Text(
-                            widget.playlistTitle!,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: textTheme.bodySmall?.copyWith(
-                              color: colorScheme.onSurfaceVariant,
-                            ),
+                        const SizedBox(height: 2),
+                        Text(
+                          [
+                            if (widget.playlistTitle != null &&
+                                widget.playlistTitle!.isNotEmpty)
+                              widget.playlistTitle!,
+                            '已选 ${_selectedIndices.length} / ${widget.songs.length} 首',
+                          ].join(' · '),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: textTheme.bodySmall?.copyWith(
+                            color: colorScheme.onSurfaceVariant,
                           ),
+                        ),
                       ],
                     ),
                   ),
@@ -1229,34 +1233,23 @@ class _BatchSongPickerDialogState extends State<_BatchSongPickerDialog> {
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
               child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                mainAxisAlignment: MainAxisAlignment.end,
                 children: [
-                  Text(
-                    '已选 ${_selectedIndices.length} / ${widget.songs.length} 首',
-                    style: textTheme.bodySmall?.copyWith(
-                      color: colorScheme.onSurfaceVariant,
-                    ),
+                  TextButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: const Text('取消'),
                   ),
-                  Row(
-                    children: [
-                      TextButton(
-                        onPressed: () => Navigator.of(context).pop(),
-                        child: const Text('取消'),
-                      ),
-                      const SizedBox(width: 8),
-                      FilledButton(
-                        onPressed: _selectedIndices.isEmpty
-                            ? null
-                            : () {
-                                final ordered = _selectedIndices.toList()
-                                  ..sort();
-                                Navigator.of(context).pop(
-                                  [for (final i in ordered) widget.songs[i]],
-                                );
-                              },
-                        child: const Text('下一步：选音质'),
-                      ),
-                    ],
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: _selectedIndices.isEmpty
+                        ? null
+                        : () {
+                            final ordered = _selectedIndices.toList()..sort();
+                            Navigator.of(context).pop(
+                              [for (final i in ordered) widget.songs[i]],
+                            );
+                          },
+                    child: const Text('下一步：选音质'),
                   ),
                 ],
               ),

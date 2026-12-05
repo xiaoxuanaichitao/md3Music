@@ -527,6 +527,19 @@ class SettingsRepository {
     await prefs.setBool(_keyEmphasizedTypography, value);
   }
 
+  /// 「MD3E 表现力组件样式」开关（默认关闭，保留经典 MD3 组件风格）。
+  static const String _keyMd3eComponentTheme = 'md3e_component_theme';
+
+  Future<bool> getMd3eComponentThemeEnabled() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_keyMd3eComponentTheme) ?? false;
+  }
+
+  Future<void> setMd3eComponentThemeEnabled(bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_keyMd3eComponentTheme, value);
+  }
+
   /// MD3E 配色风格（`dynamicSchemeVariant`），以枚举下标持久化。
   ///
   /// 默认 0 = `tonalSpot`，与 MD3E 改造前的观感逐值一致；变体由用户 opt-in。

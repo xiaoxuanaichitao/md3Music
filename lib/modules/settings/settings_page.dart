@@ -4165,6 +4165,16 @@ class _SettingsPageState extends State<SettingsPage>
             context.read<ThemeProvider>().setEmphasizedTypographyEnabled(v);
           },
         ),
+        // 「MD3E 表现力组件样式」开关（默认关闭）：保留经典按钮/弹窗风格，按需开启新版 MD3E 组件样式。
+        // search: MD3E 表现力 组件 样式 胶囊 按钮 经典
+        AppSwitchTile(
+          title: const Text('MD3E 表现力组件样式'),
+          subtitle: const Text('开启后按钮与弹层切换为新版胶囊圆角风格，关闭保留经典样式'),
+          value: themeProvider.md3eComponentThemeEnabled,
+          onChanged: (v) {
+            context.read<ThemeProvider>().setMd3eComponentThemeEnabled(v);
+          },
+        ),
         // 「显示大小」滑块单独抽成 StatefulWidget：拖动中的中间值只重建这一小块。
         // 若放在设置页里用 setState 承接，每个 drag update 都会重建整页三千余行的
         // 元素树，滑块自身的手势识别器可能被连带重建 → 拖动中途"断触"、

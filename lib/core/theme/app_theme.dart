@@ -207,6 +207,7 @@ class AppTheme {
         NavigationDestinationLabelBehavior.alwaysHide,
     bool predictiveBack = false,
     DynamicSchemeVariant schemeVariant = defaultSchemeVariant,
+    bool md3eComponents = false,
   }) {
     var colorScheme = ColorScheme.fromSeed(
       seedColor: seedColor,
@@ -226,6 +227,7 @@ class AppTheme {
       emphasized: emphasized,
       labelBehavior: labelBehavior,
       predictiveBack: predictiveBack,
+      md3eComponents: md3eComponents,
     );
   }
 
@@ -247,6 +249,7 @@ class AppTheme {
         NavigationDestinationLabelBehavior.alwaysHide,
     bool predictiveBack = false,
     DynamicSchemeVariant schemeVariant = defaultSchemeVariant,
+    bool md3eComponents = false,
   }) {
     var colorScheme = ColorScheme.fromSeed(
       seedColor: seedColor,
@@ -279,6 +282,7 @@ class AppTheme {
       emphasized: emphasized,
       labelBehavior: labelBehavior,
       predictiveBack: predictiveBack,
+      md3eComponents: md3eComponents,
     );
   }
 
@@ -290,6 +294,7 @@ class AppTheme {
     NavigationDestinationLabelBehavior labelBehavior =
         NavigationDestinationLabelBehavior.alwaysHide,
     bool predictiveBack = false,
+    bool md3eComponents = false,
   }) {
     final isLight = brightness == Brightness.light;
 
@@ -468,273 +473,263 @@ class AppTheme {
         color: colorScheme.outlineVariant,
         thickness: 1,
       ),
-      // ===================== MD3E 组件主题（批次 2）=====================
-      //
-      // 目的：把散落在各页面的「组件默认外观」收口到主题层，页面不再各自
-      // 手写 shape/色，全站一致性由一处保证。**只设 shape / color / textStyle
-      // 三类字段，绝不设 minimumSize / padding / constraints / visualDensity**
-      // —— 那些是布局尺寸，各页面有紧凑与 TV 10-foot 两套取值，主题一接管就会
-      // 顶坏既有布局（尤其 TV）。这条是本区块的硬约束。
-      //
-      // 形状语汇对齐 MD3E「形状多样性」：按钮走全圆角（StadiumBorder，M3E
-      // 按钮即胶囊），图标钮走圆角方（AppRadius.md），弹层/菜单走
-      // AppRadius.xl（28），与既有 bottomSheetTheme 的 28 同心。
-      //
-      // 克制项：封面仍为 6dp 圆角矩形（AppRadius.cover，用户明确偏好），
-      // 本区块不碰任何封面相关组件。
-
-      // ── 按钮族（仓内 131 Filled / 140 Text / 20 Outlined / 171 IconButton）──
-      // 形状取 StadiumBorder，与 M3E 按钮规范一致；四族共用同一圆角语汇，
-      // 避免「胶囊按钮旁边站着直角按钮」。
-      filledButtonTheme: const FilledButtonThemeData(
-        style: ButtonStyle(shape: WidgetStatePropertyAll(StadiumBorder())),
-      ),
-      textButtonTheme: const TextButtonThemeData(
-        style: ButtonStyle(shape: WidgetStatePropertyAll(StadiumBorder())),
-      ),
-      outlinedButtonTheme: const OutlinedButtonThemeData(
-        style: ButtonStyle(shape: WidgetStatePropertyAll(StadiumBorder())),
-      ),
-      // 图标钮：正圆（CircleBorder）。不用圆角矩形——顶栏/播放页的图标钮在
-      // 观感上要么是胶囊要么是圆，圆角方会读成「没对齐的小方块」。
-      // 与按钮族的 StadiumBorder 同属圆润语汇，视觉上互相自洽。
-      iconButtonTheme: const IconButtonThemeData(
-        style: ButtonStyle(
-          shape: WidgetStatePropertyAll(CircleBorder()),
-        ),
-      ),
-
-      // ── 弹层族 ──
-      // 对话框：28dp 圆角 + surfaceContainerHigh，与 bottomSheet 的 28 同心。
-      // 不设 titleTextStyle/contentTextStyle：仓内 dialog 各自带文案样式，
-      // 主题强塞会覆盖掉字号偏好（受「显示大小」与自定义字体影响）。
-      dialogTheme: DialogThemeData(
-        backgroundColor: colorScheme.surfaceContainerHigh,
-        surfaceTintColor: colorScheme.surfaceTint,
-        elevation: isLight ? 3 : 6,
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(AppRadius.xl)),
-        ),
-        // 遮罩统一压暗：弹层在壁纸/玻璃背景上仍要有明确层级。
-        barrierColor: Colors.black54,
-      ),
-      // 弹出菜单：与对话框同一 28dp 语汇；条目文字显式带 fontFamily，
-      // 否则自定义字体下菜单文字不跟随（与 chipTheme 同一个坑）。
-      popupMenuTheme: PopupMenuThemeData(
-        color: colorScheme.surfaceContainerHigh,
-        surfaceTintColor: colorScheme.surfaceTint,
-        elevation: isLight ? 3 : 6,
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(AppRadius.lg)),
-        ),
-        textStyle: _buildTextStyle(
-          colorScheme.onSurface,
-          14,
-          FontWeight.w400,
-          fontFamily: fontFamily,
-        ),
-        labelTextStyle: WidgetStatePropertyAll(
-          _buildTextStyle(
-            colorScheme.onSurfaceVariant,
-            12,
-            FontWeight.w500,
-            fontFamily: fontFamily,
-          ),
-        ),
-      ),
-
-      // ── 选择族 ──
-      // Switch：只给轨道/滑块取色，不设 materialTapTargetSize 与 padding
-      // （那是尺寸，见区块头硬约束）。
-      switchTheme: SwitchThemeData(
-        thumbColor: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.disabled)) {
-            return colorScheme.onSurface.withValues(alpha: 0.38);
-          }
-          if (states.contains(WidgetState.selected)) {
-            return colorScheme.onPrimary;
-          }
-          return colorScheme.outline;
-        }),
-        trackColor: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.disabled)) {
-            return colorScheme.surfaceContainerHighest;
-          }
-          if (states.contains(WidgetState.selected)) {
-            return colorScheme.primary;
-          }
-          return colorScheme.surfaceContainerHighest;
-        }),
-        trackOutlineColor: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.selected)) return Colors.transparent;
-          return colorScheme.outline;
-        }),
-      ),
-      checkboxTheme: CheckboxThemeData(
-        fillColor: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.disabled)) {
-            return colorScheme.onSurface.withValues(alpha: 0.38);
-          }
-          if (states.contains(WidgetState.selected)) {
-            return colorScheme.primary;
-          }
-          return Colors.transparent;
-        }),
-        checkColor: const WidgetStatePropertyAll(Colors.white),
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(AppRadius.xs)),
-        ),
-      ),
-      radioTheme: RadioThemeData(
-        fillColor: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.disabled)) {
-            return colorScheme.onSurface.withValues(alpha: 0.38);
-          }
-          if (states.contains(WidgetState.selected)) {
-            return colorScheme.primary;
-          }
-          return colorScheme.onSurfaceVariant;
-        }),
-      ),
-      // 分段按钮：MD3E 的形态是「圆角芯片串」，两端大圆角、中间小圆角由
-      // 组件自身处理；这里只给整体形状与取色，不改尺寸。
-      segmentedButtonTheme: SegmentedButtonThemeData(
-        style: ButtonStyle(
-          shape: const WidgetStatePropertyAll(StadiumBorder()),
-          backgroundColor: WidgetStateProperty.resolveWith((states) {
-            if (states.contains(WidgetState.selected)) {
-              return colorScheme.secondaryContainer;
-            }
-            return colorScheme.surfaceContainerHighest;
-          }),
-          foregroundColor: WidgetStateProperty.resolveWith((states) {
-            if (states.contains(WidgetState.selected)) {
-              return colorScheme.onSecondaryContainer;
-            }
-            return colorScheme.onSurfaceVariant;
-          }),
-        ),
-      ),
-
-      // ── 导航族 ──
-      // TabBar：指示器改胶囊（MD3E 语汇），文字色与字体显式声明。
-      // 只影响未显式传 indicator 的 TabBar —— 播放页标签条与玻璃 TabBar
-      // 都自带 indicator，它们不受影响（验收须重点看这两处）。
-      tabBarTheme: TabBarThemeData(
-        indicatorSize: TabBarIndicatorSize.label,
-        indicatorColor: colorScheme.primary,
-        dividerColor: colorScheme.outlineVariant,
-        labelColor: colorScheme.primary,
-        unselectedLabelColor: colorScheme.onSurfaceVariant,
-        labelStyle: _buildTextStyle(
-          colorScheme.primary,
-          14,
-          FontWeight.w600,
-          fontFamily: fontFamily,
-        ),
-        unselectedLabelStyle: _buildTextStyle(
-          colorScheme.onSurfaceVariant,
-          14,
-          FontWeight.w500,
-          fontFamily: fontFamily,
-        ),
-      ),
-
-      // ── 搜索族 ──
-      // SearchBar：全圆角（M3 SearchBar 规范），填充 surfaceContainerHigh。
-      // 不设 padding/constraints —— 搜索页显式传了自己的高度与内衬，
-      // 主题若设尺寸会与之打架（search_page.dart 的 _buildSearchField）。
-      searchBarTheme: SearchBarThemeData(
-        backgroundColor: WidgetStatePropertyAll(
-          colorScheme.surfaceContainerHigh,
-        ),
-        surfaceTintColor: WidgetStatePropertyAll(colorScheme.surfaceTint),
-        elevation: const WidgetStatePropertyAll(0),
-        shape: const WidgetStatePropertyAll(StadiumBorder()),
-        textStyle: WidgetStatePropertyAll(
-          _buildTextStyle(
-            colorScheme.onSurface,
-            16,
-            FontWeight.w400,
-            fontFamily: fontFamily,
-          ),
-        ),
-        hintStyle: WidgetStatePropertyAll(
-          _buildTextStyle(
-            colorScheme.onSurfaceVariant,
-            16,
-            FontWeight.w400,
-            fontFamily: fontFamily,
-          ),
-        ),
-      ),
-
-      // ── 反馈族 ──
-      // SnackBar：仓内禁用 SnackBar 通知（走原生 Toast），但第三方/系统路径
-      // 仍可能弹，配色对齐主题以免出现「一块反色空条」。
-      snackBarTheme: SnackBarThemeData(
-        backgroundColor: colorScheme.inverseSurface,
-        contentTextStyle: _buildTextStyle(
-          colorScheme.onInverseSurface,
-          14,
-          FontWeight.w400,
-          fontFamily: fontFamily,
-        ),
-        actionTextColor: colorScheme.inversePrimary,
-        behavior: SnackBarBehavior.floating,
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(AppRadius.sm)),
-        ),
-      ),
-      tooltipTheme: TooltipThemeData(
-        decoration: BoxDecoration(
-          color: colorScheme.inverseSurface,
-          borderRadius: AppRadius.smAll,
-        ),
-        textStyle: _buildTextStyle(
-          colorScheme.onInverseSurface,
-          12,
-          FontWeight.w400,
-          fontFamily: fontFamily,
-        ),
-        waitDuration: const Duration(milliseconds: 500),
-      ),
-      badgeTheme: BadgeThemeData(
-        backgroundColor: colorScheme.error,
-        textColor: colorScheme.onError,
-        textStyle: _buildTextStyle(
-          colorScheme.onError,
-          11,
-          FontWeight.w600,
-          fontFamily: fontFamily,
-        ),
-      ),
-
-      // ── 低频但补齐即零成本 ──
-      expansionTileTheme: ExpansionTileThemeData(
-        iconColor: colorScheme.primary,
-        collapsedIconColor: colorScheme.onSurfaceVariant,
-        textColor: colorScheme.onSurface,
-        collapsedTextColor: colorScheme.onSurface,
-      ),
-      toggleButtonsTheme: ToggleButtonsThemeData(
-        color: colorScheme.onSurfaceVariant,
-        selectedColor: colorScheme.onSecondaryContainer,
-        fillColor: colorScheme.secondaryContainer,
-        borderRadius: AppRadius.smAll,
-        borderColor: colorScheme.outlineVariant,
-        selectedBorderColor: colorScheme.outline,
-      ),
-      textSelectionTheme: TextSelectionThemeData(
-        cursorColor: colorScheme.primary,
-        selectionColor: colorScheme.primary.withValues(alpha: 0.3),
-        selectionHandleColor: colorScheme.primary,
-      ),
-      bottomAppBarTheme: BottomAppBarThemeData(
-        color: colorScheme.surfaceContainer,
-        surfaceTintColor: colorScheme.surfaceTint,
-        elevation: 0,
-      ),
+      // ===================== MD3E 组件主题（按开关 opt-in，默认保留经典风格）=====================
+      filledButtonTheme: md3eComponents
+          ? const FilledButtonThemeData(
+              style: ButtonStyle(shape: WidgetStatePropertyAll(StadiumBorder())),
+            )
+          : null,
+      textButtonTheme: md3eComponents
+          ? const TextButtonThemeData(
+              style: ButtonStyle(shape: WidgetStatePropertyAll(StadiumBorder())),
+            )
+          : null,
+      outlinedButtonTheme: md3eComponents
+          ? const OutlinedButtonThemeData(
+              style: ButtonStyle(shape: WidgetStatePropertyAll(StadiumBorder())),
+            )
+          : null,
+      iconButtonTheme: md3eComponents
+          ? const IconButtonThemeData(
+              style: ButtonStyle(
+                shape: WidgetStatePropertyAll(CircleBorder()),
+              ),
+            )
+          : null,
+      dialogTheme: md3eComponents
+          ? DialogThemeData(
+              backgroundColor: colorScheme.surfaceContainerHigh,
+              surfaceTintColor: colorScheme.surfaceTint,
+              elevation: isLight ? 3 : 6,
+              shape: const RoundedRectangleBorder(
+                borderRadius: BorderRadius.all(Radius.circular(AppRadius.xl)),
+              ),
+              barrierColor: Colors.black54,
+            )
+          : null,
+      popupMenuTheme: md3eComponents
+          ? PopupMenuThemeData(
+              color: colorScheme.surfaceContainerHigh,
+              surfaceTintColor: colorScheme.surfaceTint,
+              elevation: isLight ? 3 : 6,
+              shape: const RoundedRectangleBorder(
+                borderRadius: BorderRadius.all(Radius.circular(AppRadius.lg)),
+              ),
+              textStyle: _buildTextStyle(
+                colorScheme.onSurface,
+                14,
+                FontWeight.w400,
+                fontFamily: fontFamily,
+              ),
+              labelTextStyle: WidgetStatePropertyAll(
+                _buildTextStyle(
+                  colorScheme.onSurfaceVariant,
+                  12,
+                  FontWeight.w500,
+                  fontFamily: fontFamily,
+                ),
+              ),
+            )
+          : null,
+      switchTheme: md3eComponents
+          ? SwitchThemeData(
+              thumbColor: WidgetStateProperty.resolveWith((states) {
+                if (states.contains(WidgetState.disabled)) {
+                  return colorScheme.onSurface.withValues(alpha: 0.38);
+                }
+                if (states.contains(WidgetState.selected)) {
+                  return colorScheme.onPrimary;
+                }
+                return colorScheme.outline;
+              }),
+              trackColor: WidgetStateProperty.resolveWith((states) {
+                if (states.contains(WidgetState.disabled)) {
+                  return colorScheme.surfaceContainerHighest;
+                }
+                if (states.contains(WidgetState.selected)) {
+                  return colorScheme.primary;
+                }
+                return colorScheme.surfaceContainerHighest;
+              }),
+              trackOutlineColor: WidgetStateProperty.resolveWith((states) {
+                if (states.contains(WidgetState.selected)) {
+                  return Colors.transparent;
+                }
+                return colorScheme.outline;
+              }),
+            )
+          : null,
+      checkboxTheme: md3eComponents
+          ? CheckboxThemeData(
+              fillColor: WidgetStateProperty.resolveWith((states) {
+                if (states.contains(WidgetState.disabled)) {
+                  return colorScheme.onSurface.withValues(alpha: 0.38);
+                }
+                if (states.contains(WidgetState.selected)) {
+                  return colorScheme.primary;
+                }
+                return Colors.transparent;
+              }),
+              checkColor: const WidgetStatePropertyAll(Colors.white),
+              shape: const RoundedRectangleBorder(
+                borderRadius: BorderRadius.all(Radius.circular(AppRadius.xs)),
+              ),
+            )
+          : null,
+      radioTheme: md3eComponents
+          ? RadioThemeData(
+              fillColor: WidgetStateProperty.resolveWith((states) {
+                if (states.contains(WidgetState.disabled)) {
+                  return colorScheme.onSurface.withValues(alpha: 0.38);
+                }
+                if (states.contains(WidgetState.selected)) {
+                  return colorScheme.primary;
+                }
+                return colorScheme.onSurfaceVariant;
+              }),
+            )
+          : null,
+      segmentedButtonTheme: md3eComponents
+          ? SegmentedButtonThemeData(
+              style: ButtonStyle(
+                shape: const WidgetStatePropertyAll(StadiumBorder()),
+                backgroundColor: WidgetStateProperty.resolveWith((states) {
+                  if (states.contains(WidgetState.selected)) {
+                    return colorScheme.secondaryContainer;
+                  }
+                  return colorScheme.surfaceContainerHighest;
+                }),
+                foregroundColor: WidgetStateProperty.resolveWith((states) {
+                  if (states.contains(WidgetState.selected)) {
+                    return colorScheme.onSecondaryContainer;
+                  }
+                  return colorScheme.onSurfaceVariant;
+                }),
+              ),
+            )
+          : null,
+      tabBarTheme: md3eComponents
+          ? TabBarThemeData(
+              indicatorSize: TabBarIndicatorSize.label,
+              indicatorColor: colorScheme.primary,
+              dividerColor: colorScheme.outlineVariant,
+              labelColor: colorScheme.primary,
+              unselectedLabelColor: colorScheme.onSurfaceVariant,
+              labelStyle: _buildTextStyle(
+                colorScheme.primary,
+                14,
+                FontWeight.w600,
+                fontFamily: fontFamily,
+              ),
+              unselectedLabelStyle: _buildTextStyle(
+                colorScheme.onSurfaceVariant,
+                14,
+                FontWeight.w500,
+                fontFamily: fontFamily,
+              ),
+            )
+          : null,
+      searchBarTheme: md3eComponents
+          ? SearchBarThemeData(
+              backgroundColor: WidgetStatePropertyAll(
+                colorScheme.surfaceContainerHigh,
+              ),
+              surfaceTintColor: WidgetStatePropertyAll(colorScheme.surfaceTint),
+              elevation: const WidgetStatePropertyAll(0),
+              shape: const WidgetStatePropertyAll(StadiumBorder()),
+              textStyle: WidgetStatePropertyAll(
+                _buildTextStyle(
+                  colorScheme.onSurface,
+                  16,
+                  FontWeight.w400,
+                  fontFamily: fontFamily,
+                ),
+              ),
+              hintStyle: WidgetStatePropertyAll(
+                _buildTextStyle(
+                  colorScheme.onSurfaceVariant,
+                  16,
+                  FontWeight.w400,
+                  fontFamily: fontFamily,
+                ),
+              ),
+            )
+          : null,
+      snackBarTheme: md3eComponents
+          ? SnackBarThemeData(
+              backgroundColor: colorScheme.inverseSurface,
+              contentTextStyle: _buildTextStyle(
+                colorScheme.onInverseSurface,
+                14,
+                FontWeight.w400,
+                fontFamily: fontFamily,
+              ),
+              actionTextColor: colorScheme.inversePrimary,
+              behavior: SnackBarBehavior.floating,
+              shape: const RoundedRectangleBorder(
+                borderRadius: BorderRadius.all(Radius.circular(AppRadius.sm)),
+              ),
+            )
+          : null,
+      tooltipTheme: md3eComponents
+          ? TooltipThemeData(
+              decoration: BoxDecoration(
+                color: colorScheme.inverseSurface,
+                borderRadius: AppRadius.smAll,
+              ),
+              textStyle: _buildTextStyle(
+                colorScheme.onInverseSurface,
+                12,
+                FontWeight.w400,
+                fontFamily: fontFamily,
+              ),
+              waitDuration: const Duration(milliseconds: 500),
+            )
+          : null,
+      badgeTheme: md3eComponents
+          ? BadgeThemeData(
+              backgroundColor: colorScheme.error,
+              textColor: colorScheme.onError,
+              textStyle: _buildTextStyle(
+                colorScheme.onError,
+                11,
+                FontWeight.w600,
+                fontFamily: fontFamily,
+              ),
+            )
+          : null,
+      expansionTileTheme: md3eComponents
+          ? ExpansionTileThemeData(
+              iconColor: colorScheme.primary,
+              collapsedIconColor: colorScheme.onSurfaceVariant,
+              textColor: colorScheme.onSurface,
+              collapsedTextColor: colorScheme.onSurface,
+            )
+          : null,
+      toggleButtonsTheme: md3eComponents
+          ? ToggleButtonsThemeData(
+              color: colorScheme.onSurfaceVariant,
+              selectedColor: colorScheme.onSecondaryContainer,
+              fillColor: colorScheme.secondaryContainer,
+              borderRadius: AppRadius.smAll,
+              borderColor: colorScheme.outlineVariant,
+              selectedBorderColor: colorScheme.outline,
+            )
+          : null,
+      textSelectionTheme: md3eComponents
+          ? TextSelectionThemeData(
+              cursorColor: colorScheme.primary,
+              selectionColor: colorScheme.primary.withValues(alpha: 0.3),
+              selectionHandleColor: colorScheme.primary,
+            )
+          : null,
+      bottomAppBarTheme: md3eComponents
+          ? BottomAppBarThemeData(
+              color: colorScheme.surfaceContainer,
+              surfaceTintColor: colorScheme.surfaceTint,
+              elevation: 0,
+            )
+          : null,
       // 显式把 fontFamily 注入 textTheme：发现页"每日推荐"标题、搜索页"搜索历史"/"热门搜索"标题
       // 都用 Theme.of(context).textTheme.titleLarge/titleMedium，必须显式 apply 才能跟随自定义字体
       textTheme: _buildTextTheme(
