@@ -17,6 +17,8 @@ import '../../services/kugou_api/comment_sort.dart';
 import '../../widgets/comment_composer.dart';
 import '../../widgets/comment_image_grid.dart';
 import '../../widgets/comment_image_viewer.dart';
+import '../../widgets/glass/glass_dialog.dart';
+import '../../widgets/glass/glass_sheet.dart';
 import '../../widgets/keyboard_expand_sheet.dart';
 import '../../widgets/md3_pull_to_refresh.dart';
 import '../login/login_page.dart';
@@ -34,7 +36,7 @@ import 'comment_sort_filter_bar.dart';
 /// 使用 [DraggableScrollableSheet] 可拖拽调整高度，顶部为标题栏（歌名 + 关闭按钮），
 /// 内容区为 [CommentsView]。
 void showSongCommentsSheet(BuildContext context, Song song) {
-  showModalBottomSheet(
+  showGlassModalSheet(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
@@ -49,15 +51,8 @@ void showSongCommentsSheet(BuildContext context, Song song) {
       maxChildSize: 1.0,
       builder: (innerCtx, scrollController) => Column(
         children: [
-          Container(
-            width: 32,
-            height: 4,
-            margin: const EdgeInsets.only(top: 12, bottom: 8),
-            decoration: BoxDecoration(
-              color: Theme.of(innerCtx).colorScheme.outline,
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
+          // 把手由玻璃 pane 提供（showGlassModalSheet 顶部），这里不再自绘，
+          // 否则出现两个把手。标题行直接顶上（给 pane 把手留出视觉间距）。
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             child: Row(
@@ -77,7 +72,6 @@ void showSongCommentsSheet(BuildContext context, Song song) {
               ],
             ),
           ),
-          const Divider(height: 1),
           Expanded(
             child: CommentsView(
               songHash: song.id,
@@ -129,6 +123,10 @@ class CommentsView extends StatefulWidget {
   /// 封面 URL（保留参数兼容性，不再用于智能反色）。
   final String? artworkUri;
 
+  /// 当前歌曲（可选）。云盘歌曲（`isCloud`，songHash 为云盘文件 hash）
+  /// 传入后可解析匹配记忆，把生效 hash 改写为官方曲库 hash，评论才能定位。
+  final Song? song;
+
   /// 是否为 AM 风格播放器。true 时使用白色文字方案，false 时跟随主题色。
   final bool isAmStyle;
 
@@ -152,6 +150,7 @@ class CommentsView extends StatefulWidget {
     required this.songHash,
     this.albumAudioId,
     this.artworkUri,
+    this.song,
     this.isAmStyle = false,
     this.scrollController,
     this.showComposer = true,
@@ -171,6 +170,11 @@ class _CommentsViewState extends State<CommentsView> {
   bool _isLoading = false;
   bool _isLoadingMore = false;
   String? _error;
+
+  /// 首轮加载（/comment/music + 「最热」两轮请求）是否全部结束。
+  /// 未结束前不判「暂无评论」空态：最热接口可能稍后才带回评论，
+  /// 先判空会闪现「暂无评论」再被评论顶掉（全屏播放器首次加载）。
+  bool _initialDone = false;
 
   /// 评论区 id，「最热」接口必需，只能从 /comment/music 的响应里取。
   String _childrenId = '';
@@ -265,27 +269,34 @@ class _CommentsViewState extends State<CommentsView> {
   /// 避免多个收起操作并发时滚动互相干扰。
   int _collapseScrollSeq = 0;
 
-  // ---- 本地歌曲匹配解析 ----
-  // 本地歌曲的 songHash 是 `local_<路径>`，不是在线 hash，直接拉评论必然
-  // 查不到。命中匹配记忆后改用在线 hash/albumAudioId/artworkUri 拉取。
+  // ---- 本地/云盘歌曲匹配解析 ----
+  // 本地歌曲的 songHash 是 `local_<路径>`，云盘歌曲的 songHash 是云盘文件
+  // hash，都不是官方曲库 hash，直接拉评论必然查不到。命中匹配记忆后改用
+  // 在线 hash/albumAudioId/artworkUri 拉取。
   String? _resolvedHash;
   String? _resolvedAlbumAudioId;
 
-  /// 实际用于拉取/发送评论的 hash（本地未匹配时仍是原始 local_ 值）。
+  /// 实际用于拉取/发送评论的 hash（本地/云盘未匹配时仍是原始值）。
   String get _effectiveHash => _resolvedHash ?? widget.songHash;
 
   String? get _effectiveAlbumAudioId =>
       _resolvedAlbumAudioId ?? widget.albumAudioId;
 
-  /// 本地歌曲是否未匹配在线歌曲（空态提示文案用）。
+  /// 本地/云盘歌曲是否未匹配在线歌曲（空态提示文案用）。
   bool get _isUnmatchedLocal =>
-      widget.songHash.startsWith('local_') && _resolvedHash == null;
+      (widget.songHash.startsWith('local_') ||
+          (widget.song?.isCloud ?? false)) &&
+      _resolvedHash == null;
 
-  /// 在 initState / songHash 变化时解析：本地歌曲查匹配记忆，改写生效身份。
+  /// 在 initState / songHash 变化时解析：本地/云盘歌曲查匹配记忆，改写生效身份。
   void _resolveLocalMatch() {
     _resolvedHash = null;
     _resolvedAlbumAudioId = null;
-    if (!widget.songHash.startsWith('local_')) return;
+    // 本地歌曲（songHash 带 local_ 前缀）或云盘歌曲（widget.song.isCloud）
+    // 都可能持有匹配记忆；纯在线歌曲跳过
+    final isLocal = widget.songHash.startsWith('local_');
+    final isCloud = widget.song?.isCloud ?? false;
+    if (!isLocal && !isCloud) return;
     // 用可空读取：测试等无 Provider 环境下静默跳过，保持原行为
     final matchProvider = context.read<SongMatchProvider?>();
     if (matchProvider == null) return;
@@ -335,6 +346,7 @@ class _CommentsViewState extends State<CommentsView> {
       _hotComments.clear();
       _expandedContents.clear();
       _floorStates.clear();
+      _initialDone = false;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _fetchComments();
       });
@@ -349,12 +361,17 @@ class _CommentsViewState extends State<CommentsView> {
   }
 
   Future<void> _fetchComments({bool silent = false}) async {
-    if (_effectiveHash.isEmpty) return;
+    if (_effectiveHash.isEmpty) {
+      // 退化输入(空 hash):不会发起请求,首轮直接结束,按空态渲染而非永久转圈。
+      if (mounted) setState(() => _initialDone = true);
+      return;
+    }
 
     if (!silent) {
       setState(() {
         _isLoading = true;
         _error = null;
+        _initialDone = false;
       });
     }
 
@@ -372,6 +389,10 @@ class _CommentsViewState extends State<CommentsView> {
     // 以及「最热」接口必需的评论区 id。
     _childrenId = result?.childrenId ?? '';
 
+    // 不会再有「最热」请求（失败或无 childrenId）：首轮加载到此结束，
+    // 允许「暂无评论」空态判定。
+    final bool noHotRequest = result == null || _childrenId.isEmpty;
+
     if (mounted) {
       setState(() {
         _isLoading = false;
@@ -385,19 +406,25 @@ class _CommentsViewState extends State<CommentsView> {
           _hotComments = result.hotComments;
         }
         _error = result == null ? kugouProvider.error : kugouProvider.error;
+        if (noHotRequest) _initialDone = true;
       });
     }
-    if (result == null || _childrenId.isEmpty) return;
+    if (noHotRequest) return;
 
-    // 「最热」主列表独立拉取：两个数据源各自缓存，切换排序零请求零等待
+    // 「最热」主列表独立拉取：两个数据源各自缓存，切换排序零请求零等待。
+    // 两轮都回来才结束首轮加载（_initialDone）：否则空态会在最热接口
+    // 返回前闪现「暂无评论」。
     final hot = await KugouApiClient().getToplikedComments(_childrenId, page: 1);
-    if (mounted && hot != null) {
+    if (mounted) {
       setState(() {
-        _toplikedList
-          ..clear()
-          ..addAll(sortCommentsByHotness(hot.comments));
-        _toplikedPage = 1;
-        _toplikedHasMore = hot.comments.length >= 20;
+        if (hot != null) {
+          _toplikedList
+            ..clear()
+            ..addAll(sortCommentsByHotness(hot.comments));
+          _toplikedPage = 1;
+          _toplikedHasMore = hot.comments.length >= 20;
+        }
+        _initialDone = true;
       });
     }
   }
@@ -634,16 +661,12 @@ class _CommentsViewState extends State<CommentsView> {
 
   /// 未登录时引导登录（与 channel_page 的既有交互保持一致）。
   Future<void> _promptLogin() async {
-    final go = await showDialog<bool>(
+    final go = await showGlassConfirmDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('请先登录'),
-        content: const Text('发表评论需要登录账号，是否前往登录？'),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('取消')),
-          TextButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('去登录')),
-        ],
-      ),
+      title: '请先登录',
+      content: '发表评论需要登录账号，是否前往登录？',
+      confirmText: '去登录',
+      filled: false,
     );
     if (go != true || !mounted) return;
     await Navigator.of(context,
@@ -674,24 +697,13 @@ class _CommentsViewState extends State<CommentsView> {
     );
     if (args == null) return;
 
-    final errorColor = Theme.of(context).colorScheme.error;
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showGlassConfirmDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('删除评论'),
-        content: const Text('删除后无法恢复，确定要删除这条评论吗？'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
-          ),
-          TextButton(
-            style: TextButton.styleFrom(foregroundColor: errorColor),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('删除'),
-          ),
-        ],
-      ),
+      title: '删除评论',
+      content: '删除后无法恢复，确定要删除这条评论吗？',
+      confirmText: '删除',
+      destructive: true,
+      filled: false,
     );
     if (confirmed != true || !mounted) return;
 
@@ -878,7 +890,10 @@ class _CommentsViewState extends State<CommentsView> {
         ? primaryTextColor
         : Theme.of(context).colorScheme.primary;
 
-    if (_isLoading) {
+    // 首轮加载未结束且列表为空时继续显示 loading：「最热」接口可能稍后
+    // 才带回评论，此时判空会闪现「暂无评论」。
+    if (_isLoading ||
+        (!_initialDone && _activeList.isEmpty && _hotComments.isEmpty)) {
       return Center(child: M3ELoadingIndicator(color: indicatorColor));
     }
 

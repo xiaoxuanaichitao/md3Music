@@ -7,6 +7,7 @@ import '../../../core/build_flags.dart';
 import '../../../core/remote/remote_slider.dart';
 import '../../../core/services/custom_font_loader.dart';
 import '../../../core/utils/app_toast.dart';
+import '../../glass/glass_sheet.dart';
 import 'lyric_preferences.dart';
 import '../../lyric_color_setting_tile.dart';
 
@@ -57,14 +58,14 @@ class LyricPreferencesPanel extends StatelessWidget {
               // （上下左右全部调值），D-pad 落上去焦点无法移出；触屏原样。
               kTvBuild
                   ? RemoteSlider(
-                      min: LyricPreferences.minFontSize,
-                      max: LyricPreferences.maxFontSize,
+                      min: LyricPreferences.minFontSizeForCurrentPlatform,
+                      max: LyricPreferences.maxFontSizeForCurrentPlatform,
                       value: prefs.fontSize,
                       onChanged: prefs.setFontSize,
                     )
                   : M3ESlider(
-                      min: LyricPreferences.minFontSize,
-                      max: LyricPreferences.maxFontSize,
+                      min: LyricPreferences.minFontSizeForCurrentPlatform,
+                      max: LyricPreferences.maxFontSizeForCurrentPlatform,
                       value: prefs.fontSize,
                       onChanged: prefs.setFontSize,
                     ),
@@ -74,19 +75,19 @@ class LyricPreferencesPanel extends StatelessWidget {
               // tv: 同上（P-C 滑杆替换）
               kTvBuild
                   ? RemoteSlider(
-                      min: LyricPreferences.minFontWeight.toDouble(),
-                      max: LyricPreferences.maxFontWeight.toDouble(),
-                      divisions: ((LyricPreferences.maxFontWeight -
-                              LyricPreferences.minFontWeight) ~/
+                      min: LyricPreferences.minFontWeightForCurrentPlatform.toDouble(),
+                      max: LyricPreferences.maxFontWeightForCurrentPlatform.toDouble(),
+                      divisions: ((LyricPreferences.maxFontWeightForCurrentPlatform -
+                              LyricPreferences.minFontWeightForCurrentPlatform) ~/
                           100),
                       value: prefs.fontWeightValue.toDouble(),
                       onChanged: (v) => prefs.setFontWeight(v.round()),
                     )
                   : M3ESlider(
-                      min: LyricPreferences.minFontWeight.toDouble(),
-                      max: LyricPreferences.maxFontWeight.toDouble(),
-                      divisions: ((LyricPreferences.maxFontWeight -
-                              LyricPreferences.minFontWeight) ~/
+                      min: LyricPreferences.minFontWeightForCurrentPlatform.toDouble(),
+                      max: LyricPreferences.maxFontWeightForCurrentPlatform.toDouble(),
+                      divisions: ((LyricPreferences.maxFontWeightForCurrentPlatform -
+                              LyricPreferences.minFontWeightForCurrentPlatform) ~/
                           100),
                       value: prefs.fontWeightValue.toDouble(),
                       onChanged: (v) => prefs.setFontWeight(v.round()),
@@ -97,20 +98,20 @@ class LyricPreferencesPanel extends StatelessWidget {
               // tv: 同上（P-C 滑杆替换）
               kTvBuild
                   ? RemoteSlider(
-                      min: LyricPreferences.minLineSpacing,
-                      max: LyricPreferences.maxLineSpacing,
-                      divisions: ((LyricPreferences.maxLineSpacing -
-                                  LyricPreferences.minLineSpacing) *
+                      min: LyricPreferences.minLineSpacingForCurrentPlatform,
+                      max: LyricPreferences.maxLineSpacingForCurrentPlatform,
+                      divisions: ((LyricPreferences.maxLineSpacingForCurrentPlatform -
+                                  LyricPreferences.minLineSpacingForCurrentPlatform) *
                               10)
                           .round(),
                       value: prefs.lineSpacing,
                       onChanged: prefs.setLineSpacing,
                     )
                   : M3ESlider(
-                      min: LyricPreferences.minLineSpacing,
-                      max: LyricPreferences.maxLineSpacing,
-                      divisions: ((LyricPreferences.maxLineSpacing -
-                                  LyricPreferences.minLineSpacing) *
+                      min: LyricPreferences.minLineSpacingForCurrentPlatform,
+                      max: LyricPreferences.maxLineSpacingForCurrentPlatform,
+                      divisions: ((LyricPreferences.maxLineSpacingForCurrentPlatform -
+                                  LyricPreferences.minLineSpacingForCurrentPlatform) *
                               10)
                           .round(),
                       value: prefs.lineSpacing,
@@ -170,8 +171,8 @@ class LyricPreferencesPanel extends StatelessWidget {
     switch (source) {
       case LyricFontSource.system:
       case LyricFontSource.bundled: // 已废弃（内置 SimHei 已移除），等同 system
-        // Windows 的 system 档走便携包内置思源黑体（见 LyricLayout.fontFamily）。
-        return Platform.isWindows ? '默认（思源黑体）' : '系统默认（手机字体优先）';
+        // Windows 的 system 档走便携包内置 MD3MusicSans 字体（见 LyricLayout.fontFamily）。
+        return Platform.isWindows ? '默认（内置 MD3MusicSans）' : '系统默认（手机字体优先）';
       case LyricFontSource.custom:
         return '自定义字体';
     }
@@ -179,7 +180,7 @@ class LyricPreferencesPanel extends StatelessWidget {
 
   /// 弹出歌词字体来源选择面板（与全局字体选择解耦）。
   void _showFontSourceSheet(BuildContext context, LyricPreferences prefs) {
-    showM3EModalBottomSheet(
+    showGlassM3EModalSheet(
       context: context,
       showDragHandle: true,
       builder: (ctx) {
@@ -205,10 +206,10 @@ class LyricPreferencesPanel extends StatelessWidget {
                       : Icons.radio_button_unchecked,
                   color: Theme.of(ctx).colorScheme.primary,
                 ),
-                title: Text(Platform.isWindows ? '默认（思源黑体）' : '系统默认'),
+                title: Text(Platform.isWindows ? '默认（内置 MD3MusicSans）' : '系统默认'),
                 subtitle: Text(
                   Platform.isWindows
-                      ? '使用应用内置的思源黑体（推荐）'
+                      ? '使用应用内置的 MD3MusicSans 字体（推荐）'
                       : '使用手机系统字体（推荐）',
                 ),
                 onTap: () async {
@@ -263,7 +264,7 @@ class LyricPreferencesPanel extends StatelessWidget {
     await prefs.setFontSource(LyricFontSource.custom);
     if (!context.mounted) return;
     // 判据必须是 customFontLoaded：Windows 的 system 档 effectiveFontFamily 也非
-    // null（内置思源黑体），用它判断会把「回落到默认字体」误报成「自定义已生效」。
+    // null（内置 MD3MusicSans 字体），用它判断会把「回落到默认字体」误报成「自定义已生效」。
     final loaded = prefs.customFontLoaded;
     showToast(
       loaded ? '已应用自定义字体到歌词' : '字体加载失败，已降级为$_defaultFontName',
@@ -273,5 +274,5 @@ class LyricPreferencesPanel extends StatelessWidget {
 
   /// 「系统默认」档实际使用的字体名（用于降级提示）。
   String get _defaultFontName =>
-      Platform.isWindows ? '内置思源黑体' : '系统字体';
+      Platform.isWindows ? '内置 MD3MusicSans 字体' : '系统字体';
 }

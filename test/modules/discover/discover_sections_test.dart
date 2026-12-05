@@ -28,10 +28,16 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
-  test('默认五区块全部可见，新歌与新碟相邻；与 Tab 配置隔离', () async {
+  test('默认五个区块全显示，顺序为 FM/每日/新歌/新碟/刷歌；与 Tab 配置隔离', () async {
     final config = await DiscoverSectionConfig.load();
     expect(config.visible, DiscoverSection.values);
-    expect(config.order.last, DiscoverSection.newAlbums);
+    expect(config.order, [
+      DiscoverSection.personalFm,
+      DiscoverSection.daily,
+      DiscoverSection.newSongs,
+      DiscoverSection.newAlbums,
+      DiscoverSection.homeDiscover,
+    ]);
     await config.toggle(DiscoverSection.newSongs).save();
     final restored = await DiscoverSectionConfig.load();
     expect(restored.hidden, {DiscoverSection.newSongs});
@@ -43,21 +49,21 @@ void main() {
     expect(discoverSectionManagerSheetHeight(300), 255);
   });
 
-  test('发现页新碟预览可显示八张，其它紧凑专辑网格仍默认为六张', () {
+  test('发现页新碟预览显示四张，其它紧凑专辑网格仍默认为六张', () {
     const albums = <Album>[];
     final discoverPreview = CompactAlbumGrid(
-      albums: albums, onTap: (_) {}, regionKey: 'discover-preview', maxItems: 8,
+      albums: albums, onTap: (_) {}, regionKey: 'discover-preview', maxItems: 4,
     );
     final defaultGrid = CompactAlbumGrid(
       albums: albums, onTap: (_) {}, regionKey: 'default-preview',
     );
-    expect(discoverPreview.maxItems, 8);
+    expect(discoverPreview.maxItems, 4);
     expect(defaultGrid.maxItems, 6);
   });
 
   test('上下拖动语义正确，顺序与开关作为同一快照跨重载保留', () async {
-    var config = const DiscoverSectionConfig();
-    config = config.reorder(4, 1).toggle(DiscoverSection.daily);
+    var config = const DiscoverSectionConfig(hidden: {});
+    config = config.reorder(3, 1).toggle(DiscoverSection.daily);
     await config.save();
     final loaded = await DiscoverSectionConfig.load();
     expect(loaded.order[1], DiscoverSection.newAlbums);
@@ -99,7 +105,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     var edits = 0;
-    await tester.pumpWidget(_layout(const DiscoverSectionConfig(), () => edits++));
+    await tester.pumpWidget(_layout(const DiscoverSectionConfig(hidden: {}), () => edits++));
     await tester.pumpAndSettle();
     final daily = tester.getRect(_cell(DiscoverSection.daily));
     final home = tester.getRect(_cell(DiscoverSection.homeDiscover));
@@ -108,10 +114,13 @@ void main() {
     expect(tester.getSize(_cell(DiscoverSection.personalFm)).width, 1200);
     expect(daily.width, 600);
     expect(home.width, 600);
-    expect(daily.top, home.top);
-    expect(songs.top, albums.top);
+    // 新默认顺序 FM/每日/新歌/新碟/刷歌 → 左右配对为
+    // (每日, 新歌) 与 (新碟, 刷歌)
+    expect(daily.top, songs.top);
+    expect(albums.top, home.top);
     expect(songs.width, albums.width);
-    expect(albums.left, 600);
+    expect(songs.left, 600);
+    expect(home.left, 600);
     final edit = find.byKey(const ValueKey('discover-edit'));
     expect(edit.hitTestable(), findsNothing);
     await tester.drag(find.byType(CustomScrollView), const Offset(0, -900));
@@ -126,7 +135,7 @@ void main() {
     tester.view.physicalSize = const Size(390, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    final config = const DiscoverSectionConfig().reorder(0, 4).toggle(DiscoverSection.homeDiscover);
+    final config = const DiscoverSectionConfig(hidden: {}).reorder(0, 5).toggle(DiscoverSection.homeDiscover);
     await tester.pumpWidget(_layout(config, () {}));
     await tester.pumpAndSettle();
     expect(_cell(DiscoverSection.homeDiscover), findsNothing);
@@ -151,8 +160,8 @@ void main() {
     expect(find.byKey(const ValueKey('discover-edit')).hitTestable(), findsOneWidget);
   });
 
-  testWidgets('管理面板沿用 M3E 排序与开关，立即保存；重置恢复全部默认区块', (tester) async {
-    var config = const DiscoverSectionConfig();
+  testWidgets('管理面板沿用 M3E 排序与开关，立即保存；重置恢复截图默认开关', (tester) async {
+    var config = const DiscoverSectionConfig(hidden: {});
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: DiscoverSectionManager(
       config: config,
       onChanged: (next) async { config = next; await next.save(); },
@@ -164,7 +173,7 @@ void main() {
     await tester.pumpAndSettle();
     expect((await DiscoverSectionConfig.load()).hidden, {DiscoverSection.newAlbums});
     final list = tester.widget<M3EReorderableDismissibleList>(find.byType(M3EReorderableDismissibleList));
-    list.onReorder(4, 1);
+    list.onReorder(3, 1);
     await tester.pumpAndSettle();
     expect((await DiscoverSectionConfig.load()).order[1], DiscoverSection.newAlbums);
     expect(config.hidden, {DiscoverSection.newAlbums});

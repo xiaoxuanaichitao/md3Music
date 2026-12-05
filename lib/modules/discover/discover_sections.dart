@@ -10,8 +10,9 @@ import '../../core/remote/tv_card_focus.dart';
 import '../../core/remote/tv_reorder.dart';
 import '../../core/theme/app_dimens.dart';
 import '../../core/utils/app_toast.dart';
+import '../../widgets/glass/glass_controls.dart';
 
-enum DiscoverSection { personalFm, daily, homeDiscover, newSongs, newAlbums }
+enum DiscoverSection { personalFm, daily, newSongs, newAlbums, homeDiscover }
 
 double discoverSectionManagerSheetHeight(double viewportHeight) =>
     (viewportHeight * 0.85).clamp(0.0, 440.0).toDouble();
@@ -41,6 +42,10 @@ class DiscoverSectionConfig {
     this.hidden = const {},
   });
 
+  /// 全平台默认五个区块全部显示（新档案与「重置」），已保存过配置的用户不受影响。
+  static DiscoverSectionConfig platformDefaults() =>
+      const DiscoverSectionConfig();
+
   // settings_ 前缀确保「还原所有设置」会清除布局，但不涉及账号数据。
   static const preferenceKey = 'settings_discover_sections';
   final List<DiscoverSection> order;
@@ -52,10 +57,10 @@ class DiscoverSectionConfig {
   static Future<DiscoverSectionConfig> load() async {
     final prefs = await SharedPreferences.getInstance();
     final saved = prefs.getString(preferenceKey);
-    if (saved == null) return const DiscoverSectionConfig();
+    if (saved == null) return platformDefaults();
     try {
       final data = jsonDecode(saved);
-      if (data is! Map<String, dynamic>) return const DiscoverSectionConfig();
+      if (data is! Map<String, dynamic>) return platformDefaults();
       final byId = {for (final section in DiscoverSection.values) section.name: section};
       final order = <DiscoverSection>[];
       for (final id in (data['order'] is List ? data['order'] as List : const [])) {
@@ -71,7 +76,7 @@ class DiscoverSectionConfig {
       return DiscoverSectionConfig(
         order: List.unmodifiable(order), hidden: Set.unmodifiable(hidden));
     } catch (_) {
-      return const DiscoverSectionConfig();
+      return platformDefaults();
     }
   }
 
@@ -211,9 +216,12 @@ class _DiscoverSectionManagerState extends State<DiscoverSectionManager> {
         child: Row(children: [
           Expanded(child: Text('发现页管理', style: Theme.of(context).textTheme.titleMedium)),
           TvCardFocus(
-            onSelect: () => _apply(const DiscoverSectionConfig()),
+            onSelect: () => _apply(DiscoverSectionConfig.platformDefaults()),
             debugLabel: 'discover-reset',
-            child: M3ETextButton(onPressed: () => _apply(const DiscoverSectionConfig()), child: const Text('重置')),
+            child: M3ETextButton(
+              onPressed: () => _apply(DiscoverSectionConfig.platformDefaults()),
+              child: const Text('重置'),
+            ),
           ),
         ]),
       ),
@@ -242,7 +250,7 @@ class _DiscoverSectionManagerState extends State<DiscoverSectionManager> {
             title: Text(section.label),
             subtitle: Text(visible ? '显示在发现页' : '未显示'),
             trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-              Switch(value: visible, onChanged: (_) => toggle()),
+              AppSwitch(value: visible, onChanged: (_) => toggle()),
               Icon(Icons.drag_handle, size: 20, color: cs.onSurfaceVariant),
             ]),
           );

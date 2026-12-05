@@ -9,6 +9,7 @@ import 'package:provider/provider.dart';
 import '../../data/repositories/settings_repository.dart';
 import '../../data/repositories/song_match_repository.dart';
 import '../../data/models/song.dart';
+import '../../providers/song_match_provider.dart';
 import '../../main.dart';
 import '../../providers/favorites_provider.dart';
 import '../../providers/kugou_provider.dart';
@@ -121,6 +122,87 @@ class DesktopLyricService {
   bool _enabled = false;
   bool get enabled => _enabled;
 
+  // 状态栏歌词模式：开启后 FloatingLyricService 在状态栏区域画透明单行歌词，
+  // 取代原本的桌面歌词面板。两种渲染模式互斥，桌面模式仍是默认、行为不变。
+  // 这是悬浮窗实现，不是改 SystemUI。
+  bool _statusBarMode = false;
+  bool get statusBarMode => _statusBarMode;
+  int _statusBarFontSize = 14;
+  int get statusBarFontSize => _statusBarFontSize;
+
+  /// 酷狗状态栏歌词字号档位（12/14/16/18/22 **不等距**，UI 滑块按档位
+  /// 索引映射，保证只能落在这五档上）。默认 14。
+  static const List<int> statusBarFontSizes = [12, 14, 16, 18, 22];
+
+  int _statusBarPortraitWidthPercent = 30;
+  int _statusBarLandscapeWidthPercent = 55;
+  int get statusBarPortraitWidthPercent => _statusBarPortraitWidthPercent;
+  int get statusBarLandscapeWidthPercent => _statusBarLandscapeWidthPercent;
+
+  /// 只读取状态栏相关偏好并通知监听者（设置面板 initState 用）。
+  Future<void> loadStatusBarPreferences() async {
+    _statusBarMode = await _settings.getStatusBarOverlayMode();
+    _statusBarFontSize = await _settings.getStatusBarOverlayFontSize();
+    _statusBarPortraitWidthPercent =
+        await _settings.getStatusBarPortraitWidthPercent();
+    _statusBarLandscapeWidthPercent =
+        await _settings.getStatusBarLandscapeWidthPercent();
+    _notify();
+  }
+
+  /// 切换状态栏模式。已存在悬浮窗时，原生侧会先保证新窗口 addView 成功再拆旧窗口，
+  /// 失败时返回 false 并保留原状。
+  Future<bool> setStatusBarMode(bool value) async {
+    if (_statusBarMode == value) return true;
+    bool ok;
+    try {
+      ok = await _channel.invokeMethod<bool>(
+            'setStatusBarLyricMode', {'enabled': value}) ??
+          false;
+    } catch (_) {
+      ok = false;
+    }
+    if (!ok) return false;
+    _statusBarMode = value;
+    await _settings.setStatusBarOverlayMode(value);
+    await _pushConfig();
+    _syncCurrentFromPlayer();
+    _notify();
+    return true;
+  }
+
+  Future<void> setStatusBarFontSize(int value, {bool persist = true}) async {
+    if (!statusBarFontSizes.contains(value)) return;
+    _statusBarFontSize = value;
+    // persist=false：拖动中只推原生预览（最多四档切换），松手才写盘。
+    if (persist) await _settings.setStatusBarOverlayFontSize(value);
+    if (_enabled) await _pushConfig();
+    _notify();
+  }
+
+  /// 更改竖屏/横屏显示窗口的宽度。百分比相对当前屏幕宽度，两者互相独立。
+  /// 立即同步到运行中的原生悬浮窗（不影响桌面歌词尺寸）。
+  Future<void> setStatusBarWidthPercent({
+    required bool landscape,
+    required int percent,
+  }) async {
+    if (percent < SettingsRepository.statusBarWidthMinPercent ||
+        percent > SettingsRepository.statusBarWidthMaxPercent) {
+      return;
+    }
+    if (landscape) {
+      if (percent == _statusBarLandscapeWidthPercent) return;
+      _statusBarLandscapeWidthPercent = percent;
+      await _settings.setStatusBarLandscapeWidthPercent(percent);
+    } else {
+      if (percent == _statusBarPortraitWidthPercent) return;
+      _statusBarPortraitWidthPercent = percent;
+      await _settings.setStatusBarPortraitWidthPercent(percent);
+    }
+    if (_enabled) await _pushConfig();
+    _notify();
+  }
+
   // 蓝牙歌词开关：独立于悬浮窗。ColorOS SystemUI 与 AVRCP 共用 MediaSession，
   // 4.0 接入后原生端必须保持稳定 title/artist，因此不再用该通道改写会话身份。
   bool _bluetoothLyricEnabled = false;
@@ -133,6 +215,14 @@ class DesktopLyricService {
   bool get lyricInfoEnabled => _lyricInfoEnabled;
   // 当前歌曲是否已推送过 lyricInfo（避免每 250ms tick 重复推送）
   bool _lyricInfoPushed = false;
+  bool _lyricInfoPushInProgress = false;
+  int _lyricInfoPushRevision = 0;
+
+  void _resetLyricInfoPush() {
+    _lyricInfoPushed = false;
+    _lyricInfoPushRevision++;
+  }
+
   // ColorOS Bridge 兼容模式：开启后 lyricInfo JSON 输出 lyric=纯 LRC +
   // rawLyric=ELRC 逐字（插件据此启用逐字高亮等增强）；关闭保持 ELRC+format 格式
   bool _lyricInfoColorOs = true;
@@ -161,12 +251,14 @@ class DesktopLyricService {
   // - FavoritesProvider 绑定（惰性绑一次，换实例才重绑）
   FavoritesProvider? _favorites;
 
-  // SuperLyric 歌词推送开关：基于 Binder 的系统级实时歌词 API。
-  // 复用本服务的定时器与歌词解析管线，在切歌 / 歌词行变化时推送当前行
-  // （text/words/翻译/副歌词 + title/artist）；播放/暂停由 SuperLyric 自动
-  // 监听 App 的 MediaSession 处理（sendStop），本服务不手动发送停止事件。
+  // SuperLyric 歌词推送开关：基于 Binder 的系统级实时歌词 API（SuperLyricApi 4.0）。
+  // 复用本服务的定时器与歌词解析管线，但只发「整首文档」：歌词就绪 / 切歌 /
+  // 推送偏好变化 / 元数据回写时发布一次；当前行与播放进度由 SuperLyric 依 App 的
+  // MediaSession 自行推算，故没有逐行推送，也不发播放/停止事件。
   bool _superLyricEnabled = false;
   bool get superLyricEnabled => _superLyricEnabled;
+  // 已发布文档的去重签名（同曲同文案同偏好只打一次 Binder 帧）；null = 当前无已发布文档。
+  int? _superLyricDocKey;
 
   // 魅族 Flyme 状态栏歌词：复用本服务的定时器与解析管线，仅在 LRC 行切换时把当前行
   // 文本推给原生，由原生贴到 Media3 媒体通知的 tickerText 上（Flyme 私有 flag 渲染）。
@@ -194,6 +286,14 @@ class DesktopLyricService {
   /// 上一次观测到的播放位置（ms），-1 表示尚未采样。
   /// 只用来判定"位置真的往回走了"，见 [_tickFlymeAdvance]。
   int _flymePrevPosMs = -1;
+
+  // CarWith 车机投屏歌词开关：复用本服务的定时器与解析管线，行切换时把当前句
+  // 推给原生（floating_lyric 通道的 updateCarWithLyricLine），整首经 lyricInfo
+  // 由原生提取成 LYRICS_WHOLE。与其余设备歌词通道不同，**熄屏时逐行定时器
+  // 也要跑**（字显示在车机上，不在手机屏幕上）。开关来自 CarWithService
+  // （main.dart 启动时注入，设置页里即时同步），本文件不读写 prefs。
+  bool _carWithLyricEnabled = false;
+  bool get carWithLyricEnabled => _carWithLyricEnabled;
   // 共用偏好（设置页三种推送协议共用一份）：
   // - 翻译歌词开关：是否推送翻译（影响 SuperLyric 与 LyricInfo）
   bool _pushTranslation = true;
@@ -226,7 +326,10 @@ class DesktopLyricService {
   Timer? _lineTimer;
   bool _awaitingLyric = false;
   int _lyricFetchToken = 0;
-  int _sessionGeneration = 0;
+  // 原生 AudioPlaybackService 可能比 FlutterEngine 活得更久，不能在 Dart
+  // engine 重建后从 0 开始，否则原生端会把新会话误判为旧 generation 并丢弃。
+  // Unix 秒级时间戳在 Android Int 范围内（至 2038 年），随后仍按切歌递增。
+  int _sessionGeneration = DateTime.now().millisecondsSinceEpoch ~/ 1000;
   bool _lastPushedPlaying = false;
   // 歌词拉取退避：临时失败按 250ms→10s 指数退避，确认无词按5分钟冷却，
   // 防止播放期间重复请求；错误状态分别显示给歌词消费者。
@@ -245,11 +348,14 @@ class DesktopLyricService {
   int _unplayedColor = 0xFFFFFFFF;
   bool _locked = false;
   bool _allowHorizontalMove = true;
+
   /// 配色模式：0 = 预设配色，1 = 自调颜色。持久化，重启后保持。
   int _colorMode = kColorModePreset;
+
   /// 最近一次选中的预设下标。进入自调颜色后**保留**，
   /// 切回预设配色时据此还原（见 [setColorMode]）。
   int _activePreset = 0;
+
   /// 自定义配色槽位。「自调颜色」写这里，**不写** [_gradientStart] 那份 ——
   /// 预设色是常量不能被拖坏，第 5 个「自定义」色块读的就是这份。
   int _customStart = 0xFF00E5FF;
@@ -296,8 +402,8 @@ class DesktopLyricService {
   /// 少写一个独立的"选中态"字段，就少一处和真实颜色对不上的机会 ——
   /// 之前原生用自己那份 `activePreset` 记选中态，Dart 侧改了颜色它也照旧亮着。
   int get matchedPresetIndex => gradientPresets.indexWhere(
-        (p) => p.$1 == _gradientStart && p.$2 == _gradientEnd,
-      );
+    (p) => p.$1 == _gradientStart && p.$2 == _gradientEnd,
+  );
 
   /// 字号上下限，与原生 A−/A+ 的 clamp 保持一致（12f … 32f sp）。
   static const double minFontSize = 12.0;
@@ -307,7 +413,9 @@ class DesktopLyricService {
 
   static double stepFontSize(double value, {required bool increase}) {
     if (!Platform.isWindows) {
-      return (value + (increase ? 2 : -2)).clamp(fontSizeMin, fontSizeMax).toDouble();
+      return (value + (increase ? 2 : -2))
+          .clamp(fontSizeMin, fontSizeMax)
+          .toDouble();
     }
     final next = increase
         ? ((value / 10).floor() + 1) * 10
@@ -439,7 +547,8 @@ class DesktopLyricService {
     final m = mode == kColorModeCustom ? kColorModeCustom : kColorModePreset;
     _colorMode = m;
     if (m == kColorModePreset) {
-      final p = gradientPresets[_activePreset.clamp(0, gradientPresets.length - 1)];
+      final p =
+          gradientPresets[_activePreset.clamp(0, gradientPresets.length - 1)];
       _gradientStart = p.$1;
       _gradientEnd = p.$2;
       _unplayedColor = kPresetUnplayedColor;
@@ -550,7 +659,7 @@ class DesktopLyricService {
     MediaNotificationService.onScreenStateChanged = (on) {
       _screenOn = on;
       _syncNativeSyncProbeInterval();
-      if (!on && !_lockScreenLyricEnabled) {
+      if (!on && !_lockScreenLyricEnabled && !_carWithLyricEnabled) {
         // 熄屏且未开锁屏歌词：停表前先清掉预测调度，否则它们仍会到点唤醒
         _cancelLineTimer();
         _cancelFlymeLineTimer();
@@ -603,7 +712,8 @@ class DesktopLyricService {
   /// 不去重会打出一批无谓的通道调用。
   void _pushLockScreenFavorite(String songId, bool favorited) {
     if (!_lockScreenLyricEnabled) return;
-    if (_lockFavoriteSongId == songId && _lockFavoriteValue == favorited) return;
+    if (_lockFavoriteSongId == songId && _lockFavoriteValue == favorited)
+      return;
     _lockFavoriteSongId = songId;
     _lockFavoriteValue = favorited;
     // ignore: discarded_futures
@@ -654,17 +764,14 @@ class DesktopLyricService {
     final doubleLine = config['doubleLine'] as bool?;
     final opacity = config['opacity'] as int?;
     final locked = config['locked'] as bool?;
-    final gradientStart =
-        (config['gradientStart'] as int?)?.toUnsigned(32);
+    final gradientStart = (config['gradientStart'] as int?)?.toUnsigned(32);
     final gradientEnd = (config['gradientEnd'] as int?)?.toUnsigned(32);
-    final unplayedColor =
-        (config['unplayedColor'] as int?)?.toUnsigned(32);
+    final unplayedColor = (config['unplayedColor'] as int?)?.toUnsigned(32);
     final colorMode = config['colorMode'] as int?;
     final activePreset = config['activePreset'] as int?;
     final customStart = (config['customStart'] as int?)?.toUnsigned(32);
     final customEnd = (config['customEnd'] as int?)?.toUnsigned(32);
-    final customUnplayed =
-        (config['customUnplayed'] as int?)?.toUnsigned(32);
+    final customUnplayed = (config['customUnplayed'] as int?)?.toUnsigned(32);
 
     if (fontSize != null) {
       _fontSize = fontSize;
@@ -695,8 +802,9 @@ class DesktopLyricService {
       await _settings.setDesktopLyricUnplayedColor(unplayedColor);
     }
     if (colorMode != null) {
-      _colorMode =
-          colorMode == kColorModeCustom ? kColorModeCustom : kColorModePreset;
+      _colorMode = colorMode == kColorModeCustom
+          ? kColorModeCustom
+          : kColorModePreset;
       await _settings.setDesktopLyricColorMode(_colorMode);
     }
     if (activePreset != null) {
@@ -760,13 +868,16 @@ class DesktopLyricService {
     await _loadConfig();
     final song = _player!.currentSong;
     final sameSong = song != null && song.id == _currentSongId;
-    final index = sameSong ? _findLineIndex(_player!.position.inMilliseconds) : -1;
+    final index = sameSong
+        ? _findLineIndex(_player!.position.inMilliseconds)
+        : -1;
     final initialLyric = sameSong && _lines.isNotEmpty
         ? (index >= 0 ? _lines[index].text : '')
         : (song == null ? '' : '歌词加载中...');
     final started = await MediaNotificationService.startFloatingLyric(
       lyric: initialLyric,
       title: song?.title ?? '',
+      statusBarMode: _statusBarMode,
     );
     if (!started) {
       showToast(
@@ -817,9 +928,14 @@ class DesktopLyricService {
   /// 查到窗口在显示就按开启恢复。失败静默：下一次引擎重启仍会重试。
   Future<void> restoreFloatingFromNative() async {
     if (_enabled) return;
-    final running = await MediaNotificationService.isFloatingLyricWindowRunning();
+    final running =
+        await MediaNotificationService.isFloatingLyricWindowRunning();
     if (!running) return;
+    // 前台服务可能被系统恢复，而 Flutter 还没推过配置；先读本地设置再下发，
+    // 保证原生状态栏窗口与 Dart 侧一致。
+    await _loadConfig();
     _enabled = true;
+    await _pushConfig();
     // 行索引与推送基线全部复位：下一拍（或 provider 绑定成功后那一拍）按
     // 常规路径重推当前行/进度/播放态，幂等去重保证不产生额外重绘。
     _currentLineIndex = -2;
@@ -851,10 +967,12 @@ class DesktopLyricService {
   }
 
   void _syncNativeSyncProbeInterval([bool? playing]) {
+    if (_probeCancelledForTesting) return;
     final seconds = (playing ?? _player?.isPlaying ?? false) || _screenOn
         ? 5
         : 30;
-    if (_nativeSyncProbe != null && seconds == _nativeSyncProbeIntervalSeconds) {
+    if (_nativeSyncProbe != null &&
+        seconds == _nativeSyncProbeIntervalSeconds) {
       return;
     }
     _nativeSyncProbe?.cancel();
@@ -864,6 +982,22 @@ class DesktopLyricService {
       (_) => _probeNativeWindow(),
     );
   }
+
+  /// 仅供测试 teardown：取消单例的原生窗口巡检 Timer。
+  ///
+  /// 本服务是常驻单例，构造时就启动 5s/30s 周期探测（见构造函数），
+  /// 测试里 pump 设置页会触发单例初始化，而 Flutter widget 测试在结束时
+  /// 会断言无残留 Timer。业务运行时绝不调用本方法（会让原生悬浮窗
+  /// 失去自动恢复链路）。
+  void cancelNativeSyncProbeForTesting() {
+    _probeCancelledForTesting = true;
+    _nativeSyncProbe?.cancel();
+    _nativeSyncProbe = null;
+  }
+
+  /// 见 [cancelNativeSyncProbeForTesting]：取消后禁止任何路径重启，
+  /// 否则测试 teardown 期间的状态回调会重新拉起周期 Timer。
+  bool _probeCancelledForTesting = false;
 
   Future<void> _probeNativeWindow() async {
     if (_enabled) return;
@@ -905,14 +1039,14 @@ class DesktopLyricService {
     _lyricInfoEnabled = enabled;
     _bindProvidersFromContext();
     if (enabled) {
-      _lyricInfoPushed = false;
+      _resetLyricInfoPush();
       _updateTicker();
       // 启用时若已有歌词立即推送一次（无需等下一个 tick）
       if (_lines.isNotEmpty) {
-        _maybePushLyricInfo();
+        unawaited(_maybePushLyricInfo());
       }
     } else {
-      _lyricInfoPushed = false;
+      _resetLyricInfoPush();
       _updateTicker();
       // 关闭时移除 lyricInfo，让原生端元数据不再携带
       try {
@@ -928,8 +1062,8 @@ class DesktopLyricService {
     if (_lyricInfoColorOs == enabled) return;
     _lyricInfoColorOs = enabled;
     if (_lyricInfoEnabled) {
-      _lyricInfoPushed = false;
-      _maybePushLyricInfo();
+      _resetLyricInfoPush();
+      unawaited(_maybePushLyricInfo());
     }
     _notify();
   }
@@ -942,8 +1076,9 @@ class DesktopLyricService {
     _bindProvidersFromContext();
     _updateTicker();
     try {
-      await _flymeChannel.invokeMethod(
-          'setFlymeStatusBarLyricEnabled', {'enabled': enabled});
+      await _flymeChannel.invokeMethod('setFlymeStatusBarLyricEnabled', {
+        'enabled': enabled,
+      });
     } catch (_) {}
     if (enabled) {
       // 回灌走"提前量之后"的时间轴，否则刚打开时显示的还是原始时间轴的那一行，
@@ -970,28 +1105,63 @@ class DesktopLyricService {
   /// 只发行级纯文本。原生侧对空串做清空处理。
   Future<void> _pushFlymeLine(String text) async {
     try {
-      await _flymeChannel
-          .invokeMethod('updateFlymeStatusBarLyric', {'lyric': text.trim()});
+      await _flymeChannel.invokeMethod('updateFlymeStatusBarLyric', {
+        'lyric': text.trim(),
+      });
     } catch (_) {}
   }
 
+  /// CarWith 车机投屏歌词开关（来自 CarWithService；main.dart 启动时注入，
+  /// 设置页即时同步）。开启立即回灌当前行（对齐 [setFlymeStatusBarLyricEnabled]
+  /// 的做法，不等下一句）；关闭推一次「enabled=false + 空串」让车机歌词收掉，
+  /// 而不是停在最后一句（规格 §九 第 5 条）。
+  ///
+  /// 回灌不必像 Flyme 那样归零自己的索引：车机侧按「文本没变就不重发」去重，
+  /// 而这里回灌前最后一次推送（若有）是关闭/切歌时的空串，当前行必然与它不同。
+  /// 也不走 Flyme 的提前量时间轴 —— 那套是状态栏通知链路的固定损耗补偿，
+  /// 车机按规格「每换一句重新提交一次元数据」即可，复用共享行索引。
+  Future<void> setCarWithLyricEnabled(bool enabled) async {
+    if (_carWithLyricEnabled == enabled) return;
+    _carWithLyricEnabled = enabled;
+    _bindProvidersFromContext();
+    _updateTicker();
+    if (enabled) {
+      // 整首链路：LYRICS_WHOLE 由原生从 lyricInfo 提取，本开关勾选期间
+      // 要保证整首已发布 —— 立即触发一次（_maybePushLyricInfo 内部自带
+      // 去重与失败重试；歌词还没就绪时由后续 tick 补）。
+      unawaited(_maybePushLyricInfo());
+      final i = _currentLineIndex;
+      final current = (i >= 0 && i < _lines.length) ? _lines[i].text : '';
+      await MediaNotificationService.updateCarWithLyricLine(true, current);
+    } else {
+      await MediaNotificationService.updateCarWithLyricLine(false, '');
+      // 关掉后清掉自己经手的 lyricInfo 发布，回到上游形态（extras 不带整首，
+      // 否则 ColorOS LyricInfo 模块等第三方读车机开期间发布的整首，形同没关）。
+      // LyricInfo 开关还开着时不能清 —— 那是它的数据，与车机无关。
+      if (!_lyricInfoEnabled) {
+        try {
+          await MediaNotificationService.removeLyricInfo();
+        } catch (_) {}
+        _resetLyricInfoPush();
+      }
+    }
+    _notify();
+  }
+
   /// SuperLyric 歌词推送开关：独立于悬浮窗/蓝牙歌词/LyricInfo。
-  /// 开启后定时器运行以在切歌/行变化时推送当前行；关闭时推一次空歌词清空。
+  /// 开启后定时器运行以在切歌 / 歌词就绪时发布整首文档；关闭时清空已发布内容。
   Future<void> setSuperLyricEnabled(bool enabled) async {
     if (_superLyricEnabled == enabled) return;
     _superLyricEnabled = enabled;
     _bindProvidersFromContext();
     _updateTicker();
     if (enabled) {
-      // 开启时若已有当前行立即推送一次（无需等下一个 tick）
-      if (_currentLineIndex >= 0 && _currentLineIndex < _lines.length) {
-        _pushSuperLyricLine(_lines[_currentLineIndex]);
-      } else {
-        _pushSuperLyricLine(null);
-      }
+      // 开启时若已有歌词立即发布一次（无需等下一个 tick）
+      unawaited(_publishSuperLyricDocument());
+      unawaited(_logSuperLyricStatus());
     } else {
-      // 关闭时推一次「仅 title/artist」清空当前歌词
-      _pushSuperLyricLine(null);
+      // 关闭时清空，避免系统歌词停在上一首
+      unawaited(_clearSuperLyric());
     }
     _notify();
   }
@@ -1082,8 +1252,11 @@ class DesktopLyricService {
     _flymeLineIndex = -1;
     _flymeLastSwitchAt = null;
     _flymePrevPosMs = -1;
-    _lyricInfoPushed = false;
-    _maybePushLyricInfo();
+    _resetLyricInfoPush();
+    unawaited(_maybePushLyricInfo());
+    // SuperLyric：过滤口径变了等于文档内容变了，清掉去重签名再按新行集重发
+    _superLyricDocKey = null;
+    unawaited(_publishSuperLyricDocument());
   }
 
   /// 推送整首歌词 + 样式到原生锁屏界面（切歌 / 歌词就绪 / 偏好变化时调用）。
@@ -1192,21 +1365,18 @@ class DesktopLyricService {
   /// 去重本意是防高频 tick 重复推送，放宽会破坏该保护。
   ///
   /// 覆盖三条「不重推就永远停在占位标题」的渠道：
-  /// - SuperLyric：重推当前行（含 title/artist）
+  /// - SuperLyric：重发整首文档（含 title/artist）
   /// - LyricInfo：复位 once-per-song 标志后重建整首 JSON（含 songName）
   /// - 锁屏歌词：整包重推（含 title/artist）
   /// 注：Lyricon 由 `PlayerProvider._handleLyriconSongChange` 的元数据签名处理。
   Future<void> notifySongMetadataChanged() async {
     if (_superLyricEnabled) {
-      if (_currentLineIndex >= 0 && _currentLineIndex < _lines.length) {
-        await _pushSuperLyricLine(_lines[_currentLineIndex]);
-      } else {
-        await _pushSuperLyricLine(null);
-      }
+      // 曲名进了文档去重签名，元数据回写后签名必然变化，会真的重发一次
+      await _publishSuperLyricDocument();
     }
     if (_lyricInfoEnabled) {
-      _lyricInfoPushed = false;
-      _maybePushLyricInfo();
+      _resetLyricInfoPush();
+      unawaited(_maybePushLyricInfo());
     }
     if (_lockScreenLyricEnabled) {
       _pushLockScreenFullData();
@@ -1214,7 +1384,7 @@ class DesktopLyricService {
   }
 
   /// 设置共用的推送偏好（翻译/罗马音/优先翻译），并让过滤立即生效：
-  /// - SuperLyric：重推当前行
+  /// - SuperLyric：重发整首文档（副歌词口径变了必须整首换，4.0 按文档发布）
   /// - LyricInfo：重建并重推整首歌词 JSON
   /// （参照 Lyricon repushLastSong 的做法）。
   Future<void> setLyricPushPreferences({
@@ -1231,32 +1401,36 @@ class DesktopLyricService {
     _superLyricPreferTranslation = preferTranslation;
     if (!changed) return;
     if (_superLyricEnabled) {
-      if (_currentLineIndex >= 0 && _currentLineIndex < _lines.length) {
-        await _pushSuperLyricLine(_lines[_currentLineIndex]);
-      } else {
-        await _pushSuperLyricLine(null);
-      }
+      // 清掉去重签名强制重发（三个偏好都进了签名，这里只是兜底保证必发一次）
+      _superLyricDocKey = null;
+      await _publishSuperLyricDocument();
     }
     if (_lyricInfoEnabled) {
-      _lyricInfoPushed = false;
-      _maybePushLyricInfo();
+      _resetLyricInfoPush();
+      unawaited(_maybePushLyricInfo());
     }
   }
 
-  /// 定时器是否需要运行：悬浮窗、蓝牙歌词、LyricInfo、SuperLyric 或锁屏歌词任一开启即需运行
+  /// 定时器是否需要运行：悬浮窗、蓝牙歌词、LyricInfo、SuperLyric、锁屏歌词
+  /// 或 CarWith 车机歌词任一开启即需运行
   bool _shouldTick() =>
       _enabled ||
       _bluetoothLyricEnabled ||
       _lyricInfoEnabled ||
       _superLyricEnabled ||
       _flymeStatusBarLyricEnabled ||
-      _lockScreenLyricEnabled;
+      _lockScreenLyricEnabled ||
+      _carWithLyricEnabled;
 
-  /// 除「有通道开启」外，还需亮屏、或开了锁屏歌词。
+  /// 除「有通道开启」外，还需亮屏、或开了锁屏歌词、或开了 CarWith 车机歌词。
   ///
   /// 熄屏且未开锁屏歌词时悬浮窗不可见，tick 纯耗电——必须真的停表，
   /// 而不是在 [_onTick] 里早退：早退省不掉定时器对 CPU 的周期性唤醒（§10.4.6）。
-  bool _tickNeeded() => _shouldTick() && (_screenOn || _lockScreenLyricEnabled);
+  /// CarWith 例外：字显示在车机上，手机熄屏时逐行定时器也要跑（规格 §一 铁律），
+  /// 与锁屏歌词同款处理。
+  bool _tickNeeded() =>
+      _shouldTick() &&
+      (_screenOn || _lockScreenLyricEnabled || _carWithLyricEnabled);
 
   /// 根据开关与屏幕状态启停定时器（250ms tick：逐行歌词足够检测切行）
   void _updateTicker() {
@@ -1356,7 +1530,9 @@ class DesktopLyricService {
     if (player == null || !player.isPlaying) return;
     if (nextIndex >= _lines.length) return;
     final delayMs =
-        _lines[nextIndex].startTime - _flymeAdvanceMs - player.position.inMilliseconds;
+        _lines[nextIndex].startTime -
+        _flymeAdvanceMs -
+        player.position.inMilliseconds;
     if (delayMs <= 0) return; // 已经错过，交给下一次 tick 收敛
     _flymeLineTimer = Timer(Duration(milliseconds: delayMs), () {
       final p = _player;
@@ -1441,19 +1617,26 @@ class DesktopLyricService {
   }
 
   Future<void> _loadConfig() async {
+    _statusBarMode = await _settings.getStatusBarOverlayMode();
+    _statusBarFontSize = await _settings.getStatusBarOverlayFontSize();
+    _statusBarPortraitWidthPercent =
+        await _settings.getStatusBarPortraitWidthPercent();
+    _statusBarLandscapeWidthPercent =
+        await _settings.getStatusBarLandscapeWidthPercent();
     _fontSize = await _settings.getDesktopLyricFontSize();
     _doubleLine = await _settings.getDesktopLyricDoubleLine();
     _opacity = await _settings.getDesktopLyricOpacity();
-    _allowHorizontalMove =
-        await _settings.getDesktopLyricAllowHorizontalMove();
+    _allowHorizontalMove = await _settings.getDesktopLyricAllowHorizontalMove();
     _gradientStart = await _settings.getDesktopLyricGradientStart();
     _gradientEnd = await _settings.getDesktopLyricGradientEnd();
     _unplayedColor = await _settings.getDesktopLyricUnplayedColor();
     _locked = await _settings.getDesktopLyricLocked();
     _colorMode = await _settings.getDesktopLyricColorMode();
     // 预设下标可能落在越界位置（旧版本数据 / 预设表被改短），clamp 兜底
-    _activePreset = (await _settings.getDesktopLyricPresetIndex())
-        .clamp(0, gradientPresets.length - 1);
+    _activePreset = (await _settings.getDesktopLyricPresetIndex()).clamp(
+      0,
+      gradientPresets.length - 1,
+    );
     _customStart = await _settings.getDesktopLyricCustomGradStart();
     _customEnd = await _settings.getDesktopLyricCustomGradEnd();
     _customUnplayed = await _settings.getDesktopLyricCustomUnplayed();
@@ -1463,6 +1646,9 @@ class DesktopLyricService {
     try {
       await _channel.invokeMethod('setDesktopLyricConfig', {
         'fontSize': _fontSize,
+        'statusFontDp': _statusBarFontSize.toDouble(),
+        'statusPortraitWidthPercent': _statusBarPortraitWidthPercent,
+        'statusLandscapeWidthPercent': _statusBarLandscapeWidthPercent,
         'displayScale': _theme?.displayScale ?? kDefaultDisplayScale,
         'doubleLine': _doubleLine,
         'opacity': _opacity,
@@ -1485,8 +1671,9 @@ class DesktopLyricService {
     'com.md3music.md3music/super_lyric',
   );
   // 通道名与原生 FlymeLyricBridge.CHANNEL_NAME 必须逐字一致
-  static const _flymeChannel =
-      MethodChannel('com.md3music.md3music/flyme_status_bar_lyric');
+  static const _flymeChannel = MethodChannel(
+    'com.md3music.md3music/flyme_status_bar_lyric',
+  );
 
   void _syncCurrentFromPlayer() {
     if (_player == null) return;
@@ -1529,8 +1716,9 @@ class DesktopLyricService {
   void _onTick() {
     if (!_shouldTick()) return;
     // 熄屏且未开锁屏歌词：悬浮窗不可见，tick 纯耗电，直接休眠
-    // （点亮屏幕时由 screenStateChanged 回调补一拍对齐漂移）
-    if (!_screenOn && !_lockScreenLyricEnabled) {
+    // （点亮屏幕时由 screenStateChanged 回调补一拍对齐漂移）。
+    // CarWith 车机歌词与锁屏同款豁免：字在车机上，熄屏也要继续逐行推送。
+    if (!_screenOn && !_lockScreenLyricEnabled && !_carWithLyricEnabled) {
       _cancelLineTimer();
       _cancelFlymeLineTimer();
       return;
@@ -1569,6 +1757,8 @@ class DesktopLyricService {
       _cancelFlymeLineTimer();
       // 锁屏歌词：清空界面，避免残留上一首歌词
       _markLockLyricLoaded('');
+      // SuperLyric：无歌即无文档，清空系统侧歌词
+      unawaited(_clearSuperLyric());
       return;
     }
 
@@ -1588,9 +1778,10 @@ class DesktopLyricService {
       _lyricNextRetryAt = null;
       _pushPlaying(_player!.isPlaying);
       _pushLyric('歌词加载中...', '', placeholder: '歌词加载中...');
-      // SuperLyric：切歌时立即更新 title/artist（清空上一首歌词）
+      // SuperLyric：上一首的文档必须整体撤掉，否则切歌瞬间系统歌词仍显示旧词；
+      // 新歌文档等歌词就绪后由 _publishSuperLyricDocument 发布
       if (_superLyricEnabled) {
-        _pushSuperLyricLine(null);
+        unawaited(_clearSuperLyric());
       }
       // 魅族状态栏歌词：切歌时必须立即清空，否则上一首最后一句会一直挂在状态栏，
       // 直到新歌第一句歌词到来；若新歌没有歌词则永久残留。
@@ -1602,9 +1793,16 @@ class DesktopLyricService {
       _flymeLineIndex = -1;
       _flymeLastSwitchAt = null;
       _flymePrevPosMs = -1;
-      // LyricInfo：切歌时立即移除上一首的 lyricInfo，避免旧歌词短暂匹配到新歌
-      if (_lyricInfoEnabled) {
-        _lyricInfoPushed = false;
+      // CarWith 车机歌词：切歌同款清空（参照魅族段落的理由）——原生按
+      // 「文本没变就不重发」去重，新歌首句撞旧歌末句时不先清一次会被吞掉。
+      if (_carWithLyricEnabled) {
+        MediaNotificationService.updateCarWithLyricLine(true, '');
+      }
+      // LyricInfo：切歌时立即移除上一首的 lyricInfo，避免旧歌词短暂匹配到新歌。
+      // CarWith 开着时同款移除 + 复位去重：LYRICS_WHOLE 从 lyricInfo 提取，
+      // 不先清掉旧歌整首会被新歌首句撞句时当成还是同一份整首而漏重发。
+      if (_lyricInfoEnabled || _carWithLyricEnabled) {
+        _resetLyricInfoPush();
         MediaNotificationService.removeLyricInfo(
           songId: song.id,
           sessionGeneration: _sessionGeneration,
@@ -1634,7 +1832,7 @@ class DesktopLyricService {
     }
 
     // LyricInfo：歌词加载完成后推送一次整首歌词（_lyricInfoPushed 去重）
-    _maybePushLyricInfo();
+    unawaited(_maybePushLyricInfo());
 
     // Sync progress (500ms throttle)
     final pos = _player!.position;
@@ -1683,9 +1881,12 @@ class DesktopLyricService {
               ]
             : const [];
         _pushLyric(current, next, words: words, positionMs: posMs);
-        // SuperLyric：行变化时推送当前行（含逐字 words、翻译、副歌词）
-        if (_superLyricEnabled) {
-          _pushSuperLyricLine(line);
+        // SuperLyric 4.0 不在此处推：整首文档已在歌词就绪时发布，行切换与进度由
+        // SuperLyric 依 MediaSession 自行推算，逐行重发只会重复打 Binder 帧。
+        // CarWith 车机歌词：换一句就重新提交一次元数据（规格 §一 歌词键与优先级），
+        // 与悬浮窗共享同一行索引与 300ms 迟滞，不另起时间轴。
+        if (_carWithLyricEnabled) {
+          MediaNotificationService.updateCarWithLyricLine(true, current);
         }
         // 魅族状态栏歌词不在此处推：它有自己的提前量与迟滞，见 _tickFlymeAdvance。
         // 预测调度：下一行起始时刻精确触发，切行延迟从最坏 250ms 降到 Timer 精度
@@ -1706,12 +1907,13 @@ class DesktopLyricService {
     _awaitingLyric = true;
     try {
       // 这首歌自己的匹配记录：hash 精确检索 + 单曲偏好「使用在线歌词」
+      // 云盘歌曲同样可持有匹配记忆（云盘 hash 非官方 hash）
       await SongMatchRepository().ensureLoaded();
-      final matchInfo =
-          song.isOnline ? null : SongMatchRepository().get(song.id);
+      final matchInfo = matchInfoForSong(song);
       final preferOnlineLyrics = matchInfo?.preferOnlineLyrics == true;
 
-      if (!song.isOnline && !preferOnlineLyrics) {
+      // 仅本地歌曲读内嵌歌词；云盘歌曲无本地文件，跳过
+      if (!song.isOnline && !song.isCloud && !preferOnlineLyrics) {
         final localPath = song.localPath;
         if (localPath != null && localPath.isNotEmpty) {
           String filePath = localPath;
@@ -1732,6 +1934,8 @@ class DesktopLyricService {
               _pushLyric('暂无歌词', '', placeholder: '暂无歌词');
             }
             _markLockLyricLoaded(_rawLines.isEmpty ? '暂无歌词' : '');
+            // SuperLyric：本地内嵌歌词就绪，发布整首文档（无有效行时内部会改走清空）
+            unawaited(_publishSuperLyricDocument());
             _currentLineIndex = -2;
             _lastLineSwitchAt = null;
             _onTick();
@@ -1746,9 +1950,10 @@ class DesktopLyricService {
       final searchName = !isUnknownArtist(song.artist)
           ? '${song.title} ${song.artist}'
           : song.title;
-      // 本地歌曲：命中匹配记忆时用在线 hash 精确检索；未命中退化为按歌名搜索
-      final matchedHash =
-          (matchInfo != null && matchInfo.isMatched) ? matchInfo.hash : null;
+      // 本地/云盘歌曲：命中匹配记忆时用在线 hash 精确检索；未命中退化为按歌名搜索
+      final matchedHash = (matchInfo != null && matchInfo.isMatched)
+          ? matchInfo.hash
+          : null;
       // 首份 LRC 先显示，不等待补充逐字歌词；串行解析防止迟到的初稿覆盖终稿。
       Future<void> progressCommit = Future<void>.value();
       final result = await _kugou!.getLyricResult(
@@ -1795,8 +2000,7 @@ class DesktopLyricService {
           return;
       }
     } catch (_) {
-      if (_isCurrentLyricRequest(token, requestedSongId) &&
-          _rawLines.isEmpty) {
+      if (_isCurrentLyricRequest(token, requestedSongId) && _rawLines.isEmpty) {
         _recordLyricFailure(
           requestedSongId,
           '歌词加载失败',
@@ -1831,8 +2035,7 @@ class DesktopLyricService {
         romaText: lyric.romaContent,
       );
     } catch (_) {
-      if (_isCurrentLyricRequest(token, requestedSongId) &&
-          _rawLines.isEmpty) {
+      if (_isCurrentLyricRequest(token, requestedSongId) && _rawLines.isEmpty) {
         _recordLyricFailure(
           requestedSongId,
           '歌词解析失败',
@@ -1853,11 +2056,13 @@ class DesktopLyricService {
       return false;
     }
     _setParsedLines(lines);
-    _lyricInfoPushed = false;
+    _resetLyricInfoPush();
     _currentLineIndex = -2;
     _lastLineSwitchAt = null;
     _clearLyricRetryState();
     _markLockLyricLoaded('');
+    // SuperLyric：在线歌词就绪（含补充逐字歌词的二次提交），整首重发一次
+    unawaited(_publishSuperLyricDocument());
     _onTick();
     debugPrint('[DesktopLyric] lyrics ready: lines=${lines.length}');
     return true;
@@ -1866,6 +2071,8 @@ class DesktopLyricService {
   void _commitNoLyrics(String songId) {
     _pushLyric('暂无歌词', '', placeholder: '暂无歌词');
     _markLockLyricLoaded('暂无歌词');
+    // SuperLyric：确定无歌词 → 清空，不能留上一首或占位文档（4.0 无「占位」概念）
+    unawaited(_clearSuperLyric());
     _lyricFailedKey = songId;
     _lyricFailCount = 0;
     _lyricNextRetryAt = DateTime.now().add(
@@ -1880,6 +2087,9 @@ class DesktopLyricService {
   ) {
     _pushLyric(placeholder, '', placeholder: placeholder);
     _markLockLyricLoaded(placeholder);
+    // SuperLyric：取词失败同样清空；失败不是「无歌词」的确定性结论，但绝不能把
+    // 上一首或半份文档继续挂在系统歌词上
+    unawaited(_clearSuperLyric());
     _lyricFailCount = _lyricFailedKey == songId ? _lyricFailCount + 1 : 1;
     _lyricFailedKey = songId;
     _lyricNextRetryAt = DateTime.now().add(
@@ -1926,70 +2136,155 @@ class DesktopLyricService {
     }
   }
 
-  /// 推送当前歌词行到 SuperLyric（基于 Binder 的系统级实时歌词 API）。
+  /// 发布整首歌词文档到 SuperLyric（SuperLyricApi 4.0 的「全文 + 由服务端推钟」契约）。
   ///
-  /// [line] 为 null 时只发 title/artist（清空当前歌词，用于切歌/关闭开关）。
-  /// 核心字段映射：
-  /// - title/artist：取当前歌曲的 displayName（剥后缀）与 artist
-  /// - 主行：text + words（逐字）+ startTime/endTime
-  /// - translation：翻译（SuperLyricData.setTranslation）
-  /// - roma：副歌词（SuperLyricData.setSecondary）
-  /// 播放/暂停由 SuperLyric 自动监听 App 的 MediaSession 处理，这里不推停止事件。
-  Future<void> _pushSuperLyricLine(LyricLine? line) async {
-    if (_player == null) return;
-    final song = _player!.currentSong;
-    if (song == null) return;
-
-    final Map<String, dynamic> args = {
-      'title': song.displayName,
-      'artist': song.artist,
-    };
-    if (line != null) {
-      final text = line.text.trim();
-      if (text.isNotEmpty) {
-        final int startTime = line.startTime;
-        // endTime 兜底：LRC duration=0 时 endTime==startTime，补一个合法 end（参照 Lyricon）
-        final int endTime = line.endTime > startTime
-            ? line.endTime
-            : startTime + 5000;
-        // 同时存在翻译和罗马音时按偏好二选一（参照 Lyricon preferTranslation），
-        // 避免 SuperLyric 接收端优先显示 secondary(roma) 导致"总是罗马音"。
-        // 翻译/罗马音还受共用开关 _pushTranslation / _pushRoma 控制。
-        final hasTranslation =
-            _pushTranslation &&
-            line.translation != null &&
-            line.translation!.isNotEmpty;
-        final hasRoma = _pushRoma && line.roma != null && line.roma!.isNotEmpty;
-        final translationValue =
-            hasTranslation && hasRoma && !_superLyricPreferTranslation
-            ? null
-            : line.translation;
-        final romaValue =
-            hasRoma && hasTranslation && _superLyricPreferTranslation
-            ? null
-            : line.roma;
-        args.addAll({
-          'text': text,
-          'startTime': startTime,
-          'endTime': endTime,
-          'words': line.words
-              .map(
-                (w) => <String, dynamic>{
-                  'text': w.text,
-                  'start': w.startTime,
-                  'end': w.startTime + w.duration,
-                },
-              )
-              .toList(),
-          if (translationValue != null && translationValue.isNotEmpty)
-            'translation': translationValue,
-          if (romaValue != null && romaValue.isNotEmpty) 'roma': romaValue,
-        });
-      }
+  /// 4.0 起宿主只交一份全量文档：当前行、播放进度、暂停/停止都由 SuperLyric 依 App 的
+  /// MediaSession 自行推算，因此调用点只有四个——歌词就绪、切歌、推送偏好变化、
+  /// 元数据回写。逐行推送在 4.0 下没有意义（单行文档会让整首退化成一句）。
+  ///
+  /// 无播放器、无歌曲、无有效歌词行或曲名空白时改为清空：曲名空白会被服务端按
+  /// REJECTED_MALFORMED 拒收，发出去必然白丢一帧。
+  Future<void> _publishSuperLyricDocument() async {
+    if (!_superLyricEnabled) return;
+    final player = _player;
+    final song = player?.currentSong;
+    final title = song?.displayName.trim() ?? '';
+    if (player == null || song == null || _lines.isEmpty || title.isEmpty) {
+      await _clearSuperLyric();
+      return;
     }
+    final durationMs = player.duration?.inMilliseconds ?? 0;
+    // 去重签名：同曲 + 同文案 + 同副歌词口径只发一次。必须把歌词内容算进来——
+    // 在线歌词先到「初稿 LRC」再到「终稿 KRC」时，行数/起始时间往往完全一致，
+    // 只有逐字数据不同；只比行数与前末行会把终稿当成重复丢掉，系统侧永远没有逐字。
+    var signature = Object.hash(
+      song.id,
+      title,
+      song.artist,
+      durationMs,
+      _pushTranslation,
+      _pushRoma,
+      _superLyricPreferTranslation,
+    );
+    for (final line in _lines) {
+      signature = Object.hash(
+        signature,
+        line.startTime,
+        line.text,
+        line.words.length,
+        line.translation,
+        line.roma,
+      );
+    }
+    if (signature == _superLyricDocKey) return;
+    final args = <String, Object?>{
+      'id': song.id,
+      'title': title,
+      'artist': song.artist,
+      'album': song.album,
+      'durationMs': durationMs,
+      'lines': [
+        for (var i = 0; i < _lines.length; i++)
+          _superLyricLinePayload(
+            _lines[i],
+            i + 1 < _lines.length ? _lines[i + 1].startTime : null,
+          ),
+      ],
+    };
     try {
-      await _superLyricChannel.invokeMethod('sendLyric', args);
+      final outcome = await _superLyricChannel.invokeMethod<String>(
+        'publishLyric',
+        args,
+      );
+      if (outcome == 'OK' || outcome == 'UNCONFIRMED') {
+        _superLyricDocKey = signature;
+      } else {
+        // SKIPPED/ERROR/服务端不可用：不记签名，让下一次事件重试
+        _superLyricDocKey = null;
+        debugPrint('[SuperLyric] publish skipped: $outcome');
+      }
+    } catch (_) {
+      _superLyricDocKey = null;
+    }
+  }
+
+  /// 清空 SuperLyric 已发布的歌词（关闭协议、切歌空档、无歌词时使用）。
+  ///
+  /// 已无发布内容（[_superLyricDocKey] 为 null）时直接返回，避免重复打 Binder 帧。
+  Future<void> _clearSuperLyric() async {
+    if (_superLyricDocKey == null) return;
+    _superLyricDocKey = null;
+    try {
+      await _superLyricChannel.invokeMethod('clearLyric');
     } catch (_) {}
+  }
+
+  /// 打印一次服务端探测结果：区分「没装 SuperLyric」「装了但没授权」「旧版 3.x」。
+  /// 协议打开时打一条日志就够，失败静默（探测本身要过 Binder，异常不影响播放）。
+  Future<void> _logSuperLyricStatus() async {
+    try {
+      final info = await _superLyricChannel.invokeMethod<Map<Object?, Object?>>(
+        'status',
+      );
+      debugPrint(
+        '[SuperLyric] available=${info?['available']} '
+        'serverApiVersion=${info?['serverApiVersion']}',
+      );
+    } catch (_) {}
+  }
+
+  /// 单行 → SuperLyric 4.0 `Line` 的载荷。
+  ///
+  /// 时间必须已收敛成原生构造器能接受的口径：start 非负、end 不早于 start、逐字按
+  /// start 升序。任一项违规都会让原生侧构造 `Line` 抛 IllegalArgumentException，
+  /// 整份文档（整首歌）发不出去，所以脏数据在这里就地修正而不是上报。
+  Map<String, Object?> _superLyricLinePayload(LyricLine line, int? nextStart) {
+    final start = line.startTime < 0 ? 0 : line.startTime;
+    // LRC 行 duration 可能为 0（endTime == startTime），补一个合法 end（参照 Lyricon）
+    var end = line.endTime > start ? line.endTime : start + 5000;
+    // 行尾不得越过下一行起点（SuperLyric 的数据校验要求行时序不交叠）
+    if (nextStart != null && nextStart > start && end > nextStart) {
+      end = nextStart;
+    }
+    final words = <Map<String, Object?>>[
+      for (final w in line.words)
+        {
+          'text': w.text,
+          'start': w.startTime < 0 ? 0 : w.startTime,
+          'end':
+              (w.startTime < 0 ? 0 : w.startTime) +
+              (w.duration < 0 ? 0 : w.duration),
+        },
+    ];
+    // 逐字契约要求按 start 升序：KRC 帧本身有序，但跨行合并后可能带出乱序帧
+    if (words.length > 1) {
+      words.sort(
+        (a, b) => (a['start']! as int).compareTo(b['start']! as int),
+      );
+    }
+    // 翻译/罗马音受共用开关 _pushTranslation / _pushRoma 控制；同时存在时仍按
+    // 「优先翻译」二选一 —— 3.x 接收端只有 secondary 一个副歌词位，两个都发会被
+    // 固定显示成 roma，与设置不符。
+    final translation = _pushTranslation ? line.translation : null;
+    final roma = _pushRoma ? line.roma : null;
+    final hasTranslation = translation != null && translation.isNotEmpty;
+    final hasRoma = roma != null && roma.isNotEmpty;
+    final translationValue =
+        hasTranslation && hasRoma && !_superLyricPreferTranslation
+        ? null
+        : translation;
+    final romaValue = hasRoma && hasTranslation && _superLyricPreferTranslation
+        ? null
+        : roma;
+    return {
+      'text': line.text,
+      'start': start,
+      'end': end,
+      'words': words,
+      if (translationValue != null && translationValue.isNotEmpty)
+        'translation': translationValue,
+      if (romaValue != null && romaValue.isNotEmpty) 'phonetic': romaValue,
+    };
   }
 
   /// 歌词加载结果已落入 [_lines]：更新锁屏占位状态并立即整包重推。
@@ -2006,11 +2301,36 @@ class DesktopLyricService {
   /// LyricInfo：歌词就绪后推送一次整首歌词（_lyricInfoPushed 去重，每首歌 1 次）。
   /// 仅在 [_pushLyricInfo] 真正完成推送后才置位去重标志：若中途因无歌/空行等提前
   /// 返回，则保持 false 让后续 tick 重试，避免该曲 lyricInfo 永久丢失。
-  void _maybePushLyricInfo() {
-    if (!_lyricInfoEnabled || _lyricInfoPushed) return;
+  ///
+  /// 门控放宽：CarWith 车机歌词开启时也要走这条链路 —— 原生把整首
+  /// `ucar.media.metadata.LYRICS_WHOLE` 从 lyricInfo 里提取（Dart 侧无需另拼），
+  /// 规格 §一 要求「车机歌词开着就必须保证整首已发布」。两开关都关时
+  /// 判据与上游逐字相同。
+  Future<void> _maybePushLyricInfo() async {
+    if ((!_lyricInfoEnabled && !_carWithLyricEnabled) ||
+        _lyricInfoPushed ||
+        _lyricInfoPushInProgress) {
+      return;
+    }
     if (_lines.isEmpty) return;
-    if (_pushLyricInfo()) {
-      _lyricInfoPushed = true;
+    final player = _player;
+    final song = player?.currentSong;
+    if (song == null) return;
+    final revision = _lyricInfoPushRevision;
+    final sessionGeneration = _sessionGeneration;
+    _lyricInfoPushInProgress = true;
+    try {
+      final delivered = await _pushLyricInfo();
+      if (delivered &&
+          revision == _lyricInfoPushRevision &&
+          sessionGeneration == _sessionGeneration &&
+          song.id == _player?.currentSong?.id) {
+        _lyricInfoPushed = true;
+      }
+    } catch (_) {
+      // 保留未推送状态，后续歌词 tick 会重试。
+    } finally {
+      _lyricInfoPushInProgress = false;
     }
   }
 
@@ -2023,8 +2343,11 @@ class DesktopLyricService {
   /// 翻译/罗马音 lane 受共用开关 [_pushTranslation] / [_pushRoma] 控制
   /// （与 ColorOS 模式共用归一化规则，原生侧 hasTranslation 能力位口径一致）。
   /// 返回是否真正发起了推送（供 _maybePushLyricInfo 决定是否置位去重标志）。
-  bool _pushLyricInfo() {
-    if (!_lyricInfoEnabled || _player == null) return false;
+  /// 门控与 [_maybePushLyricInfo] 同步放宽（CarWith 整首链路），两处成对改。
+  Future<bool> _pushLyricInfo() async {
+    if ((!_lyricInfoEnabled && !_carWithLyricEnabled) || _player == null) {
+      return false;
+    }
     final song = _player!.currentSong;
     if (song == null) return false;
 
@@ -2043,7 +2366,7 @@ class DesktopLyricService {
     );
     if (json.isEmpty) return false; // 无有效歌词行：不推送（保持移除状态）
 
-    MediaNotificationService.updateLyricInfo(
+    return MediaNotificationService.tryUpdateLyricInfo(
       jsonEncode(json),
       songId: song.id,
       sessionGeneration: _sessionGeneration,
@@ -2052,7 +2375,6 @@ class DesktopLyricService {
         includeTranslation: _pushTranslation,
       ),
     );
-    return true;
   }
 
   /// 二分查找当前播放位置对应的歌词行 index。

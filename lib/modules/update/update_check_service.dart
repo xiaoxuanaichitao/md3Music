@@ -133,6 +133,21 @@ class UpdateCheckService {
 
   void _notify(ReleaseInfo release, String current) {
     final currentPart = current.isEmpty ? '' : '（当前 $current）';
-    _notifier('发现新版本 ${release.tagName}$currentPart，可在「设置 → 关于」中更新');
+    _notifier('天乐发现新版本 ${release.tagName}$currentPart，可在「设置 → 关于」中更新');
+  }
+
+  /// 手动检查更新（忽略 12 小时冷却与已提醒记录），返回最新 Release 信息。
+  Future<({ReleaseInfo? release, bool hasUpdate, String currentVersion})>
+  checkManually() async {
+    final current = await _readCurrentVersion();
+    final release = await _source.fetchLatest();
+    if (release == null) {
+      return (release: null, hasUpdate: false, currentVersion: current);
+    }
+    final newer = isNewerRelease(release.version, current);
+    if (newer) {
+      await _settings.setUpdateLastNotifiedVersion(release.version);
+    }
+    return (release: release, hasUpdate: newer, currentVersion: current);
   }
 }

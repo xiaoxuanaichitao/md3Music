@@ -1,16 +1,24 @@
+import 'dart:math' as math;
+
 import 'package:dpad/dpad.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:m3e_core/m3e_core.dart';
 import 'package:provider/provider.dart';
+import '../../core/build_flags.dart';
+import '../../core/glass/glass_mode.dart';
 import '../../core/layout/adaptive_navigator.dart';
+import '../../core/layout/bottom_chrome_scope.dart';
+import '../../core/layout/responsive_layout.dart';
 import '../../core/remote/tv_scroll_region.dart';
 import '../../core/theme/app_dimens.dart';
 import '../../providers/kugou_provider.dart';
+import '../../providers/player_provider.dart';
 import '../../services/kugou_api/kugou_models.dart';
 import '../../widgets/album_card.dart';
 import '../../widgets/pinchable_grid_view.dart';
 import '../../widgets/playlist_cover_hero.dart';
 import 'album_detail_page.dart';
+import '../../widgets/scroll_aware_app_bar.dart';
 
 /// 新碟上架浏览页（从发现页迁移）。
 class NewAlbumBrowsePage extends StatefulWidget {
@@ -39,14 +47,35 @@ class _NewAlbumBrowsePageState extends State<NewAlbumBrowsePage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('新碟上架')),
-      body: _isLoading
-          ? const Center(child: M3ELoadingIndicator())
-          : Selector<KugouProvider, List<KugouAlbumBrief>>(
+    // 液态玻璃：顶栏浮在内容之上 + alpha 渐变遮罩；网格顶部补栏高，
+    // 首行封面不被浮顶栏压住。开关翻转时 ListenableBuilder 重建同帧换型。
+    return ListenableBuilder(
+      listenable: kLiquidGlassEnabled,
+      builder: (context, _) {
+        final glass = glassAppBarFloats();
+        return Scaffold(
+          extendBodyBehindAppBar: glass,
+          // 与听书页同款 ScrollAwareAppBar（遮罩无断层，返回键自动玻璃化）。
+          appBar: ScrollAwareAppBar(
+            title: '新碟上架',
+            opaque: true,
+          ),
+          body: _isLoading
+              ? const Center(child: M3ELoadingIndicator())
+              : Selector<KugouProvider, List<KugouAlbumBrief>>(
               selector: (_, kugou) => kugou.topAlbums,
               builder: (context, list, _) {
                 if (list.isEmpty) return const Center(child: Text('暂无数据'));
+                final hasCurrentSong = context.select<PlayerProvider, bool>(
+                  (player) => player.currentSong != null,
+                );
+                final miniPlayerInset =
+                    BottomChromeScope.playerContentBottomInsetOf(
+                      context,
+                      hasPlayer: hasCurrentSong &&
+                          !kTvBuild &&
+                          !isDesktopLayout(context),
+                    );
                 // 一次构造喂给卡片、tag、详情页三处：id 口径必须与 AlbumDetailPage
                 // 收到的 widget.album.id 逐字一致，对不上就是静默不飞。
                 final albums = [for (final a in list) a.toAlbum()];
@@ -61,8 +90,15 @@ class _NewAlbumBrowsePageState extends State<NewAlbumBrowsePage> {
                   horizontalEdge: DpadEdgeBehavior.leave,
                   child: PinchableGridView(
                     padding: EdgeInsets.fromLTRB(
-                      AppSpacing.lg, AppSpacing.lg, AppSpacing.lg,
-                      AppSpacing.lg + MediaQuery.paddingOf(context).bottom,
+                      AppSpacing.lg,
+                      // 与听书页同口径：内容紧贴栏底，遮罩平滑渐隐无断层。
+                      glassTopContentInsetWithMask(context),
+                      AppSpacing.lg,
+                      AppSpacing.lg +
+                          math.max(
+                            MediaQuery.paddingOf(context).bottom,
+                            miniPlayerInset,
+                          ),
                     ),
                     childAspectRatio: 0.8,
                     spacing: 12,
@@ -84,6 +120,8 @@ class _NewAlbumBrowsePageState extends State<NewAlbumBrowsePage> {
                 );
               },
             ),
+        );
+      },
     );
   }
 }

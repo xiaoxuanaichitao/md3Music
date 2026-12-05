@@ -139,40 +139,40 @@ class _SongMenuHeaderState extends State<SongMenuHeader>
       padding: const EdgeInsets.fromLTRB(16, 20, 16, 16),
       child: Row(
         children: [
-          // 左侧封面槽位：外层 84×84 固定，收缩时右侧文字不回流跳动；
-          // 内层封面在槽位中心收缩（84 → 2×16=32，圆角恒 16，32 即正圆）。
+          // 左侧封面槽位：点击可打开封面预览并保存静态/动态封面
           GestureDetector(
-            onTap: () => SongCoverSaver.showCoverPreviewDialog(context, widget.song),
+            onTap: () =>
+                SongCoverSaver.showCoverPreviewDialog(context, widget.song),
             child: SizedBox(
-            width: _kCoverSize,
-            height: _kCoverSize,
-            child: Center(
-              // 探针包在 AnimatedBuilder 外层：子树尺寸每帧变化时探针
-              // paint 自然逐帧上报，无需随动画重建探针本身。
-              child: CoverGeometryProbe(
-                onRect: (rect, _) => _ballScreenRect = rect,
-                child: AnimatedBuilder(
-                  animation: _shrinkAnim,
-                  builder: (context, _) {
-                    final size = lerpDouble(
-                      _kCoverSize,
-                      _kCoverRadius * 2,
-                      _shrinkAnim.value,
-                    )!;
-                    return ClipRRect(
-                      borderRadius:
-                          BorderRadius.circular(_kCoverRadius),
-                      child: SizedBox(
-                        width: size,
-                        height: size,
-                        child: FittedBox(child: _ballChild),
-                      ),
-                    );
-                  },
+              width: _kCoverSize,
+              height: _kCoverSize,
+              child: Center(
+                // 探针包在 AnimatedBuilder 外层：子树尺寸每帧变化时探针
+                // paint 自然逐帧上报，无需随动画重建探针本身。
+                child: CoverGeometryProbe(
+                  onRect: (rect, _) => _ballScreenRect = rect,
+                  child: AnimatedBuilder(
+                    animation: _shrinkAnim,
+                    builder: (context, _) {
+                      final size = lerpDouble(
+                        _kCoverSize,
+                        _kCoverRadius * 2,
+                        _shrinkAnim.value,
+                      )!;
+                      return ClipRRect(
+                        borderRadius:
+                            BorderRadius.circular(_kCoverRadius),
+                        child: SizedBox(
+                          width: size,
+                          height: size,
+                          child: FittedBox(child: _ballChild),
+                        ),
+                      );
+                    },
+                  ),
                 ),
               ),
             ),
-          ),
           ),
           const SizedBox(width: 16),
           // 右侧文字信息：歌名 / 歌手 / 专辑（与改动前逐行一致）

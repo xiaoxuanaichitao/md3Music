@@ -22,6 +22,7 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Bundle
 import android.os.IBinder
 import android.os.PowerManager
 import android.os.SystemClock
@@ -29,14 +30,12 @@ import android.provider.Settings
 import android.support.v4.media.session.PlaybackStateCompat
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.media3.session.legacy.MediaBrowserCompat
+import androidx.media3.session.legacy.MediaDescriptionCompat
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.FlutterEngineCache
 import io.flutter.embedding.engine.dart.DartExecutor
 import io.flutter.plugin.common.MethodChannel
-import com.hchen.superlyricapi.SuperLyricData
-import com.hchen.superlyricapi.SuperLyricHelper
-import com.hchen.superlyricapi.SuperLyricLine
-import com.hchen.superlyricapi.SuperLyricWord
 import com.ryanheise.just_audio.AudioPlayer
 import io.flutter.plugins.GeneratedPluginRegistrant
 import io.github.proify.lyricon.provider.ConnectionListener
@@ -55,7 +54,6 @@ import io.github.proify.lyricon.lyric.model.Song
 
 class AudioPlaybackService : Service() {
     companion object {
-        const val CHANNEL_ID = "md3music_audio_playback"
         // 保活通知专用频道：以最低重要度静默显示，用户可长按进入系统通知设置关闭。
         // 通知对象常驻支撑 startForeground，避免服务被系统降级（DETACH 方案已废弃）。
         private const val LEGACY_KEEPALIVE_CHANNEL_ID = "md3music_keepalive"
@@ -86,6 +84,11 @@ class AudioPlaybackService : Service() {
         const val EXTRA_IS_FAVORITED = "isFavorited"
         const val EXTRA_BT_LYRIC_TEXT = "btLyricText"
         const val EXTRA_BT_LYRIC_ENABLED = "btLyricEnabled"
+        // 适配 CarWith：车机投屏逐句歌词通道（小米 CarWith / Jovi InCar）。
+        // 名字逐字锁定：成品验收按字符串常量在 classes.dex 里回读这些串。
+        const val ACTION_UPDATE_CAR_LYRIC = "com.md3music.md3music.ACTION_UPDATE_CAR_LYRIC"
+        const val EXTRA_CAR_LYRIC_TEXT = "carLyricText"
+        const val EXTRA_CAR_LYRIC_ENABLED = "carLyricEnabled"
         // LyricInfo 歌词转发：通过 MediaSession 元数据 extras.lyricInfo 发布整首歌词
         const val ACTION_UPDATE_LYRIC_INFO = "com.md3music.md3music.ACTION_UPDATE_LYRIC_INFO"
         const val EXTRA_LYRIC_INFO = "lyricInfo"
@@ -117,6 +120,23 @@ class AudioPlaybackService : Service() {
         // MD3Music fork v45：原子随身听循环模式切换（MSS PLAY_MODE intent 转发进来）
         const val ACTION_VIVO_MIX_PLAY_MODE = "com.md3music.md3music.ACTION_VIVO_MIX_PLAY_MODE"
         const val EXTRA_VIVO_MIX_PLAY_MODE = "vivoMixPlayMode"
+        // MD3Music fork v66：车机语音点歌（MSS 的 playFromSearch 钩子转发进来）
+        const val ACTION_PLAY_FROM_SEARCH = "com.md3music.md3music.ACTION_PLAY_FROM_SEARCH"
+        const val EXTRA_SEARCH_QUERY = "searchQuery"
+        // MD3Music fork v67：legacy browse 搜索（候选列表）与候选项回播
+        const val ACTION_BROWSE_SEARCH = "com.md3music.md3music.ACTION_BROWSE_SEARCH"
+        const val EXTRA_SEARCH_REQUEST_ID = "searchRequestId"
+        const val ACTION_SEARCH_ITEM_PLAY = "com.md3music.md3music.ACTION_SEARCH_ITEM_PLAY"
+        const val EXTRA_SEARCH_ITEM_PAYLOAD = "searchItemPayload"
+        const val EXTRA_SEARCH_ITEM_EXPIRED = "searchItemExpired"
+
+        /**
+         * 车机下电暂停开关的 SharedPreferences key。
+         * Dart 侧对应 SettingsRepository._keyCarModePowerOffPause
+         * （settings_car_mode_power_off_pause），Flutter 插件写入时自动加 `flutter.` 前缀。
+         */
+        private const val PREF_CAR_POWER_OFF_PAUSE =
+            "flutter.settings_car_mode_power_off_pause"
 
         private const val TAG = "AudioPlaybackService"
 
@@ -148,13 +168,54 @@ class AudioPlaybackService : Service() {
         // 磁盘缓存上限（张）：超限清空最旧文件，避免无限增长
         private const val COVER_CACHE_MAX = 200
 
+        /**
+         * 从磁盘封面缓存读取某 URL 对应的位图（供桌面小组件在进程重启后恢复封面）。
+         *
+         * 小组件缓存是进程内存变量，进程被回收后归零，桌面重新拉取 RemoteViews 时
+         * 就只剩占位底（用户看到「封面经常丢失」）。这里复用通知链已落盘的
+         * `cover_cache/`，只做纯解码、不联网。
+         *
+         * 与 [getCachedCover] 的区别：那个是实例方法且会写内存缓存；本方法给
+         * 小组件进程级调用，命中即返回并回填内存缓存。
+         */
+        fun readCachedCoverFromDisk(context: Context, artUrl: String): Bitmap? {
+            if (artUrl.isEmpty()) return null
+            return try {
+                coverMemoryCache.get(artUrl)?.let {
+                    if (!it.isRecycled) return it
+                    coverMemoryCache.remove(artUrl)
+                }
+                val dir = File(context.cacheDir, COVER_CACHE_DIR)
+                val cacheFile = File(dir, artworkCacheFileName(artUrl))
+                if (!cacheFile.exists()) return null
+                val bmp = decodeSampledCoverFile(cacheFile) ?: return null
+                coverMemoryCache.put(artUrl, bmp)
+                ArtworkDiskCache.touch(cacheFile)
+                Log.d(TAG, "小组件封面磁盘恢复命中 url=$artUrl")
+                bmp
+            } catch (e: Exception) {
+                Log.w(TAG, "小组件封面磁盘恢复失败 url=$artUrl", e)
+                null
+            }
+        }
+
         /// Dart 已完成恢复的引擎身份；旧引擎迟到的 ready 不得放行新引擎命令。
         @Volatile
         private var playerReadyEngine: FlutterEngine? = null
 
         /// 当前是否正在播放（供 LockScreenLyricReceiver 判断锁屏时是否拉起歌词界面）。
+        ///
+        /// 只在 `updateNotification()` 里赋值，是通知更新的**副产物**，不是真实播放态的
+        /// 权威来源：后台/通知链停摆时会冻结成过期值。因此它不得再用于"要不要派发下电
+        /// 暂停"这类决策（2026-11-19 诊断包实证 15/15 次被它判死），只作日志字段；
+        /// [isNowPlayingUpdatedAt] 让日志能自证这个值有多旧。
         @Volatile
         var isNowPlaying = false
+
+        /// [isNowPlaying] 最近一次被通知链写入的墙钟时间（ms）。
+        /// 0 表示本次进程内从未更新过（诊断包据此判断"状态压根没同步过"）。
+        @Volatile
+        var isNowPlayingUpdatedAt = 0L
 
         /// MD3Music fork v40：解析 Dart 推来的原子随身听三棵列表快照——静态实现，
         /// 前台主引擎通道（MainActivity）与 headless 引擎通道（本服务）共用一处。
@@ -253,8 +314,19 @@ class AudioPlaybackService : Service() {
                     if (bmp != null && !bmp.isRecycled) {
                         // 降采样到 512px 后再注入，避免大图常驻内存
                         val display = resizeCoverBitmap(bmp, 512)
+                        // v68：原先传 0L 表示「不限代次」，在代次守卫里等于永远有效
+                        // 直接放行，于是这条兜底链路的迟到结果可以覆盖到任意更晚的
+                        // 曲目上 —— 正是「切歌后旧封面回闪」的另一个入口。改为向
+                        // fork 要当前代次：同一首照常补封面，晚于换歌的结果被守卫丢弃。
                         AudioPlayer.updateActiveSessionMetadata(
-                            mediaId, 0L, title, artist, display, effective)
+                            mediaId,
+                            AudioPlayer.currentMetadataGeneration(),
+                            title, artist, display, effective)
+                        // 小组件封面同样要走这条兜底路径：本方法在「服务启动被系统拒绝」
+                        // 时被 MainActivity 调用，此时 updateNotification 那条主链路没跑，
+                        // 小组件就拿不到封面（用户看到 2×2 只有文字、封面空白）。
+                        // 这里补上落盘 + 状态写入 + 通知刷新，与主链路口径一致。
+                        widgetCoverWriter(appContext, display, effective)
                         Log.i(TAG, "injectCover: 封面注入成功 title=" + title)
                     } else {
                         Log.w(TAG, "injectCover: 封面加载失败 url=" + effective)
@@ -264,6 +336,62 @@ class AudioPlaybackService : Service() {
                 }
             }
             if (!accepted) Log.w(TAG, "封面注入队列已满，未能提交关键封面任务")
+        }
+
+        /// 清空三个桌面小组件的封面（当前歌曲没有可用封面时调用）。
+        ///
+        /// 与 [widgetCoverWriter] 相对：那个写封面，这个把封面状态置空并刷新，
+        /// 让小组件回落到占位底。**切歌到无封面歌曲时必须调用** —— 否则小组件会
+        /// 继续显示上一首的封面，用户看到「歌名变了、封面还是上一首」的错配
+        /// （真机实测：切到内嵌封面与 MediaStore 缩略图都取不到的本地 mp3 时触发）。
+        private fun clearWidgetArtwork(context: Context) {
+            try {
+                WidgetArtworkState.setArtwork(context, null, null)
+                MusicWidgetProvider.notifyArtworkChanged(context)
+                CoverPlayerWidgetProvider.notifyArtworkChanged(context)
+                ConceptWidgetProvider.notifyArtworkChanged(context)
+            } catch (e: Exception) {
+                Log.w(TAG, "clearWidgetArtwork 失败: ${e.message}", e)
+            }
+        }
+
+        /// 把封面同步给三个桌面小组件：落盘 + 写入小组件状态 + 触发刷新。
+        ///
+        /// 抽成函数是因为有两条封面产出的链路都要调它：
+        /// 1. `updateNotification` 的后台封面加载（主链路）；
+        /// 2. [injectCover]（服务启动被系统拒绝时的兜底链路）。
+        /// 早先只有主链路会写小组件状态，走兜底链路时小组件就只剩文字、封面空白。
+        private fun widgetCoverWriter(context: Context, display: Bitmap?, artUrl: String?) {
+            if (display == null || display.isRecycled) return
+            try {
+                artUrl?.let { putCoverCacheForWidget(context, it, display) }
+                // companion 内可用的是 resizeCoverBitmap（实例侧的 resizeBitmap 同逻辑）
+                WidgetArtworkState.setArtwork(
+                    context, resizeCoverBitmap(display, 400), artUrl)
+                MusicWidgetProvider.notifyArtworkChanged(context)
+                CoverPlayerWidgetProvider.notifyArtworkChanged(context)
+                ConceptWidgetProvider.notifyArtworkChanged(context)
+            } catch (e: Exception) {
+                Log.w(TAG, "widgetCoverWriter 失败: ${e.message}", e)
+            }
+        }
+
+        /// 静态版封面落盘（供 [widgetCoverWriter] 在无 service 实例时调用）。
+        private fun putCoverCacheForWidget(context: Context, artUrl: String, bmp: Bitmap) {
+            try {
+                val dir = File(context.cacheDir, COVER_CACHE_DIR)
+                if (!dir.exists()) dir.mkdirs()
+                val cacheFile = File(dir, artworkCacheFileName(artUrl))
+                if (!cacheFile.exists()) {
+                    FileOutputStream(cacheFile).use { out ->
+                        bmp.compress(Bitmap.CompressFormat.JPEG, 88, out)
+                        out.flush()
+                    }
+                }
+                coverMemoryCache.put(artUrl, bmp)
+            } catch (e: Exception) {
+                Log.w(TAG, "小组件封面落盘失败 url=$artUrl", e)
+            }
         }
 
         /// 兜底封面加载：http(s) 在线下载（成功写入内存缓存）；非 http 或下载失败时
@@ -516,6 +644,19 @@ class AudioPlaybackService : Service() {
                     Intent(context, AudioPlaybackService::class.java).apply { this.action = action }
                 )
             } catch (_: Exception) {}
+        }
+
+        /// 是否开启「熄火 / 关机时自动暂停」。默认 **false**（读不到、类型不符、
+        /// 取 SP 异常一律按关闭处理）——保证与历史版本行为完全一致。
+        ///
+        /// 每次信号到达时现读，所以设置页改开关**不需要**任何 MethodChannel 通知原生，
+        /// 也不需要重启进程（见 CarPowerSignal 的开关门）。
+        @JvmStatic
+        fun isCarPowerOffPauseEnabled(context: Context): Boolean = try {
+            context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+                .getBoolean(PREF_CAR_POWER_OFF_PAUSE, false)
+        } catch (_: Exception) {
+            false
         }
 
         fun acquireWakeLock(context: Context) {
@@ -1020,9 +1161,10 @@ class AudioPlaybackService : Service() {
         /**
          * 注册 SuperLyric MethodChannel（Dart → 原生单向）。
          * 由 MainActivity（正常启动）与 setupHeadlessChannels（进程被杀唤醒）共用。
-         * Dart 端在切歌 / 歌词行变化时推送当前行，本 handler 组装 SuperLyricData
-         * 经 SuperLyricHelper.sendLyric 发布到系统服务。播放/暂停由 SuperLyric
-         * 自动监听 App 的 MediaSession 处理（sendStop），此处不手动发送。
+         * 4.0 契约下只有整首文档与清空两类调用：Dart 端在歌词就绪 / 切歌 / 推送偏好
+         * 变化 / 元数据回写时调用 publishLyric，关闭协议或无歌词时调用 clearLyric。
+         * 当前行与播放进度由 SuperLyric 依 App 的 MediaSession 自行推算，此通道不再
+         * 有逐行推送，也不发播放状态。
          */
         fun registerSuperLyricChannel(engine: FlutterEngine) {
             val channel = MethodChannel(
@@ -1030,51 +1172,15 @@ class AudioPlaybackService : Service() {
                 "com.md3music.md3music/super_lyric"
             )
             channel.setMethodCallHandler { call, result ->
-                if (call.method != "sendLyric") {
-                    result.notImplemented()
-                    return@setMethodCallHandler
-                }
-                val arg = call.arguments as? Map<*, *> ?: run {
-                    result.success(false)
-                    return@setMethodCallHandler
-                }
-                @Suppress("UNCHECKED_CAST")
-                val wordsRaw = arg["words"] as? List<Map<*, *>> ?: emptyList()
-                val words = wordsRaw.mapNotNull { w ->
-                    val text = w["text"] as? String ?: return@mapNotNull null
-                    val start = (w["start"] as? Number)?.toLong() ?: 0L
-                    val end = (w["end"] as? Number)?.toLong() ?: 0L
-                    SuperLyricWord(text, start, end)
-                }
-                val startTime = (arg["startTime"] as? Number)?.toLong() ?: 0L
-                val endTime = (arg["endTime"] as? Number)?.toLong() ?: 0L
-                val text = arg["text"] as? String
-                val translation = arg["translation"] as? String
-                val roma = arg["roma"] as? String
-
-                val data = SuperLyricData()
-                (arg["title"] as? String)?.let { data.setTitle(it) }
-                (arg["artist"] as? String)?.let { data.setArtist(it) }
-                if (!text.isNullOrEmpty()) {
-                    data.setLyric(SuperLyricLine(text, words.toTypedArray(), startTime, endTime))
-                }
-                if (!translation.isNullOrEmpty()) {
-                    data.setTranslation(SuperLyricLine(translation, startTime, endTime))
-                }
-                if (!roma.isNullOrEmpty()) {
-                    data.setSecondary(SuperLyricLine(roma, startTime, endTime))
-                }
-
-                try {
-                    SuperLyricHelper.sendLyric(data)
-                    android.util.Log.d("SuperLyricDebug",
-                        "sendLyric: title='${arg["title"]}', artist='${arg["artist"]}', " +
-                        "text='$text', words=${words.size}, translation='$translation', roma='$roma'")
-                    result.success(true)
-                } catch (e: Exception) {
-                    android.util.Log.w("SuperLyricDebug",
-                        "sendLyric failed: ${e.javaClass.simpleName}: ${e.message}")
-                    result.success(false)
+                when (call.method) {
+                    "publishLyric" -> SuperLyricPublisher.publish(
+                        call.arguments as? Map<*, *>
+                    ) { outcome -> result.success(outcome) }
+                    "clearLyric" -> SuperLyricPublisher.clear { outcome ->
+                        result.success(outcome)
+                    }
+                    "status" -> SuperLyricPublisher.status { info -> result.success(info) }
+                    else -> result.notImplemented()
                 }
             }
         }
@@ -1175,11 +1281,25 @@ class AudioPlaybackService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    /** 「划掉后台自动退出」：支持该回调的 ROM 立即销毁，其余由任务移除监听服务兜底。 */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (SwipeExitPolicy.shouldSwipeExit(applicationContext)) {
+            RingLog.i("SwipeExit", "AudioPlaybackService.onTaskRemoved entered")
+            SwipeExitPolicy.executeExit(applicationContext)
+            return
+        }
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onCreate() {
         super.onCreate()
+        // 「划掉后台自动退出」：独立 stopWithTask 服务监听系统任务移除。
+        SwipeExitPolicy.startTaskRemovalService(applicationContext)
         createNotificationChannel()
         notificationManager = getSystemService(NotificationManager::class.java)
         registerReceiver()
+        // 车机下电暂停：无条件注册，开关在信号到达时判（保证开关即时生效）
+        registerCarPowerReceiver()
         // 锁屏歌词：动态注册 SCREEN_OFF/SCREEN_ON 广播（前台服务存活期间注册，
         // 比 manifest 静态广播在 MIUI 等 ROM 上更可靠）
         try {
@@ -1241,11 +1361,9 @@ class AudioPlaybackService : Service() {
         // 创建 provider 后立即读 SharedPreferences 恢复 enabled，并通知 Dart
         // 端通过 auto_restored 事件触发重推当前歌曲。
         restoreLyriconStateIfNeeded()
-        // 注册 SuperLyric 发布者（应用播放服务启动即首次播放时注册，进程终止后系统自动清理；
-        // 播放/暂停由 SuperLyric 自动监听 App 的 MediaSession 处理）
-        try {
-            SuperLyricHelper.registerPublisher()
-        } catch (_: Exception) {}
+        // SuperLyric 4.0 无显式注册步骤：AAR 清单里的 superlyricapi_version_code 决定
+        // 准入等级，首次 publish 即由客户端自动完成登记（3.x 的 registerPublisher 已移除）。
+        // 播放/暂停由 SuperLyric 依 App 的 MediaSession 自行监听，这里不做任何登记。
         // 恢复蓝牙歌词开关：避免冷启动后开关丢失（Flutter 端也会再推一次，幂等）
         restoreBluetoothLyricState()
         // 方案B阶段1：绑定媒体3会话承载服务（实例化 host，供 fork 会话渲染 now playing 通知）。
@@ -1266,6 +1384,13 @@ class AudioPlaybackService : Service() {
                 override fun onToggleFavorite() {
                     handleAction(ACTION_TOGGLE_FAVORITE)
                 }
+                // MD3Music fork v64：原子随身听 ❤️ 收藏（岛经 setRating 发 HeartRating，
+                // 带的是"目标态"而不是 toggle 意图）。不走通知栏 toggleFavorite 那条链
+                // —— 它依赖 navigator 上下文，后台引擎（App 未起界面）下取不到就静默
+                // 失败，表现为岛上点红心毫无反应。
+                override fun onSetFavorite(favorite: Boolean) {
+                    dispatchVivoMixRating(favorite)
+                }
                 // MD3Music fork v45：原子随身听循环模式切换（岛 PLAY_MODE 命令）。
                 override fun onPlayMode(mode: Int) {
                     dispatchVivoMixPlayMode(mode)
@@ -1277,6 +1402,12 @@ class AudioPlaybackService : Service() {
                 override fun onPause() {
                     Log.i(TAG, "Media3 user pause intent forwarded to Flutter")
                     handleAction(ACTION_PAUSE)
+                }
+                // Issue #190：Dart 暂停会作废播放请求；Media3 恢复播放必须让 Dart
+                // 重新走 resume()。复用媒体键队列，保留 commandId、重试与 headless 唤醒。
+                override fun onPlay() {
+                    Log.i(TAG, "Media3 user play intent forwarded to Flutter")
+                    handleMediaButtonCommand("play")
                 }
             })
         } catch (_: Throwable) {}
@@ -1344,6 +1475,7 @@ class AudioPlaybackService : Service() {
                 foregroundStarted = false
                 releaseWakeLock()
                 isNowPlaying = false
+                isNowPlayingUpdatedAt = SystemClock.elapsedRealtime()
                 // 停止播放/退出 App 后锁屏歌词不应残留
                 LockScreenLyricActivity.dismiss()
                 stopSelf()
@@ -1372,6 +1504,30 @@ class AudioPlaybackService : Service() {
                     intent?.getIntExtra(EXTRA_VIVO_MIX_PLAY_MODE, 1) ?: 1)
                 return START_NOT_STICKY
             }
+            // MD3Music fork v66：车机语音点歌——转 Dart 按关键词搜索并起播。
+            ACTION_PLAY_FROM_SEARCH -> {
+                dispatchPlayFromSearch(intent?.getStringExtra(EXTRA_SEARCH_QUERY))
+                return START_NOT_STICKY
+            }
+            // MD3Music fork v67：legacy browse 搜索——Dart 回包后由本服务结算 legacy Result。
+            ACTION_BROWSE_SEARCH -> {
+                dispatchBrowseSearch(
+                    intent?.getStringExtra(EXTRA_SEARCH_QUERY),
+                    intent?.getStringExtra(EXTRA_SEARCH_REQUEST_ID),
+                )
+                return START_NOT_STICKY
+            }
+            // MD3Music fork v67：桥接端点回候选条目（mediaId = md3srch:<n>）。
+            ACTION_SEARCH_ITEM_PLAY -> {
+                if (intent?.getBooleanExtra(EXTRA_SEARCH_ITEM_EXPIRED, false) == true) {
+                    dispatchSearchItemExpired()
+                } else {
+                    dispatchSearchItemPlay(
+                        intent?.getBundleExtra(EXTRA_SEARCH_ITEM_PAYLOAD),
+                    )
+                }
+                return START_NOT_STICKY
+            }
             ACTION_MEDIA_BUTTON -> {
                 // 线控耳机唤醒播放：先保证前台服务状态（startForegroundService 必须尽快
                 // 调用 startForeground，否则 Android 12+ 会抛 ForegroundServiceDidNotStartInTimeException）
@@ -1391,6 +1547,14 @@ class AudioPlaybackService : Service() {
             ACTION_SET_BT_LYRIC_ENABLED -> {
                 bluetoothLyricEnabled = intent?.getBooleanExtra(EXTRA_BT_LYRIC_ENABLED, false) ?: false
                 refreshMetadata()
+                return START_STICKY
+            }
+            // 适配 CarWith：车机投屏逐句歌词（前台 MainActivity / headless 通道都汇到这里）。
+            ACTION_UPDATE_CAR_LYRIC -> {
+                applyCarWithLyricLine(
+                    intent?.getStringExtra(EXTRA_CAR_LYRIC_TEXT) ?: "",
+                    intent?.getBooleanExtra(EXTRA_CAR_LYRIC_ENABLED, false) ?: false,
+                )
                 return START_STICKY
             }
             ACTION_UPDATE_LYRIC_INFO -> {
@@ -1566,6 +1730,158 @@ class AudioPlaybackService : Service() {
         }
     }
 
+    // MD3Music fork v64：岛 ❤️ 收藏目标态 → 转发 Dart（Dart 按目标态收藏/取消）。
+    // 与 dispatchVivoMixPlayMode 同链路：MethodChannel 打到 Flutter 引擎。
+    private fun dispatchVivoMixRating(favorite: Boolean) {
+        val engine = flutterEngine ?: staticFlutterEngine
+        if (engine == null) {
+            return
+        }
+        runOnMainThread {
+            MethodChannel(
+                engine.dartExecutor.binaryMessenger,
+                "com.md3music.md3music/floating_lyric",
+            ).invokeMethod("vivoMixRating", mapOf("favorite" to favorite))
+        }
+    }
+
+    /// MD3Music fork v66：车机语音点歌——把关键词转给 Dart（搜索 + 打分择优 + 整批入队）。
+    /// 与 vivo 点播同口径：引擎不可用直接丢弃（会话由该引擎创建，引擎在则会话在）。
+    /// `playFromSearch` 没有标准失败回调，成败反馈只能靠 Dart 侧 toast。
+    private fun dispatchPlayFromSearch(query: String?) {
+        if (query.isNullOrBlank()) return
+        val engine = flutterEngine ?: staticFlutterEngine
+        if (engine == null) {
+            Log.w(TAG, "playFromSearch dropped: no engine, q=$query")
+            return
+        }
+        runOnMainThread {
+            MethodChannel(engine.dartExecutor.binaryMessenger, "com.md3music.md3music/floating_lyric")
+                .invokeMethod("playFromSearch", mapOf("query" to query))
+        }
+    }
+
+    /// MD3Music fork v67：legacy browse 搜索——Dart 返回候选列表后转成 legacy
+    /// MediaItem 并结算 Result。空结果必须回 emptyList()：回 null 会被框架转成
+    /// RESULT_ERROR，桥接端会当成"搜索未实现"而关闭入口。
+    private fun dispatchBrowseSearch(query: String?, requestId: String?) {
+        if (requestId.isNullOrEmpty()) return
+        if (query.isNullOrBlank()) {
+            BrowseSearchRegistry.settleEmpty(requestId)
+            return
+        }
+        val engine = flutterEngine ?: staticFlutterEngine
+        if (engine == null) {
+            Log.w(TAG, "browseSearch dropped: no engine, q=$query")
+            BrowseSearchRegistry.settleEmpty(requestId)
+            return
+        }
+        runOnMainThread {
+            try {
+                MethodChannel(
+                    engine.dartExecutor.binaryMessenger,
+                    "com.md3music.md3music/floating_lyric",
+                ).invokeMethod(
+                    "browseSearch",
+                    mapOf("query" to query, "requestId" to requestId),
+                    object : MethodChannel.Result {
+                        override fun success(result: Any?) {
+                            BrowseSearchRegistry.settle(requestId, buildSearchItems(result))
+                        }
+
+                        override fun error(
+                            errorCode: String,
+                            errorMessage: String?,
+                            errorDetails: Any?,
+                        ) {
+                            Log.w(TAG, "browseSearch error: $errorCode $errorMessage")
+                            BrowseSearchRegistry.settleEmpty(requestId)
+                        }
+
+                        override fun notImplemented() {
+                            Log.w(TAG, "browseSearch notImplemented")
+                            BrowseSearchRegistry.settleEmpty(requestId)
+                        }
+                    },
+                )
+            } catch (t: Throwable) {
+                Log.w(TAG, "browseSearch invoke failed", t)
+                BrowseSearchRegistry.settleEmpty(requestId)
+            }
+        }
+    }
+
+    /// 把 Dart 回传的 `List<Map>` 转成 legacy 候选条目。
+    /// mediaId 用不透明序号 `md3srch:<n>`，完整 payload 存进 BrowseSearchRegistry，
+    /// 供后续 playFromMediaId 回播时精确还原（hash/albumId/albumAudioId 缺一不可）。
+    private fun buildSearchItems(raw: Any?): List<MediaBrowserCompat.MediaItem> {
+        val list = raw as? List<*> ?: return emptyList()
+        val items = ArrayList<MediaBrowserCompat.MediaItem>(list.size)
+        for (entry in list) {
+            val map = entry as? Map<*, *> ?: continue
+            val hash = map["id"] as? String
+            if (hash.isNullOrEmpty()) continue
+            val payload = hashMapOf<String, Any?>(
+                "id" to hash,
+                "title" to map["title"],
+                "artist" to map["artist"],
+                "album" to map["album"],
+                "albumId" to map["albumId"],
+                "albumAudioId" to map["albumAudioId"],
+                "artworkUri" to map["artworkUri"],
+                "durationMs" to map["durationMs"],
+            )
+            val mediaId = BrowseSearchRegistry.putPayload(payload)
+            val builder = MediaDescriptionCompat.Builder().setMediaId(mediaId)
+            (map["title"] as? String)?.let { builder.setTitle(it) }
+            (map["artist"] as? String)?.let { builder.setSubtitle(it) }
+            (map["artworkUri"] as? String)?.let { builder.setIconUri(Uri.parse(it)) }
+            val extras = Bundle()
+            (map["durationMs"] as? Number)?.let { extras.putLong("duration_ms", it.toLong()) }
+            builder.setExtras(extras)
+            items.add(
+                MediaBrowserCompat.MediaItem(
+                    builder.build(),
+                    MediaBrowserCompat.MediaItem.FLAG_PLAYABLE,
+                )
+            )
+        }
+        return items
+    }
+
+    /// MD3Music fork v67：桥接端点回候选条目——payload 原样回传 Dart 起播。
+    private fun dispatchSearchItemPlay(payload: Bundle?) {
+        val engine = flutterEngine ?: staticFlutterEngine
+        if (engine == null || payload == null) {
+            dispatchSearchItemExpired()
+            return
+        }
+        val args = HashMap<String, Any?>()
+        for (key in payload.keySet()) {
+            when (val value = payload.get(key)) {
+                is String -> args[key] = value
+                is Int -> args[key] = value
+                is Long -> args[key] = value
+                is Double -> args[key] = value
+                is Boolean -> args[key] = value
+                else -> Unit
+            }
+        }
+        runOnMainThread {
+            MethodChannel(engine.dartExecutor.binaryMessenger, "com.md3music.md3music/floating_lyric")
+                .invokeMethod("searchResultPlay", args)
+        }
+    }
+
+    /// MD3Music fork v67：候选条目已失效（进程重启 / TTL 过期 / 无引擎）——提示重搜。
+    private fun dispatchSearchItemExpired() {
+        val engine = flutterEngine ?: staticFlutterEngine ?: return
+        runOnMainThread {
+            MethodChannel(engine.dartExecutor.binaryMessenger, "com.md3music.md3music/floating_lyric")
+                .invokeMethod("searchItemExpired", null)
+        }
+    }
+
     /// 解决方案B阶段5：前台服务保活通知。
     /// 展示层已由媒体3 now-playing 通知（MD3MusicMediaSessionService）承载，本服务仍需保持前台
     /// （后台 Flutter 引擎/WakeLock 保活）。
@@ -1609,16 +1925,25 @@ class AudioPlaybackService : Service() {
     /// 的 provider 链），本占位只负责在 5s 死线内完成 startForeground 登记并
     /// 在被系统拒绝时自停（startForegroundDetached 的 catch 崩溃防护依赖
     /// foregroundStarted 只在成功后置位）。
+    ///
+    /// 渠道必须与 showNotification/refreshKeepaliveForeground 一致用
+    /// KEEPALIVE_CHANNEL_ID（同一 ID 1002 覆盖更新）：旧的 md3music_audio_playback
+    /// 渠道曾发「准备播放」占位，随后保活通知换渠道发布，两个渠道的通知被
+    /// SystemUI 当成两条并存 —— 播放后「准备播放」仍滞留通知栏（issue #245）。
     private fun ensureForeground() {
         if (foregroundStarted) return
         try {
-            val builder = NotificationCompat.Builder(this, CHANNEL_ID)
+            val builder = NotificationCompat.Builder(this, KEEPALIVE_CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_launcher_monochrome)
-                .setContentTitle("md3music")
-                .setContentText("准备播放")
+                .setContentTitle("")
+                .setContentText(KEEPALIVE_NOTIFICATION_TEXT)
+                .setContentIntent(launchPendingIntent())
                 .setOngoing(true)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPriority(NotificationCompat.PRIORITY_MIN)
                 .setOnlyAlertOnce(true)
-                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setShowWhen(false)
+                .setSilent(true)
             startForegroundDetached(builder)
         } catch (_: Exception) {}
     }
@@ -1688,6 +2013,14 @@ class AudioPlaybackService : Service() {
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "media command dispatch failed: $e")
+                // 此前只进 logcat，环形与落盘双盲（2026-11-05 报告问题 #3）：
+                // 信号到了但派发炸掉时，诊断包同样无从判断，这里补齐。
+                // 罕见事件（派发重试全失败才走到），不违反 RingLog 低频约束。
+                RingLog.e("MediaCmd", "media command dispatch failed", e)
+                CarPowerLogFile.write(
+                    this@AudioPlaybackService,
+                    "dispatch failed (cmd queue): ${e.message}"
+                )
                 mediaCommandQueue.discardPending()
             } finally {
                 if (mediaCommandQueue.finishDispatch()) launchMediaCommandDispatcher()
@@ -1742,6 +2075,12 @@ class AudioPlaybackService : Service() {
             if (!delivered) {
                 mediaCommandQueue.dropIfPending(command.id)
                 Log.e(TAG, "media command ${command.method} exhausted retries")
+                // 罕见事件（重试全失败），走 RingLog 合规；落盘供断电后取证。
+                RingLog.e("MediaCmd", "media command ${command.method} exhausted retries")
+                CarPowerLogFile.write(
+                    this@AudioPlaybackService,
+                    "dispatch exhausted retries: ${command.method}"
+                )
             }
         }
     }
@@ -1998,6 +2337,7 @@ class AudioPlaybackService : Service() {
                         foregroundStarted = false
                         releaseWakeLock()
                         isNowPlaying = false
+                        isNowPlayingUpdatedAt = SystemClock.elapsedRealtime()
                         LockScreenLyricActivity.dismiss()
                         stopSelf()
                         result.success(true)
@@ -2016,6 +2356,15 @@ class AudioPlaybackService : Service() {
                     "setBluetoothLyricEnabled" -> {
                         bluetoothLyricEnabled = call.argument<Boolean>("enabled") ?: false
                         refreshMetadata()
+                        result.success(true)
+                    }
+                    // 适配 CarWith：车机投屏逐句歌词——headless 无 Activity，不过 Intent，
+                    // 直接进程内调同一落点（与前台 MainActivity→ACTION 路径行为一致）。
+                    "updateCarWithLyricLine" -> {
+                        applyCarWithLyricLine(
+                            call.argument<String>("lyric") ?: "",
+                            call.argument<Boolean>("enabled") ?: false,
+                        )
                         result.success(true)
                     }
                     // 锁屏歌词：开关 / 数据推送（正常启动走 MainActivity，headless 在此兜底）
@@ -2059,6 +2408,15 @@ class AudioPlaybackService : Service() {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) Settings.canDrawOverlays(this) else true
                         )
                     }
+                    "setStatusBarLyricMode" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: false
+                        val ok = FloatingLyricService.instance?.handleSetStatusBarMode(enabled) ?: true
+                        if (ok) {
+                            getSharedPreferences(FloatingLyricService.PREFS_STATUS_NAME, MODE_PRIVATE)
+                                .edit().putBoolean(FloatingLyricService.KEY_STATUS_MODE, enabled).apply()
+                        }
+                        result.success(ok)
+                    }
                     "startFloatingLyric" -> {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
                             // 无头引擎没有 Activity 可跳授权页，如实报错让 Dart 端提示；
@@ -2069,6 +2427,11 @@ class AudioPlaybackService : Service() {
                                 result.success(true)
                             } else {
                                 try {
+                                    getSharedPreferences(FloatingLyricService.PREFS_STATUS_NAME, MODE_PRIVATE)
+                                        .edit()
+                                        .putBoolean(FloatingLyricService.KEY_STATUS_MODE,
+                                            call.argument<Boolean>("statusBarMode") ?: false)
+                                        .apply()
                                     startService(
                                         Intent(this, FloatingLyricService::class.java).apply {
                                             action = FloatingLyricService.ACTION_UPDATE_LYRIC
@@ -2151,7 +2514,10 @@ class AudioPlaybackService : Service() {
                             (call.argument<Any?>(FloatingLyricService.EXTRA_PRESET_INDEX) as? Number)?.toInt(),
                             (call.argument<Any?>(FloatingLyricService.EXTRA_CUSTOM_GRAD_START) as? Number)?.toInt(),
                             (call.argument<Any?>(FloatingLyricService.EXTRA_CUSTOM_GRAD_END) as? Number)?.toInt(),
-                            (call.argument<Any?>(FloatingLyricService.EXTRA_CUSTOM_UNPLAYED) as? Number)?.toInt()
+                            (call.argument<Any?>(FloatingLyricService.EXTRA_CUSTOM_UNPLAYED) as? Number)?.toInt(),
+                            call.argument<Double>(FloatingLyricService.EXTRA_STATUS_FONT_DP)?.toFloat(),
+                            (call.argument<Any?>(FloatingLyricService.EXTRA_STATUS_PORTRAIT_WIDTH_PERCENT) as? Number)?.toInt(),
+                            (call.argument<Any?>(FloatingLyricService.EXTRA_STATUS_LANDSCAPE_WIDTH_PERCENT) as? Number)?.toInt()
                         )
                         result.success(true)
                     }
@@ -2167,6 +2533,9 @@ class AudioPlaybackService : Service() {
             registerLyriconChannel(engine)
             // SuperLyric channel 原生 handler 同样只能在 headless 场景下在此注册
             registerSuperLyricChannel(engine)
+            // 适配 CarWith：headless 引擎同样要能读连接态/车机深浅色（主题跟随、
+            // 歌词心跳都靠 Dart 侧这条通道取快照），与 MainActivity 用同一注册函数。
+            CarWithState.register(engine, applicationContext)
             // 魅族状态栏歌词：headless 引擎同样需要，否则后台切歌时收不到歌词行推送
             FlymeLyricBridge.registerChannel(engine, applicationContext)
             restoreLyriconStateIfNeeded()
@@ -2203,6 +2572,106 @@ class AudioPlaybackService : Service() {
         flutterEngine = engine
     }
 
+    /**
+     * 车机下电 / 息屏信号接收器。
+     *
+     * 为什么单独注册、不复用下面那个 widget 动作接收器：那个是
+     * RECEIVER_NOT_EXPORTED（只认同包广播），车机系统应用发不过来；
+     * 若把本组 action 塞进去，只能整组放开导出，等于让任意应用都能触发切歌。
+     */
+    private var carPowerReceiver: CarPowerReceiver? = null
+
+    /**
+     * 注册车机信号接收器（**无条件**注册，开关在信号到达时才判）。
+     *
+     * 为什么不在注册时按开关决定：那样开关变成"冷配置"，用户打开开关后必须重启进程
+     * 才生效——上车一试没反应，看起来就是坏了。无条件注册的代价只是一个常驻 filter
+     * （无唤醒、无 IPC），换来开关**即时生效**，值。
+     */
+    private fun registerCarPowerReceiver() {
+        if (carPowerReceiver != null) return
+        val enabled = isCarPowerOffPauseEnabled(this)
+        RingLog.i(
+            "CarPower",
+            "receiver init: pauseEnabled=$enabled"
+        )
+        // 落盘留证：环形缓冲随进程死亡灭失，熄火前的注册状态必须留到下次上电
+        CarPowerLogFile.write(this, "receiver init: pauseEnabled=$enabled")
+        val candidate = CarPowerReceiver { action -> handleCarPowerSignal(action) }
+        val filter = IntentFilter().apply {
+            CarPowerSignal.ALL_ACTIONS.forEach { addAction(it) }
+        }
+        try {
+            // 必须 EXPORTED：车机厂商广播来自别的应用（不同 uid）。
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(candidate, filter, RECEIVER_EXPORTED)
+            } else {
+                registerReceiver(candidate, filter)
+            }
+            carPowerReceiver = candidate
+            RingLog.i("CarPower", "receiver registered: ${CarPowerSignal.ALL_ACTIONS}")
+            CarPowerLogFile.write(this, "receiver registered: ${CarPowerSignal.ALL_ACTIONS}")
+        } catch (t: Throwable) {
+            RingLog.e("CarPower", "receiver register failed", t)
+            CarPowerLogFile.write(this, "receiver register failed: ${t.message}")
+        }
+    }
+
+    private fun unregisterCarPowerReceiver() {
+        carPowerReceiver?.let {
+            try {
+                unregisterReceiver(it)
+            } catch (_: Exception) {}
+        }
+        carPowerReceiver = null
+    }
+
+    /**
+     * 车机信号总入口：判开关 → 写诊断日志 → 派发。
+     *
+     * 开关关闭时**内存/Logcat 保持静默**（RingLog 不写，保证"关闭 = 与旧版本无差别"），
+     * 但落盘文件 [CarPowerLogFile] 仍记一行到达：否则下次拿诊断包无法区分
+     * "开关没开所以没动作" 与 "车机压根没发广播"——这正是 2026-11-05 报告的问题 #2 盲区。
+     * 频度=厂商广播到达次数（熄火一次 ≤3 行），成本可忽略。
+     *
+     * 开关开启时的日志走 [RingLog]（Log.i + 进程内环形缓冲双写）+ 落盘双通道：
+     * 环形给"当场看"，落盘给"断电后看"。
+     *
+     * **不再用 [isNowPlaying] 做闸门**（2026-11-19 诊断包实证）：该值只在
+     * `updateNotification()` 里赋值，是通知更新的副产物，后台/通知链停摆时会冻结成
+     * 过期值。记录期内 15 次下电信号全部走 `signal ignored (not playing)`、
+     * `power-down -> dispatch` 命中 0 次——功能因此从未生效。下电是"无论是否在播都该
+     * 收摊"的事件，对已暂停的播放器再发一次 pause 是幂等无害的，所以这里一律派发，
+     * 把 [isNowPlaying] 降级为**日志字段**（下次诊断包据此判断状态是否可信）。
+     */
+    private fun handleCarPowerSignal(action: String) {
+        if (!isCarPowerOffPauseEnabled(this)) {
+            CarPowerLogFile.write(this, "signal arrived (switch off): action=$action")
+            return
+        }
+        // 仅观测类（SCREEN_OFF/ON）：只留时序证据，绝不动作
+        if (CarPowerSignal.shouldObserve(action)) {
+            RingLog.i("CarPower", "observe $action playing=$isNowPlaying")
+            CarPowerLogFile.write(this, "observe $action playing=$isNowPlaying")
+            return
+        }
+        val command = CarPowerSignal.commandFor(action, enabled = true) ?: return
+        // playing/since 只是日志字段，不参与决策：`since` 为 -1 表示本次进程内通知链
+        // 从未写过 isNowPlaying（该值无意义），否则是它距今多少秒——数值大即说明
+        // 通知链已停摆，历史版本的 `if (!isNowPlaying) return` 正是在这种状态下丢信号。
+        val since = if (isNowPlayingUpdatedAt > 0L) {
+            (SystemClock.elapsedRealtime() - isNowPlayingUpdatedAt) / 1000L
+        } else {
+            -1L
+        }
+        val detail = "action=$action, playing=$isNowPlaying, since=${since}s"
+        RingLog.i("CarPower", "power-down -> dispatch $command ($detail)")
+        CarPowerLogFile.write(this, "power-down -> dispatch $command ($detail)")
+        // 复用线控同一条 Dart 派发链：Dart 侧 pause 会同步通知、媒体会话与播放状态，
+        // 直接在原生层 pause 播放器会造成「通知栏还在播 / 进度条不动」的状态撕裂。
+        handleMediaButtonCommand(command)
+    }
+
     private fun registerReceiver() {
         receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
@@ -2226,36 +2695,13 @@ class AudioPlaybackService : Service() {
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = getSystemService(NotificationManager::class.java)
-            
-            // 删除旧渠道（如果存在且配置不正确）- Android 8+ 渠道一旦创建无法修改，必须删除重建
+
+            // 彻底移除旧「音乐播放」渠道：它曾发「准备播放」占位通知，与保活通知
+            // 并存导致通知栏残留（issue #245）。删除渠道会连带清除该渠道下已发布
+            // 的通知，升级安装后旧残留一并消失；新占位已改用 KEEPALIVE_CHANNEL_ID。
             try {
-                val existingChannel = manager.getNotificationChannel(CHANNEL_ID)
-                if (existingChannel != null) {
-                    // 阶段6：重要度改为 MIN（保活通知彻底隐藏/最小化），旧渠道需删除重建
-                    if (existingChannel.importance != NotificationManager.IMPORTANCE_MIN ||
-                        existingChannel.sound != null) {
-                        manager.deleteNotificationChannel(CHANNEL_ID)
-                    }
-                }
+                manager.deleteNotificationChannel("md3music_audio_playback")
             } catch (_: Exception) {}
-            
-            // 创建静音通知渠道 - 修复荣耀/vivo 手机通知提示音问题
-            // 阶段7：IMPORTANCE_MIN + 常驻 startForeground（不 DETACH），保活通知只出现在
-            // 折叠的「其他通知」区（或 DETACH 已移除的旧行为不再使用），不产生打扰；
-            // 渠道静音（setSound null）避免部分 ROM 通知「叮咚响」。
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "音乐播放",
-                NotificationManager.IMPORTANCE_MIN
-            ).apply {
-                description = "音乐播放控制（静默保活）"
-                setShowBadge(false)
-                lockscreenVisibility = NotificationCompat.VISIBILITY_PRIVATE
-                // 关键修复：禁用声音和震动
-                setSound(null, null)
-                enableVibration(false)
-            }
-            manager.createNotificationChannel(channel)
 
             // 保活通知专用频道：最低重要度静默显示；用户可长按通知进入系统设置关闭。
             try {
@@ -2356,6 +2802,31 @@ class AudioPlaybackService : Service() {
         enqueueCoverPrefetch(applicationContext, artUrl)
     }
 
+    /// v68：把封面源规整成媒体3 位图加载器（DefaultBitmapLoader）能解析的 URI。
+    ///
+    /// 为什么必须规整：`showNotification` 的封面源有三种口径（在线 http(s)、
+    /// content://、以及**裸文件路径**——本地歌与在线已缓存歌都走 fallbackFilePath）。
+    /// 裸路径直接 `Uri.parse()` 会得到 scheme=null 的 URI，媒体3 的位图加载器只
+    /// 认 file/content/http(s)/resource，见到无 scheme 直接放弃 → 先行帧退化成
+    /// 空封面。`local://` 是本 App 私有约定，也要换成 `file://`。
+    /// 无封面源返回 null（调用方据此清掉继承的旧封面 uri，而不是留着上一首的）。
+    private fun normalizeSessionArtUri(raw: String?): String? {
+        if (raw.isNullOrEmpty()) return null
+        return try {
+            when {
+                raw.startsWith("http://") || raw.startsWith("https://") -> raw
+                raw.startsWith("content://") -> raw
+                raw.startsWith("file://") -> raw
+                raw.startsWith("local://") ->
+                    "file://" + raw.substring("local://".length)
+                else -> "file://" + raw
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "normalizeSessionArtUri 失败 raw=$raw ${e.message}")
+            null
+        }
+    }
+
     /// 根据 URI 类型加载封面 Bitmap，支持：
     /// - http(s):// → URL 下载（在线音乐）
     /// - content:// → ContentResolver 加载（MediaStore albumart）
@@ -2425,7 +2896,7 @@ class AudioPlaybackService : Service() {
             }
             else -> artUri
         }
-        // 边听边存兜底：如果是图片文件（jpg/png/webp），直接 decodeFile；
+        // 封面兜底：如果是图片文件（jpg/png/webp），直接 decodeFile；
         // 否则当作音频文件用 MediaMetadataRetriever 读内嵌封面
         val lower = filePath.lowercase()
         if (lower.endsWith(".jpg") || lower.endsWith(".jpeg") ||
@@ -2519,8 +2990,11 @@ class AudioPlaybackService : Service() {
         } else {
             stopVivoAtomicTimer()
         }
-        // 同步「正在播放」状态，供锁屏歌词广播（ACTION_SCREEN_OFF）判断
+        // 同步「正在播放」状态，供锁屏歌词广播（ACTION_SCREEN_OFF）判断。
+        // 同时记下写入时刻：该值是否可信由「距今多久」决定，日志里一并输出
+        // （见 handleCarPowerSignal 的 `since=Ns`）。
         isNowPlaying = isPlaying
+        isNowPlayingUpdatedAt = SystemClock.elapsedRealtime()
         lastDesktopLyricEnabled = desktopLyricEnabled
         lastIsFavorited = isFavorited
         lastDuration = duration
@@ -2555,6 +3029,10 @@ class AudioPlaybackService : Service() {
 
         // 封面加载：支持 http(s):// / content:// / local:// / file:// / 文件路径
         val effectiveArtUrl = artUrl ?: fallbackFilePath
+        // v68：先行帧要写入 artworkUri，媒体3 的位图加载器只认可解析的 URI——
+        // 裸文件路径 / local:// 一律规整成 file://，否则先行帧会带着一个加载不到
+        // 的 uri，系统退化成空封面（可接受），但会把新歌封面白等一轮。
+        val prewriteArtUri = normalizeSessionArtUri(effectiveArtUrl)
 
         // 先立即进入前台（保活通知常驻，避免 startForegroundService 的 5 秒限制；
         // 不再 DETACH，防止服务被系统降级导致后台网络受限）；
@@ -2572,11 +3050,19 @@ class AudioPlaybackService : Service() {
         // 二次 updateActiveSessionMetadata 补全 bitmap——两发合并，仍满足 P0 的
         // "首帧即封面"口径（第一发只到 title/artist，封面位空）。若 SystemUI 出现
         // "控制中心封面闪空后不再补全"的老病，回滚本段即可。
+        // v67：改走 prewrite 变体——切歌瞬间 item 还是上一首，常规严格身份校验会
+        // 把新歌标题当"不匹配数据"丢弃（车机"很久才切换、一直显示上一首"的根因），
+        // prewrite 仅保留 generation 守卫。
+        // v68：一并把新歌封面源下发（artUri）。v67 只写 title/artist，上一首的
+        // artworkData/artworkUri/albumTitle 被原样继承 —— 系统在「取新歌播放地址」
+        // 的整个窗口里显示「新歌名 + 旧封面/旧专辑」，观感就是标题先跳到下一首、
+        // 随后旧信息又闪一次。传了封面源，先行帧就是整份新歌快照。
         if (!isMetadataRequestCurrent(requestMediaId, requestGeneration)) {
             // 已是旧请求：连轻量首帧都不必发。
         } else {
-            AudioPlayer.updateActiveSessionTitleArtist(
-                requestMediaId, requestGeneration, displayTitle, displayArtist)
+            AudioPlayer.prewriteActiveSessionTitleArtist(
+                requestMediaId, requestGeneration, displayTitle, displayArtist,
+                prewriteArtUri)
         }
         if (!effectiveArtUrl.isNullOrEmpty()) {
             Log.d(TAG, "触发后台封面加载 effectiveArtUrl=$effectiveArtUrl fallback=$fallbackFilePath")
@@ -2610,14 +3096,9 @@ class AudioPlaybackService : Service() {
                         // 单次 setMetadata Binder 负载 ~2MB → ~256KB
                         lastArtThumb = resizeBitmap(displayBitmap, 256)
                         // 同步封面到桌面小组件（与通知栏/MediaSession 一致）
-                        MusicWidgetProvider.cachedArtwork = resizeBitmap(displayBitmap, 200)
-                        // 2×2 封面小部件：全幅背景需要更高分辨率，单独缓存 400px
-                        CoverPlayerWidgetProvider.cachedArtwork = resizeBitmap(displayBitmap, 400)
-                        // 概念版 4×1 小部件：圆形封面 32dp + 卡片渐变底取色，同样用 400px
-                        ConceptWidgetProvider.cachedArtwork = resizeBitmap(displayBitmap, 400)
-                        MusicWidgetProvider.notifyArtworkChanged(this@AudioPlaybackService)
-                        CoverPlayerWidgetProvider.notifyArtworkChanged(this@AudioPlaybackService)
-                        ConceptWidgetProvider.notifyArtworkChanged(this@AudioPlaybackService)
+                        // 统一走 widgetCoverWriter：落盘 + 写小组件状态 + 刷新通知，
+                        // 与 injectCover 兜底路径共用同一份实现（避免两处口径分叉）。
+                        widgetCoverWriter(this@AudioPlaybackService, displayBitmap, effectiveArtUrl)
 
                         // 封面同步注入 just_audio 的媒体3 会话（该会话无封面，播放中会被 SystemUI
                         // 提为控制中心顶层）。用官方 replaceMediaItem 同 uri 替换当前 MediaItem，
@@ -2637,6 +3118,10 @@ class AudioPlaybackService : Service() {
                         // 封面链路日志：所有来源均失败 → MediaSession 无 bitmap
                         Log.w(TAG, "封面后台加载失败(所有来源返回 null) effectiveArtUrl=$effectiveArtUrl " +
                                 "MediaSession 将缺失 ART bitmap")
+                        // 小组件也必须清空封面：否则会继续显示**上一首**的封面（张冠李戴），
+                        // 比显示占位底更糟 —— 用户看到的是「歌名变了但封面还是上一首的」。
+                        // 清空后小组件走占位底，与「当前歌曲确实没有封面」的事实一致。
+                        clearWidgetArtwork(this@AudioPlaybackService)
                         // 封面确实失败：兜底同步标题到媒体3会话（媒体3 Metadata 由 ExoPlayer
                         // 播放内容自驱动，此处仅保证标题/艺术家正确）
                         AudioPlayer.updateActiveSessionTitleArtist(
@@ -2644,6 +3129,8 @@ class AudioPlaybackService : Service() {
                     }
                 } catch (e: Exception) {
                     Log.e(TAG, "封面后台线程异常 ${e.message}", e)
+                    // 异常同样清空小组件封面（同上：不能留着上一首的图）
+                    clearWidgetArtwork(this@AudioPlaybackService)
                     // 异常也兜底同步标题到媒体3会话
                     AudioPlayer.updateActiveSessionTitleArtist(
                         requestMediaId, requestGeneration, displayTitle, displayArtist)
@@ -2651,6 +3138,8 @@ class AudioPlaybackService : Service() {
             }.start()
         } else {
             Log.w(TAG, "无有效封面源(artUrl、fallback 均为空)，MediaSession 无封面")
+            // 无封面源：小组件同样清空（不留上一首的封面）
+            clearWidgetArtwork(this@AudioPlaybackService)
             // 无封面源：同步标题到媒体3会话（保证标题/艺术家正确）
             AudioPlayer.updateActiveSessionTitleArtist(
                 requestMediaId, requestGeneration, displayTitle, displayArtist)
@@ -2718,6 +3207,30 @@ class AudioPlaybackService : Service() {
         if (btLyricRewriteActive())
             (if (originalArtist.isNotEmpty()) "$originalArtist - $originalTitle" else originalTitle)
         else originalArtist
+
+    /// 适配 CarWith：车机投屏逐句歌词的原生落点（前台 Intent 与 headless 通道共用）。
+    ///
+    /// 三步：
+    ///   1) **现读**一次连接态并刷新 vendored 门控位 AudioPlayer.sCarWithConnected——
+    ///      Dart 心跳有 2 秒窗口，连/断瞬间歌词推送必须以自己的读数为准；
+    ///   2) 把歌词行交给 vendored 层（ucar 三条歌词键的写入/清除都在里面）；
+    ///   3) 复用既有 300ms 合并窗口排期一次元数据刷新。
+    ///
+    /// 关开关（enabled=false）同样走完三步、text 传空串：车机歌词要**收掉**
+    /// 而不是停在最后一句；连接态已翻转时 vendored 层会按门控清掉连着时写过的键。
+    /// 不判 connected 再转发：车机侧行为全部由门控位在 vendored 层把关，
+    /// 这里再判一次反而会在「读数滞后翻转」时漏掉那次必须发出的清除提交。
+    private fun applyCarWithLyricLine(text: String, enabled: Boolean) {
+        // 1) 门控刷新（snapshot 内部全程兜底，失败即 connected=false）
+        CarWithState.snapshot(applicationContext)
+        // 2) 歌词行交给 vendored 层——必须在排期之前：合并窗口到期执行
+        //    performMetadataRefresh 时读的就是这里刚写入的静态位。
+        //    关开关时不采信 Dart 随句推来的文本，原生侧强制空串，保证车机收到的是
+        //    「清除」而不是「最后一句挂成整首」。
+        runCatching { AudioPlayer.updateCarLyricLine(enabled, if (enabled) text else "") }
+        // 3) 复用蓝牙歌词同款合并窗口，窗口内多次推句只刷一次元数据
+        scheduleMetadataRefresh()
+    }
 
     /// 蓝牙歌词轻量刷新：歌词行变化或开关切换时，复用缓存的 bitmap 和播放状态
     /// 重建通知和 MediaSession 元数据，不重新下载封面。
@@ -2865,6 +3378,7 @@ class AudioPlaybackService : Service() {
             generation == metadataGeneration
 
     override fun onDestroy() {
+        unregisterCarPowerReceiver()
         receiver?.let {
             try {
                 unregisterReceiver(it)

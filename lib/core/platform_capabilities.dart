@@ -64,8 +64,14 @@ bool get isWindowsDesktop {
 /// `kTvBuild` 是 const，TV 包内本表达式可被树摇折叠。
 bool get supportsUsbExclusive => isAndroidPlatform && !kTvBuild;
 
-/// 听歌识曲（依赖 Android `MediaSession`/麦克风采集链路与 RMS 分析）。
-bool get supportsSongRecognition => isAndroidPlatform;
+/// 听歌识曲：Android 走 `record` 的 unprocessed 采集，
+/// Windows 走 `record_windows`（MediaFoundation）+ 本地 Rust PCM 前处理；
+/// 两者共用同一套指纹链路（`/audio/match`），故桌面端只放行 Windows。
+bool get supportsSongRecognition => isAndroidPlatform || isWindowsDesktop;
+
+/// 悬浮窗识曲：依赖 Android 悬浮窗权限 + MediaProjection 授权，只有 Android 有。
+/// 桌面端页面必须隐藏该入口（点了就是死路）。
+bool get supportsFloatingSongRecognition => isAndroidPlatform;
 
 /// 预测性手势（横滑切歌 / 长按识别等，依赖 Android 系统的
 /// `MotionEvent` 手势与振动反馈配合）。
@@ -86,16 +92,10 @@ bool get supportsHaptics => isAndroidPlatform;
 /// `ShortcutConfigProvider` + `quick_actions_android` 支撑）。
 bool get supportsDesktopShortcut => isAndroidPlatform;
 
-/// 系统音效链（均衡器 / 音效库 / 音量均衡 / 响度归一）。
-///
-/// 根���在 `EqualizerService`：它靠 `AudioSession` + `androidAudioSessionIds`
-/// 绑定原生 `android.media.audiofx.Equalizer`。桌面端**没有任何等价实现**，
-/// `tryBind()` 在非 Android 直接 `return false`。
-///
-/// ⚠️ 危险之处：**它不会报错**。`setEnabled(true)` 照样返回成功、
-/// 持久化也照样写入，但 `tryBind()` 早已return false ⇒ 没有任何音效被挂载。
-/// 用户看到"已开启"却听不出变化，是典型的假成功。必须隐藏入口。
-bool get supportsSystemAudioEffects => isAndroidPlatform;
+/// 系统音效链。Android 走 android.media.audiofx.Equalizer 绑定 audio session；
+/// Windows 走 just_audio_windows fork 内的 AudioGraph 效果链（Task 2-4），
+/// 两端均为真实挂载，非假成功。
+bool get supportsSystemAudioEffects => isAndroidPlatform || isWindowsDesktop;
 
 /// 硬件解码播放（系统 audio offload 直通）。
 ///
@@ -103,11 +103,11 @@ bool get supportsSystemAudioEffects => isAndroidPlatform;
 /// 仅 Android：桌面端 / Web 没有 `AudioTrack` offload 通路，必须隐藏入口。
 bool get supportsAudioOffload => isAndroidPlatform;
 
-/// 蝰蛇母带处理链（10 段均衡 + 限幅，母带级处理）。
-///
-/// 字幕已自述"仅 Android"；依赖 Android 端 `LoudnessEnhancer` /
-/// `DynamicsProcessing` 等音频特效 API，关闭时输出逐字节透传。
-bool get supportsViperMaster => isAndroidPlatform;
+/// 蝰蛇母带。Android 是插在 DefaultAudioSink 的 AudioProcessorChain 上的
+/// 10 段 EQ + 限幅；Windows 因无包身份无法进程内激活自定义 APO（见
+/// docs/2026-11-16-windows-custom-apo-feasibility.md），走 4 段内置 EQ +
+/// Limiter 近似（10 段曲线经 Downsample10To4 映射），非逐字节等价。
+bool get supportsViperMaster => isAndroidPlatform || isWindowsDesktop;
 
 /// 音量均衡 / 参考响度（ReLU / 目标 dB 归一）。
 ///
@@ -122,3 +122,13 @@ bool get supportsLoudnessNormalization => isAndroidPlatform;
 /// 替换 —— 曲谱详情页（酷狗 H5 谱面渲染）已踩坑。桌面端调用方必须降级
 /// （如用 url_launcher 打开系统浏览器），TV 构建同样视为不支持。
 bool get supportsInAppWebView => isAndroidPlatform && !kTvBuild;
+
+/// 小米 CarWith（车机互联）：连接判据（CarWith 虚拟屏 + `ucar_night_mode`）
+/// 全部来自小米/MIUI 原生接口，只有 Android 存在该通道。
+///
+/// **为什么不在这里判 TV**：CarWith 的连接判据在原生侧是「虚拟屏是否存在」，
+/// TV 盒子上永远没有这块屏，读数恒为未连接；把 TV 排除在门外反而会让设置页
+/// 在投屏类设备上少一个入口，交给原生读数说话即可（读数失败一律按未连接，
+/// 行为与不显示该开关等价）。桌面端隐藏入口的原因同 [supportsFloatingSongRecognition]：
+/// 点了就是一个永远不生效的死开关。
+bool get supportsCarWith => isAndroidPlatform;

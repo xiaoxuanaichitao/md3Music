@@ -1,24 +1,41 @@
 import 'package:dpad/dpad.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:m3e_core/m3e_core.dart';
+import 'package:prism_ui/prism_ui.dart' as prism;
 import 'package:provider/provider.dart';
 
 import '../../core/build_flags.dart';
+import '../../core/glass/glass_mode.dart';
+import '../../core/glass/glass_style.dart';
+import '../../core/platform_capabilities.dart';
 import '../../core/services/folder_picker_service.dart';
 import '../../core/theme/app_dimens.dart';
+import '../../core/layout/bottom_chrome_scope.dart';
+import '../../core/layout/glass_dock_raise.dart';
 import '../../core/layout/page_title_alignment.dart';
 import '../../core/layout/page_layout.dart';
+import '../../core/layout/responsive_layout.dart';
 import '../../core/layout/tv_fab_focus_bridge.dart';
+import '../../core/remote/tv_sheet_focus.dart';
 import '../../core/utils/app_text_context_menu.dart';
 import '../../core/utils/app_toast.dart';
 import '../../core/utils/tab_snap_physics.dart';
 import '../../providers/library_provider.dart';
 import '../../providers/local_favorites_provider.dart';
+import '../../widgets/tv_folder_picker_sheet.dart';
 import '../player/full_player_route.dart';
 import 'albums_page.dart';
 import 'artists_page.dart';
 import 'folders_page.dart';
+import 'folders_toolbar.dart';
 import 'songs_page.dart';
+import 'songs_toolbar.dart';
+import '../../widgets/glass/glass_controls.dart';
+import '../../widgets/glass/glass_sheet.dart';
+import '../../widgets/glass/glass_tab_bar.dart';
+import '../../widgets/glass_floating_header.dart';
+import '../../widgets/scroll_aware_app_bar.dart';
 
 class LibraryPage extends StatefulWidget {
   const LibraryPage({super.key});
@@ -34,6 +51,25 @@ class _LibraryPageState extends State<LibraryPage>
   late FocusNode _searchFocusNode;
   bool _searchInputEnabled = false;
 
+  /// 内容下滑时搜索框 / 分类区收起为顶栏的搜索图标；回到顶部时恢复。
+  bool _headerCollapsed = false;
+
+  /// 曲目页的随机播放 / 定位 / 排序状态：顶栏与列表共享同一份真值。
+  final SongsToolbarController _songsToolbar = SongsToolbarController();
+
+  /// 文件夹页的多选状态：同上，顶栏与列表共享同一份真值。
+  final FoldersToolbarController _foldersToolbar = FoldersToolbarController();
+
+  /// 收藏页的随机 / 定位 / 排序状态。
+  ///
+  /// **必须独立一份，不能复用 [_songsToolbar]**：该 controller 的
+  /// `onShuffle` / `onLocate` / `hasSongs` 都是**单槽位**，两页共用时后挂载者
+  /// 覆盖前者。已实测（把两处都传 `_songsToolbar`）：切到收藏页后顶栏的
+  /// [SongsToolbarActions] 一个都不渲染 —— 曲目页回填的 `hasSongs` 被收藏页
+  /// 冲掉。排序状态同样会串（曲目页切倒序，收藏页箭头跟着翻），而两页歌曲
+  /// 完全不同，排序偏好本就该各自独立。
+  final SongsToolbarController _favoritesToolbar = SongsToolbarController();
+
   /// tv: 竖屏 FAB 与横屏工具栏共用扫描入口焦点节点，旋转后仍可移交焦点。
   final FocusNode _tvFabNode = FocusNode(debugLabel: 'library_scan_fab');
 
@@ -46,12 +82,34 @@ class _LibraryPageState extends State<LibraryPage>
   /// [_tvEnsureSheetFocus] 的自锁标记，保证只请求一次焦点。
   bool _tvScanMenuFocusRequested = false;
 
+  /// tv: 扫描文件夹管理面板「添加扫描文件夹」按钮的焦点节点（首停点/主动作）。
+  /// 该面板此前漏接首焦点，TV 上打开后遥控无任何落点（2026-11-12 反馈）。
+  final FocusNode _tvScanFolderAddNode =
+      FocusNode(debugLabel: 'scan_folder_add');
+
+  /// tv: 排除文件夹管理面板「添加排除文件夹」按钮的焦点节点（同上）。
+  final FocusNode _tvExcludedAddNode = FocusNode(debugLabel: 'excluded_add');
+
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 5, vsync: this);
-    _searchFocusNode = FocusNode();
-    if (kTvBuild) TvFabFocusBridge.instance.register(_tvFabNode);
+    // 排序项恢复持久化偏好；顶栏按钮随 tab 切换/偏好变化重绘。
+    _songsToolbar.load();
+    _tabController.addListener(_onTabChangedForToolbar);
+    _searchFocusNode = FocusNode(
+      // tv: 搜索框可被 dpad root 兜底选中，但选中后 framework 的文本编辑
+      // shortcuts 会把方向键消费成光标移动（dpad 的「光标到边逃逸」被顶掉，
+      // 真机遥控器焦点被吸进搜索框后出不去）。这里在事件到达 Shortcuts
+      // 之前拦截：上下键直接移出（单行无纵向光标），左右键光标到边才移出，
+      // 其余（含 IME 组合中）照常交给输入编辑。
+      onKeyEvent: kTvBuild ? _onSearchKeyEvent : null,
+    );
+    if (kTvBuild) {
+      TvFabFocusBridge.instance.register(_tvFabNode);
+      // tv: 焦点离开搜索框即收起为图标（见 [_onSearchFocusChanged]）。
+      _searchFocusNode.addListener(_onSearchFocusChanged);
+    }
     // 监听 FullPlayer 展开状态：展开时取消搜索框焦点，防止返回时自动弹输入法
     playerExpansion.addListener(_onPlayerExpansionChanged);
     // 页面加载后立即取消搜索框焦点，防止输入法自动弹出。
@@ -96,7 +154,7 @@ class _LibraryPageState extends State<LibraryPage>
   /// 功能操作不应保留输入焦点；在新路由记忆旧焦点前同步清除。
   void _dismissSearchFocus() {
     _searchFocusNode.unfocus();
-    if (!kTvBuild && _searchInputEnabled) {
+    if (_searchInputEnabled) {
       setState(() => _searchInputEnabled = false);
     }
     FocusManager.instance.primaryFocus?.unfocus();
@@ -107,11 +165,17 @@ class _LibraryPageState extends State<LibraryPage>
   void dispose() {
     playerExpansion.removeListener(_onPlayerExpansionChanged);
     if (kTvBuild) TvFabFocusBridge.instance.unregister(_tvFabNode);
+    _tabController.removeListener(_onTabChangedForToolbar);
     _tabController.dispose();
+    _songsToolbar.dispose();
+    _foldersToolbar.dispose();
+    _favoritesToolbar.dispose();
     _searchController.dispose();
     _searchFocusNode.dispose();
     _tvFabNode.dispose();
     _tvScanMenuFirstNode.dispose();
+    _tvScanFolderAddNode.dispose();
+    _tvExcludedAddNode.dispose();
     super.dispose();
   }
 
@@ -119,7 +183,13 @@ class _LibraryPageState extends State<LibraryPage>
   Widget build(BuildContext context) => SafeArea(
     top: false,
     bottom: false,
-    child: LayoutBuilder(builder: _buildPage),
+    // 玻璃开关翻转时整页重建：顶栏分类区高度 [_headerHeight] 与 Dock 形态
+    // 都要同帧换过去，否则分类行会被旧的 116/64 高度裁掉。
+    child: ListenableBuilder(
+      listenable: kLiquidGlassEnabled,
+      builder: (context, _) =>
+          LayoutBuilder(builder: _buildPage),
+    ),
   );
 
   Widget _buildPage(BuildContext context, BoxConstraints constraints) {
@@ -135,26 +205,186 @@ class _LibraryPageState extends State<LibraryPage>
     final sideGutter = (constraints.maxWidth - ContentWidth.resolveWidth(
         context, constraints.maxWidth)) / 2;
 
+    final bool headerVisible = hasMusic || isScanning;
+    final bool glass = glassAppBarFloats();
+    // 玻璃态列表顶部内衬 = 状态栏 + 工具栏（AppBar 的 bottom 已移除，分类区
+    // 改为 body 内可折叠 header）。`extendBodyBehindAppBar` 把 body 顶到
+    // 整个 AppBar 之下，补偿只需覆盖状态栏 + 工具栏；分类区高度不再计入 here，
+    // 否则折叠后会留下一段空白、展开时又把内容压在可折叠 header 之下。
+    final double appBarTotalHeight = glass
+        ? MediaQuery.viewPaddingOf(context).top + kToolbarHeight
+        : 0;
+
     return Scaffold(
-      appBar: AppBar(
+      extendBodyBehindAppBar: glass,
+      // 五件套走 [glassAppBar]。本页顶栏没有 bottom（分类区已改为 body 内
+      // 可折叠 header），遮罩铺满整条栏；原先手写时漏了 scrolledUnderElevation
+      // 与 surfaceTintColor —— M3 滚动会持续给栏体叠色，越滚越不透明。
+      appBar: glassAppBar(
+        context,
+        leading: glassBackLeading(context),
         centerTitle: centerPageTitle(context, tabId: 'library'),
         titleSpacing: sideGutter + AppSpacing.lg,
-        title: Text(
-          '本地音乐',
-          style: textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600),
-        ),
-        actions: isLandscape
-            ? [
-                Padding(
-                  padding: EdgeInsets.only(right: sideGutter + AppSpacing.lg),
-                  child: _buildScanToolbarAction(colorScheme),
+        title: _buildPageTitle(textTheme),
+        actions: [
+          // 折叠态的搜索入口：搜索图标与随机/定位/排序/Folders 按钮排在同一行。
+          // 非 TV 点击展开搜索框并请求焦点；TV 下复用分类行首的图标，避免重复。
+          if (_headerCollapsed &&
+              headerVisible &&
+              (!kTvBuild || _searchInputEnabled))
+            _buildCollapsedSearchIcon(colorScheme),
+          // 曲目页的随机播放 / 定位 / 排序上提到顶栏同一行（仅「曲目」页显示，
+          // 其余页签没有这些操作）。玻璃开时三枚按钮是正圆玻璃。
+          // 桌面端窗口恒为横屏方向，但宽度充足，不随手机横屏一起隐藏。
+          if ((!isLandscape || isDesktopPlatform) &&
+              hasMusic &&
+              _tabController.index == 0)
+            SongsToolbarActions(controller: _songsToolbar),
+          // 文件夹页的多选 / 全选 / 移除同理上提到顶栏：留在列表上方会被
+          // 玻璃浮顶栏盖住且点不动（见 [FoldersToolbarActions] 的说明）。
+          if (hasMusic &&
+              libraryProvider.folders.isNotEmpty &&
+              _tabController.index == 3)
+            FoldersToolbarActions(controller: _foldersToolbar),
+          // 收藏页的随机/定位/排序同理上提到顶栏（列表上方那一行会被同一个
+          // 透明浮顶栏吞掉）。空态（没有收藏 / 搜索无匹配）由 SongsPage
+          // 回填 hasSongs，不挂这组按钮。
+          if ((!isLandscape || isDesktopPlatform) &&
+              hasMusic &&
+              _tabController.index == 4 &&
+              _favoritesToolbar.hasSongs)
+            SongsToolbarActions(controller: _favoritesToolbar),
+          if (isLandscape && !hasMusic && !isScanning)
+            Padding(
+              padding: EdgeInsets.only(right: sideGutter + AppSpacing.lg),
+              child: _buildScanToolbarAction(colorScheme),
+            ),
+        ],
+      ),
+      body: _buildBody(
+        context,
+        libraryProvider,
+        colorScheme,
+        textTheme,
+        isScanning: isScanning,
+        hasMusic: hasMusic,
+        isLandscape: isLandscape,
+        compactHeader: compactHeader,
+        glass: glass,
+        appBarTotalHeight: appBarTotalHeight,
+      ),
+      floatingActionButton: isLandscape
+          ? null
+          : Padding(
+              padding: EdgeInsets.only(right: sideGutter),
+              child: _buildScanFAB(context, colorScheme),
+            ),
+    );
+  }
+
+  /// 原 AppBar.bottom 的内容（搜索框 + 分类行）下沉为 body 内可折叠 header。
+  ///
+  /// 玻璃态把 header 做成**浮层**（[GlassFloatingHeader]）：列表视口铺到 y=0、
+  /// 内容从搜索胶囊与页签背后滚过，玻璃才有东西可透。此前 header 在 `Column`
+  /// 里占位，列表只能从它下方才开始，顶栏与页签背后永远是空白页面底 ——
+  /// 真机反馈「页签底下无法透过内容」即此（与云盘页 / 设置页同一条教训）。
+  /// 非玻璃态仍是原来的「垫内衬 + 占位 header + Expanded 列表」，逐像素不变。
+  Widget _buildBody(
+    BuildContext context,
+    LibraryProvider libraryProvider,
+    ColorScheme colorScheme,
+    TextTheme textTheme, {
+    required bool isScanning,
+    required bool hasMusic,
+    required bool isLandscape,
+    required bool compactHeader,
+    required bool glass,
+    required double appBarTotalHeight,
+  }) {
+    return NotificationListener<ScrollNotification>(
+      onNotification: _onHeaderScrollNotification,
+      child: ContentWidth(
+        key: const ValueKey('library_content'),
+        child: glass
+            ? GlassFloatingHeader(
+                // 内衬必须在**页面 context**（Scaffold 之上）求值：body 内读
+                // `viewPadding.top` 会被 Scaffold 清成 0，少一整个状态栏高度。
+                topInset: glassTopContentInset(context),
+                header: _buildFloatingHeader(
+                  libraryProvider,
+                  colorScheme,
+                  textTheme,
+                  isScanning: isScanning,
+                  hasMusic: hasMusic,
+                  isLandscape: isLandscape,
+                  compactHeader: compactHeader,
                 ),
-              ]
-            : null,
-        bottom: hasMusic || isScanning
-            ? PreferredSize(
-                preferredSize: Size.fromHeight(compactHeader ? 64 : 116),
-                child: ContentWidth(
+                child: _buildBodyContent(
+                  libraryProvider,
+                  colorScheme,
+                  isScanning: isScanning,
+                  hasMusic: hasMusic,
+                ),
+              )
+            : Column(
+                children: [
+                  // 非玻璃态 body 已在 AppBar 之下，这里高度为 0（保留占位以
+                  // 与改造前逐像素一致）。
+                  SizedBox(
+                    height: glass ? appBarTotalHeight : 0,
+                    width: double.infinity,
+                  ),
+                  _buildFloatingHeader(
+                    libraryProvider,
+                    colorScheme,
+                    textTheme,
+                    isScanning: isScanning,
+                    hasMusic: hasMusic,
+                    isLandscape: isLandscape,
+                    compactHeader: compactHeader,
+                  ),
+                  Expanded(
+                    child: _buildBodyContent(
+                      libraryProvider,
+                      colorScheme,
+                      isScanning: isScanning,
+                      hasMusic: hasMusic,
+                    ),
+                  ),
+                ],
+              ),
+      ),
+    );
+  }
+
+  /// 可折叠 header（搜索胶囊 + 分类行 + 扫描/错误提示条）。
+  ///
+  /// 两态共用同一棵树：玻璃态由 [GlassFloatingHeader] 实测其高度后注入让位，
+  /// 非玻璃态在 `Column` 里占位。
+  Widget _buildFloatingHeader(
+    LibraryProvider libraryProvider,
+    ColorScheme colorScheme,
+    TextTheme textTheme, {
+    required bool isScanning,
+    required bool hasMusic,
+    required bool isLandscape,
+    required bool compactHeader,
+  }) {
+    // 空库时标题栏已有唯一扫描入口，宽屏 Row 与窄横屏 Column 都不再重复。
+    final showCategoryScan = isLandscape && hasMusic;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        // 可折叠 header：展开态 = 原 AppBar.bottom 内容（含外层 ContentWidth /
+        // Padding），折叠态 = 高度归 0 的占位；用 AnimatedSize 做可中断过渡。
+        AnimatedSize(
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeInOut,
+          clipBehavior: Clip.hardEdge,
+          alignment: Alignment.topCenter,
+          child: _headerCollapsed
+              ? const SizedBox(width: double.infinity)
+              : ContentWidth(
                   child: Padding(
                     padding: EdgeInsets.fromLTRB(
                       AppSpacing.lg,
@@ -175,80 +405,308 @@ class _LibraryPageState extends State<LibraryPage>
                               const Gap(AppSpacing.lg),
                               Expanded(
                                 flex: 3,
-                                child: _buildCategoryTabs(textTheme),
+                                child: _buildCategoryRow(
+                                  textTheme,
+                                  colorScheme,
+                                  showScan: showCategoryScan,
+                                ),
                               ),
                             ],
                           )
                         : Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              _buildSearchField(libraryProvider, colorScheme),
-                              const Gap(AppSpacing.sm),
-                              _buildCategoryTabs(
+                              // tv: 收起态搜索图标已在分类行首，这里不再占行，
+                              // header 高度同步由 116 收到 64。
+                              if (!_tvSearchCollapsed) ...[
+                                _buildSearchField(
+                                  libraryProvider,
+                                  colorScheme,
+                                ),
+                                const Gap(AppSpacing.sm),
+                              ],
+                              _buildCategoryRow(
                                 textTheme,
+                                colorScheme,
+                                showScan: showCategoryScan,
                                 centered: !isLandscape,
                               ),
                             ],
                           ),
                   ),
                 ),
-              )
-            : null,
-      ),
-      body: ContentWidth(
-        key: const ValueKey('library_content'),
-        child: Column(
-          children: [
-            if (isScanning && hasMusic) ...[
-              const M3ELinearWavyProgressIndicator(),
-              const Padding(
-                padding: EdgeInsets.all(AppSpacing.sm),
-                child: Text('正在扫描本地音乐...'),
-              ),
-            ],
-            if (libraryProvider.error != null)
-              Padding(
-                padding: const EdgeInsets.all(AppSpacing.sm),
-                child: Text('扫描失败：${libraryProvider.error}',
-                    style: TextStyle(color: colorScheme.error)),
-              ),
-            Expanded(child: isScanning && !hasMusic
-            ? _buildScanningState(colorScheme)
-            : !hasMusic
-            ? _buildEmptyState(colorScheme)
-            : TabBarView(
-                controller: _tabController,
-                physics: const TabSnapPhysics(),
-                children: [
-                  SongsPage(songs: libraryProvider.songs),
-                  AlbumsPage(albums: libraryProvider.albums),
-                  ArtistsPage(artists: libraryProvider.artists),
-                  FoldersPage(folders: libraryProvider.folders),
-                  const _LocalFavoritesTab(),
-                ],
-              )),
-          ],
         ),
-      ),
-      floatingActionButton: isLandscape
-          ? null
-          : Padding(
-              padding: EdgeInsets.only(right: sideGutter),
-              child: _buildScanFAB(context, colorScheme),
+        if (isScanning && hasMusic) ...[
+          const M3ELinearWavyProgressIndicator(),
+          Padding(
+            // 横幅横向对齐页面内容基线（lg）；原来 all(sm) 让它比标题、
+            // TabBar、卡片整体左缩进 8dp，是这一页最显眼的内边距不齐。
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.lg,
+              vertical: AppSpacing.sm,
             ),
+            child: Text(
+              '正在扫描本地音乐...',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+            ),
+          ),
+        ],
+        if (libraryProvider.error != null)
+          Padding(
+            // 错误态：从「一行红字」升级为带图标与容器的提示条。
+            // 只换视觉，不新增重试按钮（重试入口仍由 FAB / 菜单提供），
+            // 避免在视觉改版里引入新的交互路径。
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.lg,
+              vertical: AppSpacing.sm,
+            ),
+            child: Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.md,
+                vertical: AppSpacing.sm,
+              ),
+              decoration: BoxDecoration(
+                color: colorScheme.errorContainer,
+                borderRadius: AppRadius.mdAll,
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.error_outline,
+                    size: AppCapsule.cellIcon,
+                    color: colorScheme.onErrorContainer,
+                  ),
+                  const Gap(AppSpacing.sm),
+                  Expanded(
+                    child: Text(
+                      '扫描失败：${libraryProvider.error}',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: colorScheme.onErrorContainer,
+                          ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
     );
+  }
+
+  /// 列表区（五页签 / 扫描中 / 空库）。
+  ///
+  /// 顶部让位从 `MediaQuery.padding.top` 读：玻璃态是 [GlassFloatingHeader]
+  /// 注入的「内衬 + 实测 header 高」，非玻璃态为 0。**必须显式读**——五个
+  /// 子页的滚动视图都自带 padding（底部要叠系统净空与胶囊避让），`ScrollView`
+  /// 一旦收到非 null padding 就不再消费 MediaQuery 的自动补白。
+  Widget _buildBodyContent(
+    LibraryProvider libraryProvider,
+    ColorScheme colorScheme, {
+    required bool isScanning,
+    required bool hasMusic,
+  }) {
+    if (isScanning && !hasMusic) return _buildScanningState(colorScheme);
+    if (!hasMusic) return _buildEmptyState(colorScheme);
+    return Builder(
+      builder: (inner) {
+        final double topInset = MediaQuery.paddingOf(inner).top;
+        return TabBarView(
+          controller: _tabController,
+          physics: const TabSnapPhysics(),
+          children: [
+            SongsPage(
+              songs: libraryProvider.songs,
+              toolbar: _songsToolbar,
+              // 顶栏已承载随机/定位/排序，列表不再重复一行。
+              showHeaderActions: false,
+              topInset: topInset,
+            ),
+            AlbumsPage(albums: libraryProvider.albums, topInset: topInset),
+            ArtistsPage(artists: libraryProvider.artists, topInset: topInset),
+            FoldersPage(
+              folders: libraryProvider.folders,
+              toolbar: _foldersToolbar,
+              // 顶栏已承载计数 / 多选 / 全选 / 移除，列表不再重复一行
+              // （留在列表上方会被玻璃浮顶栏吞掉点击）。
+              showHeaderActions: false,
+              topInset: topInset,
+            ),
+            _LocalFavoritesTab(
+              toolbar: _favoritesToolbar,
+              topInset: topInset,
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  /// 页标题：文件夹页进入多选时显示「已选 N 个」（沿用移动前那一行的文案，
+  /// 短串不会被窄屏省略掉、也不挤掉右侧 actions）。
+  Widget _buildPageTitle(TextTheme textTheme) {
+    final style = textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600);
+    if (_tabController.index == 3) {
+      return ListenableBuilder(
+        listenable: _foldersToolbar,
+        builder: (context, _) => Text(
+          _foldersToolbar.selecting
+              ? '已选 ${_foldersToolbar.selectedCount} 个'
+              : '本地音乐',
+          style: style,
+        ),
+      );
+    }
+    return Text('本地音乐', style: style);
+  }
+
+  /// tv: 收起态只画搜索图标——搜索框一旦进入焦点路径，遥控器路过（焦点落到
+  /// TextField）就会立刻弹输入法，用户并没打算搜索。故 TV 下必须先按 OK
+  /// 展开成输入框，键盘才出现。
+  bool get _tvSearchCollapsed => kTvBuild && !_searchInputEnabled;
+
+  /// tv: 展开搜索输入框并移入焦点（触发输入法）。已展开时只把焦点要回来。
+  void _expandTvSearch() {
+    // 折叠态下搜索框不在树上，点顶栏图标必须先让 header 展开。
+    if (_headerCollapsed) setState(() => _headerCollapsed = false);
+    if (_searchInputEnabled) {
+      _searchFocusNode.requestFocus();
+      return;
+    }
+    setState(() => _searchInputEnabled = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _searchInputEnabled) _searchFocusNode.requestFocus();
+    });
+  }
+
+  /// 页签切换时重建顶栏：曲目页才显示随机/定位/排序三枚按钮。
+  void _onTabChangedForToolbar() {
+    if (!mounted) return;
+    setState(() {});
+  }
+
+  /// tv: 焦点离开搜索框即收起为图标，避免展开态常驻后遥控再次路过又弹键盘。
+  void _onSearchFocusChanged() {
+    if (!mounted) return;
+    final bool focused = _searchFocusNode.hasFocus;
+    if (focused == _searchInputEnabled) return;
+    setState(() => _searchInputEnabled = focused);
   }
 
   void _activateSearchFocus() {
     if (kTvBuild) {
-      _searchFocusNode.requestFocus();
+      _expandTvSearch();
       return;
     }
+    // 折叠态点顶栏搜索图标：先让 header 展开，搜索框才会重新出现在树上。
+    if (_headerCollapsed) setState(() => _headerCollapsed = false);
     if (_searchInputEnabled) return;
     setState(() => _searchInputEnabled = true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _searchInputEnabled) _searchFocusNode.requestFocus();
     });
+  }
+
+  /// 滚动折叠/展开的滞回判定：只认纵向滚动（过滤 TabBarView 横滑），
+  /// 且仅在目标值变化时 setState —— 禁止每帧重建。返回 false 让通知继续冒泡。
+  bool _onHeaderScrollNotification(ScrollNotification notification) {
+    if (notification.metrics.axis != Axis.vertical) return false;
+    final double pixels = notification.metrics.pixels;
+    if (!_headerCollapsed && pixels > 120) {
+      // 折叠前先撤掉输入焦点，避免输入法悬空、失焦回调与折叠态打架。
+      _dismissSearchFocus();
+      setState(() => _headerCollapsed = true);
+    } else if (_headerCollapsed && pixels < 20) {
+      setState(() => _headerCollapsed = false);
+    }
+    return false;
+  }
+
+  /// tv: 搜索框焦点逃逸——见 initState 里 onKeyEvent 的注释。
+  ///
+  /// 单行搜索框没有纵向光标移动，上下键直接把焦点移出；左右键保留光标
+  /// 编辑语义，光标到文本边缘才移出。IME 组合中不拦截（输入法接管按键）。
+  KeyEventResult _onSearchKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final value = _searchController.value;
+    if (value.composing.isValid) {
+      return KeyEventResult.ignored; // IME 接管一切按键
+    }
+    final key = event.logicalKey;
+    final selection = value.selection;
+    // dpad root 的编程式移动：输入框持焦时直接移焦点（绕过光标编辑门槛）
+    final controller = node.context == null
+        ? null
+        : Dpad.maybeOf(node.context!);
+    if (controller == null) {
+      return KeyEventResult.ignored;
+    }
+    switch (key) {
+      case LogicalKeyboardKey.arrowUp:
+        controller.moveUp();
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.arrowDown:
+        controller.moveDown();
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.arrowLeft:
+        if (selection.isValid &&
+            selection.isCollapsed &&
+            selection.baseOffset <= 0) {
+          controller.moveLeft();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      case LogicalKeyboardKey.arrowRight:
+        if (selection.isValid &&
+            selection.isCollapsed &&
+            selection.baseOffset >= value.text.length) {
+          controller.moveRight();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      default:
+        return KeyEventResult.ignored;
+    }
+  }
+
+  /// tv: 搜索入口图标（收起态）。遥控器点选/按 OK 才展开输入框，
+  /// 焦点路过图标不会触发输入法（口径同 [TvShell] 的搜索按钮）。
+  Widget _buildTvSearchIcon(ColorScheme cs) {
+    return SizedBox(
+      height: 48,
+      width: 48,
+      child: DpadFocusable(
+        debugLabel: 'library_search_icon',
+        tapToSelect: false,
+        onSelect: _expandTvSearch,
+        child: IconButton(
+          visualDensity: const VisualDensity(horizontal: -3, vertical: -2),
+          constraints: const BoxConstraints.tightFor(width: 48, height: 48),
+          icon: const Icon(Icons.search, size: 22),
+          tooltip: '搜索本地音乐',
+          onPressed: _expandTvSearch,
+        ),
+      ),
+    );
+  }
+
+  /// 折叠态顶栏搜索图标：与随机/定位/排序/Folders 同排。点击统一走
+  /// [_activateSearchFocus] —— 它会展开 header、重建搜索框并请求焦点；
+  /// TV 分支交给 [_expandTvSearch]（同样先展开 header）。
+  Widget _buildCollapsedSearchIcon(ColorScheme cs) {
+    // 走 [AppIconButton] 而不是原生 IconButton：玻璃模式下它会换成正圆玻璃
+    // + 按压缩放，与同一行里的随机/定位/排序按钮同一套外观。此前这里漏了，
+    // 玻璃态顶栏里只有这枚搜索图标是裸图标（真机反馈「搜索按钮没做适配」）。
+    return AppIconButton(
+      visualDensity: const VisualDensity(horizontal: -3, vertical: -2),
+      constraints: const BoxConstraints.tightFor(width: 48, height: 48),
+      icon: Icon(Icons.search, size: 22, color: cs.onSurface),
+      tooltip: '搜索本地音乐',
+      onPressed: _activateSearchFocus,
+    );
   }
 
   Widget _buildSearchField(LibraryProvider library, ColorScheme cs) {
@@ -282,7 +740,12 @@ class _LibraryPageState extends State<LibraryPage>
           borderSide: BorderSide.none,
         ),
         filled: true,
-        fillColor: cs.surfaceContainerLow,
+        // 玻璃模式填充改透明：外层 LiquidGlass 成为可视层
+        // （与搜索页 _buildSearchField 同口径）。
+        fillColor:
+            (kLiquidGlassSupported && kLiquidGlassEnabled.value)
+            ? Colors.transparent
+            : cs.surfaceContainerLow,
       ),
       onChanged: (value) {
         library.setSearchQuery(value);
@@ -290,28 +753,78 @@ class _LibraryPageState extends State<LibraryPage>
       },
     ),
     );
-    return kTvBuild
+    final Widget body = kTvBuild
         ? field
         : Focus(descendantsAreFocusable: _searchInputEnabled, child: field);
+    if (!(kLiquidGlassSupported && kLiquidGlassEnabled.value)) return body;
+    return prismThemed(
+      context,
+      prism.LiquidGlass(
+        style: glassPillStyleOf(context),
+        child: Padding(
+          // 胶囊比输入框大一圈：给按压形变留空间（同搜索页）。
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          child: body,
+        ),
+      ),
+    );
   }
 
-  Widget _buildCategoryTabs(TextTheme textTheme, {bool centered = false}) => TabBar(
-    controller: _tabController,
-    tabs: const [
-      Tab(text: '曲目'),
-      Tab(text: '专辑'),
-      Tab(text: '艺术家'),
-      Tab(text: '文件夹'),
-      Tab(text: '收藏'),
+  Widget _buildCategoryRow(TextTheme textTheme, ColorScheme colorScheme,
+      {required bool showScan, bool centered = false}) => Row(
+    children: [
+      // tv: 搜索图标并入分类行首，不再单独占一整行（收起态避免多出一段空白）。
+      if (_tvSearchCollapsed) ...[
+        _buildTvSearchIcon(colorScheme),
+        const Gap(AppSpacing.sm),
+      ],
+      Expanded(child: _buildCategoryTabs(textTheme, centered: centered)),
+      if (showScan) ...[
+        const Gap(AppSpacing.sm),
+        _buildScanToolbarAction(colorScheme),
+      ],
     ],
-    isScrollable: true,
-    tabAlignment: centered ? TabAlignment.center : TabAlignment.start,
-    labelStyle: textTheme.titleSmall,
-    unselectedLabelStyle: textTheme.titleSmall,
-    dividerColor: Colors.transparent,
   );
 
-  /// 横屏把扫描入口固定在右上角，不遮挡歌曲行；与竖屏 FAB 共用菜单和焦点保护。
+  Widget _buildCategoryTabs(TextTheme textTheme, {bool centered = false}) =>
+      GlassTabBar(
+        labels: const ['曲目', '专辑', '艺术家', '文件夹', '收藏'],
+        selectedIndex: _tabController.index,
+        // 横滑时父页不一定重绘，指示器交给组件自己跟 controller 走。
+        indexAnimation: _tabController.animation,
+        indexOf: () => _tabController.index,
+        onSelect: (index) => _tabController.animateTo(index),
+        // 角标：曲目 / 专辑 / 艺术家 / 文件夹 / 收藏的计数落在页签 icon 右下角。
+        // 收藏口径与 _LocalFavoritesTab 一致：未过滤的本地歌曲 × 本地收藏 id。
+        badges: () {
+          final library = context.watch<LibraryProvider>();
+          final favoriteIds = context.watch<LocalFavoritesProvider>().favoriteIds;
+          return <int, String>{
+            0: '${library.songs.length}',
+            1: '${library.albums.length}',
+            2: '${library.artists.length}',
+            3: '${library.folders.length}',
+            4: '${library.allSongs.where((s) => favoriteIds.contains(s.id)).length}',
+          };
+        }(),
+        materialBuilder: () => TabBar(
+          controller: _tabController,
+          tabs: const [
+            Tab(text: '曲目'),
+            Tab(text: '专辑'),
+            Tab(text: '艺术家'),
+            Tab(text: '文件夹'),
+            Tab(text: '收藏'),
+          ],
+          isScrollable: true,
+          tabAlignment: centered ? TabAlignment.center : TabAlignment.start,
+          labelStyle: textTheme.titleSmall,
+          unselectedLabelStyle: textTheme.titleSmall,
+          dividerColor: Colors.transparent,
+        ),
+      );
+
+  /// 横屏扫描入口放在分类行右侧；空库时留在标题栏，与竖屏 FAB 共用菜单和焦点保护。
   Widget _buildScanToolbarAction(ColorScheme colorScheme) => _tvSheetRow(
     () => _showScanMenu(context),
     ExcludeFocus(
@@ -346,8 +859,15 @@ class _LibraryPageState extends State<LibraryPage>
           0.0,
           double.infinity,
         );
+    // 液态玻璃：悬浮胶囊被抬高一整段 Dock 槽位高，按钮避让同量叠加，
+    // 否则胶囊压住加号（与悬浮播放器同一份连续抬升口径，含收起过渡）。
+    final glassRaise = resolveGlassDockRaise(
+      glassShell: kLiquidGlassSupported && kLiquidGlassEnabled.value,
+      chromeCollapse: BottomChromeScope.chromeCollapseOf(context),
+      dockSlotHeight: glassDockSlotHeight,
+    );
     return Padding(
-      padding: EdgeInsets.only(bottom: playerInset + 12),
+      padding: EdgeInsets.only(bottom: playerInset + 12 + glassRaise),
       // tv: M3EFab 不带焦点节点，TV 下包成 DpadFocusable 才能被遥控选中
       // （点击仍走 FAB 自身的 onPressed —— 内层手势优先）。
       child: _tvSheetRow(
@@ -356,12 +876,14 @@ class _LibraryPageState extends State<LibraryPage>
         focusNode: _tvFabNode,
         // 非 TV：M3EButton 内核会自建 FocusNode 并用 FocusRing 画 primary 色
         // 焦点描边（外观与 TV 焦点环一致），键盘方向键/Tab 遍历到就会显示，
-        // 触屏点击不持焦。非 TV 没有遥控导航语义，整树禁聚焦消除该视觉；
+        // 触屏点击不持焦；玻璃分支是自绘手势、没有焦点环，同样整树禁聚焦。
+        // 非 TV 没有遥控导航语义，整树禁聚焦消除该视觉；
         // 与 TV 下 DpadFocusable.excludeChildFocus 同语义，重复包裹无害。
         ExcludeFocus(
-          child: M3EFab(
+          child: GlassFab(
             onPressed: () => _showScanMenu(context),
             icon: const Icon(Icons.add),
+            tooltip: '扫描本地音乐',
           ),
         ),
       ),
@@ -450,7 +972,7 @@ class _LibraryPageState extends State<LibraryPage>
     _dismissSearchFocus();
     _tvScanMenuFocusRequested = false;
     final provider = context.read<LibraryProvider>();
-    showM3EModalBottomSheet(
+    showGlassM3EModalSheet(
       context: context,
       isScrollControlled: true,
       builder: (ctx) {
@@ -476,6 +998,9 @@ class _LibraryPageState extends State<LibraryPage>
               Navigator.pop(ctx);
               _showExcludedFolderManagement(context);
             }
+
+            // 弹层底部避让已由 glass_sheet.dart 的系统层统一处理，这里不再
+            // 重复抬高（否则与系统层叠加出一段空白）。
 
             return SafeArea(
               child: Builder(
@@ -510,10 +1035,23 @@ class _LibraryPageState extends State<LibraryPage>
                     ListTile(
                       leading: const Icon(Icons.refresh),
                       title: const Text('扫描音乐'),
-                      subtitle: const Text('扫描默认目录和已添加的文件夹'),
+                      subtitle: Text(library.scanOnlySelectedFolders
+                          ? '只扫描已添加的文件夹及其子目录'
+                          : '扫描默认目录和已添加的文件夹'),
                       onTap: rescan,
                     ),
                     focusNode: _tvScanMenuFirstNode,
+                  ),
+                  _tvSheetRow(
+                    () => library.setScanOnlySelectedFolders(
+                        !library.scanOnlySelectedFolders),
+                    debugLabel: 'scan_menu_only_selected',
+                    AppSwitchTile(
+                      title: const Text('只扫描指定文件夹'),
+                      subtitle: const Text('跳过系统媒体库和默认目录，仅扫描已添加的文件夹'),
+                      value: library.scanOnlySelectedFolders,
+                      onChanged: library.setScanOnlySelectedFolders,
+                    ),
                   ),
                   // 打开扫描文件夹管理面板（列出已添加项 + 移除）。
                   // 此前直接调文件夹选择器，加完就看不到有哪些、也没法移除，
@@ -525,7 +1063,7 @@ class _LibraryPageState extends State<LibraryPage>
                       leading: const Icon(Icons.create_new_folder_outlined),
                       title: const Text('添加扫描文件夹'),
                       subtitle: Text(
-                          '选择额外的文件夹进行扫描'
+                          '管理要扫描的文件夹'
                           '${provider.scanFolders.isEmpty ? '' : '（已添加 ${provider.scanFolders.length} 个）'}'),
                       onTap: manageScanFolders,
                     ),
@@ -546,7 +1084,7 @@ class _LibraryPageState extends State<LibraryPage>
                     () => library
                         .setFilterShortAudio(!library.filterShortAudio),
                     debugLabel: 'scan_menu_filter_short',
-                    SwitchListTile(
+                    AppSwitchTile(
                       title: const Text('过滤不超过 60 秒的音频'),
                       subtitle: const Text(
                           '默认关闭，开启后本地音乐列表只显示时长大于 60 秒的音频'),
@@ -590,7 +1128,7 @@ class _LibraryPageState extends State<LibraryPage>
   void _showScanFolderManagement(BuildContext context) {
     _dismissSearchFocus();
     final provider = context.read<LibraryProvider>();
-    showM3EModalBottomSheet(
+    showGlassM3EModalSheet(
       context: context,
       isScrollControlled: true,
       builder: (ctx) {
@@ -600,7 +1138,11 @@ class _LibraryPageState extends State<LibraryPage>
 
             Future<void> addFolder() async {
               _dismissSearchFocus();
-              final success = await provider.addScanFolder();
+              // 先试系统 SAF 选择器，打不开（PICKER_UNAVAILABLE，TV 常见）才
+              // 兜底内置目录选择弹层——见 [pickFolderTv]。
+              final tvPath = await pickFolderTv(context, title: '选择扫描文件夹');
+              if (tvPath == null) return; // 用户取消
+              final success = await provider.addScanFolder(path: tvPath);
               if (success && ctx.mounted) {
                 setModalState(() {});
                 if (context.mounted) {
@@ -609,7 +1151,12 @@ class _LibraryPageState extends State<LibraryPage>
               }
             }
 
-            return SafeArea(
+            // tv: 首焦点交给「添加扫描文件夹」（主动作）。此前面板漏接
+            // 首焦点，TV 上打开后遥控无任何落点；与 [_showScanMenu] 同一
+            // 修法，改用公共组件 [TvSheetFocus]。
+            return TvSheetFocus(
+              targetNode: _tvScanFolderAddNode,
+              child: SafeArea(
               child: Padding(
                 padding: const EdgeInsets.all(AppSpacing.lg),
                 child: Column(
@@ -638,7 +1185,9 @@ class _LibraryPageState extends State<LibraryPage>
                     ),
                     const Gap(AppSpacing.xs),
                     Text(
-                      '已添加的文件夹会与默认目录一起扫描，重启后依然生效',
+                      provider.scanOnlySelectedFolders
+                          ? '仅扫描下方文件夹及其子目录，重启后依然生效'
+                          : '已添加的文件夹会与默认目录一起扫描，重启后依然生效',
                       style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
                         color: Theme.of(ctx).colorScheme.onSurfaceVariant,
                       ),
@@ -694,16 +1243,18 @@ class _LibraryPageState extends State<LibraryPage>
                       width: double.infinity,
                       child: _tvSheetRow(
                         addFolder,
-                        debugLabel: 'scan_folder_add',
                         FilledButton.tonalIcon(
                           icon: const Icon(Icons.create_new_folder_outlined),
                           label: const Text('添加扫描文件夹'),
                           onPressed: addFolder,
                         ),
+                        debugLabel: 'scan_folder_add',
+                        focusNode: _tvScanFolderAddNode,
                       ),
                     ),
                   ],
                 ),
+              ),
               ),
             );
           },
@@ -715,7 +1266,7 @@ class _LibraryPageState extends State<LibraryPage>
   void _showExcludedFolderManagement(BuildContext context) {
     _dismissSearchFocus();
     final provider = context.read<LibraryProvider>();
-    showM3EModalBottomSheet(
+    showGlassM3EModalSheet(
       context: context,
       isScrollControlled: true,
       builder: (ctx) {
@@ -725,7 +1276,14 @@ class _LibraryPageState extends State<LibraryPage>
 
             Future<void> addExcluded() async {
               _dismissSearchFocus();
-              final success = await provider.addExcludedFolder();
+              // 同扫描文件夹：先系统 SAF，打不开才兜底内置弹层。
+              final tvPath = await pickFolderTv(
+                context,
+                title: '选择要排除的文件夹',
+              );
+              if (tvPath == null) return; // 用户取消
+              final success =
+                  await provider.addExcludedFolder(path: tvPath);
               if (success) {
                 setModalState(() {});
                 if (context.mounted) {
@@ -734,7 +1292,10 @@ class _LibraryPageState extends State<LibraryPage>
               }
             }
 
-            return SafeArea(
+            // tv: 首焦点交给「添加排除文件夹」（主动作），同扫描文件夹面板。
+            return TvSheetFocus(
+              targetNode: _tvExcludedAddNode,
+              child: SafeArea(
               child: Padding(
                 padding: const EdgeInsets.all(AppSpacing.lg),
                 child: Column(
@@ -833,6 +1394,7 @@ class _LibraryPageState extends State<LibraryPage>
                   ],
                 ),
               ),
+              ),
             );
           },
         );
@@ -900,7 +1462,13 @@ class _LibraryPageState extends State<LibraryPage>
 /// `LibraryProvider.allSongs` 中按 id 匹配出完整 Song，传入 `SongsPage`
 /// 复用其随机播放 / 排序 / 定位当前播放等交互。
 class _LocalFavoritesTab extends StatelessWidget {
-  const _LocalFavoritesTab();
+  const _LocalFavoritesTab({this.topInset = 0, this.toolbar});
+
+  /// 列表顶部内衬：玻璃态传入顶栏总高，内容滚到栏下时可被页签玻璃采样。
+  final double topInset;
+
+  /// 随机 / 定位 / 排序状态；由本页注入，顶栏与本列表共享同一份真值。
+  final SongsToolbarController? toolbar;
 
   @override
   Widget build(BuildContext context) {
@@ -970,6 +1538,13 @@ class _LocalFavoritesTab extends StatelessWidget {
       );
     }
 
-    return SongsPage(songs: filtered);
+    return SongsPage(
+      songs: filtered,
+      toolbar: toolbar,
+      // 顶栏已承载随机 / 定位 / 排序，列表不再重复一行（留在列表上方会被
+      // 玻璃浮顶栏吞掉点击，与文件夹页签同一个根因）。
+      showHeaderActions: false,
+      topInset: topInset,
+    );
   }
 }

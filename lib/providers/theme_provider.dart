@@ -28,6 +28,35 @@ class ThemeProvider extends ChangeNotifier {
   static const String _legacyUiScaleKey = 'ui_scale';
   // 底部导航栏文字显示行为：始终显示 / 仅当前页 / 始终不显示
   static const String _navLabelBehaviorKey = 'nav_label_behavior';
+  // 侧边栏在当前平台默认宽度上的增量（dp），0 = 当前默认宽度。
+  static const String _railWidthAdjustmentKey = 'rail_width_adjustment';
+  static const double androidRailWidthMin = -50.0;
+  static const double androidRailWidthMax = 50.0;
+  static const double portableRailWidthMin = -100.0;
+  static const double portableRailWidthMax = 100.0;
+
+  static double minRailWidthAdjustmentFor({required bool isAndroid}) =>
+      isAndroid ? androidRailWidthMin : portableRailWidthMin;
+
+  static double maxRailWidthAdjustmentFor({required bool isAndroid}) =>
+      isAndroid ? androidRailWidthMax : portableRailWidthMax;
+
+  static double normalizeRailWidthAdjustment(
+    double value, {
+    required bool isAndroid,
+  }) {
+    return value
+        .clamp(
+          minRailWidthAdjustmentFor(isAndroid: isAndroid),
+          maxRailWidthAdjustmentFor(isAndroid: isAndroid),
+        )
+        .toDouble();
+  }
+
+  double get minRailWidthAdjustment =>
+      minRailWidthAdjustmentFor(isAndroid: Platform.isAndroid);
+  double get maxRailWidthAdjustment =>
+      maxRailWidthAdjustmentFor(isAndroid: Platform.isAndroid);
   static const String _fontSourceKey = 'font_source';
   static const String _customFontPathKey = 'custom_font_path';
   static const String _customTextColorKey = 'custom_text_color';
@@ -68,6 +97,7 @@ class ThemeProvider extends ChangeNotifier {
   // 底部导航栏文字显示行为（默认始终不显示）
   NavigationDestinationLabelBehavior _navLabelBehavior =
       NavigationDestinationLabelBehavior.alwaysHide;
+  double _railWidthAdjustment = 0;
   // 字体来源（system / bundled（已废弃，等同 system）/ custom）
   FontSource _fontSource = FontSource.system;
   // 用户选择的字体文件路径（原生端拷贝到 filesDir 后的真实路径）
@@ -109,6 +139,7 @@ class ThemeProvider extends ChangeNotifier {
   bool get useOledBlack => _useOledBlack;
   double get displayScale => _displayScale;
   NavigationDestinationLabelBehavior get navLabelBehavior => _navLabelBehavior;
+  double get railWidthAdjustment => _railWidthAdjustment;
   FontSource get fontSource => _fontSource;
   String? get customFontPath => _customFontPath;
   Color? get customTextColor => _customTextColor;
@@ -180,7 +211,7 @@ class ThemeProvider extends ChangeNotifier {
   }
 
   /// 当前生效的 fontFamily（传给 AppTheme）：
-  /// - [FontSource.system]：Windows 优先内置思源黑体，其他平台走系统字体链
+  /// - [FontSource.system]：Windows 优先内置 MD3MusicSans 字体，其他平台走系统字体链
   /// - [FontSource.bundled]：旧值等同 system（旧内置 SimHei 已移除）
   /// - [FontSource.custom]：返回 [_loadedCustomFontFamily]，
   ///   加载失败时降级为对应平台默认字体
@@ -222,6 +253,7 @@ class ThemeProvider extends ChangeNotifier {
     _loadOledBlack();
     _loadDisplayScale();
     _loadNavLabelBehavior();
+    _loadRailWidthAdjustment();
     _loadFontSource();
     _loadCustomTextColor();
     _loadArtistPhotoBackground();
@@ -229,16 +261,19 @@ class ThemeProvider extends ChangeNotifier {
     _loadBackgroundImage();
     _loadAmPlayerBlur();
     _loadEmphasizedTypography();
+    _loadColorSchemeVariant();
   }
 
   Future<void> _loadWindowsSettings() async {
     await Future.wait<void>([
       _loadThemeMode(), _loadDynamicColor(), _loadUseCoverSeedColor(),
       _loadAmStylePlayer(), _loadManualSeedColor(), _loadOledBlack(),
-      _loadDisplayScale(), _loadNavLabelBehavior(), _loadFontSource(),
+      _loadDisplayScale(), _loadNavLabelBehavior(),
+      _loadRailWidthAdjustment(), _loadFontSource(),
       _loadCustomTextColor(), _loadArtistPhotoBackground(),
       _loadLyricDoubleTapToJump(), _loadBackgroundImage(),
       _loadAmPlayerBlur(), _loadEmphasizedTypography(),
+      _loadColorSchemeVariant(),
     ]);
   }
 
@@ -249,6 +284,7 @@ class ThemeProvider extends ChangeNotifier {
     _themeMode = ThemeMode.system;
     _manualSeedColor = null;
     _navLabelBehavior = NavigationDestinationLabelBehavior.alwaysHide;
+    _railWidthAdjustment = 0;
     _loadedCustomFontFamily = null;
     _backgroundSeedColor = null;
     _amPlayerBlur = 30.0;
@@ -328,14 +364,21 @@ class ThemeProvider extends ChangeNotifier {
   }
 
   /// 切换「使用系统主题色」开关。
+  ///
+  /// 与「封面动态取色」互斥：开启其中一个自动关闭另一个（取色来源只能有一个，
+  /// 两者同时开时用户无法从界面判断当前生效的是哪个）。持久化两处同步写入。
   Future<void> setUseDynamicColor(bool enabled) async {
-    if (_useDynamicColor == enabled) return;
+    if (_useDynamicColor == enabled && (!enabled || !_useCoverSeedColor)) return;
+    final prefs = await SharedPreferences.getInstance();
     _useDynamicColor = enabled;
+    if (enabled && _useCoverSeedColor) {
+      _useCoverSeedColor = false;
+      await prefs.setBool(_coverDynamicKey, false);
+    }
     if (enabled) {
       await _loadSystemColor();
     }
     notifyListeners();
-    final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_dynamicKey, enabled);
   }
 
@@ -348,14 +391,18 @@ class ThemeProvider extends ChangeNotifier {
 
   /// 切换「封面动态取色」开关。
   ///
-  /// 与「使用系统主题色」相互独立、可叠加；都开启时封面取色优先
-  /// （见 [effectiveSeedColor]）。关闭时不立即清空 [_coverSeedColor]，
-  /// 由优先级链天然忽略；切歌桥接仍会持续更新缓存色。
+  /// 与「使用系统主题色」互斥（见 [setUseDynamicColor]）：开启本项自动关闭
+  /// 系统主题色；关闭时不立即清空 [_coverSeedColor]，由优先级链天然忽略，
+  /// 切歌桥接仍会持续更新缓存色。
   Future<void> setUseCoverSeedColor(bool enabled) async {
-    if (_useCoverSeedColor == enabled) return;
-    _useCoverSeedColor = enabled;
-    notifyListeners();
+    if (_useCoverSeedColor == enabled && (!enabled || !_useDynamicColor)) return;
     final prefs = await SharedPreferences.getInstance();
+    _useCoverSeedColor = enabled;
+    if (enabled && _useDynamicColor) {
+      _useDynamicColor = false;
+      await prefs.setBool(_dynamicKey, false);
+    }
+    notifyListeners();
     await prefs.setBool(_coverDynamicKey, enabled);
   }
 
@@ -500,6 +547,27 @@ class ThemeProvider extends ChangeNotifier {
     await SettingsRepository().setEmphasizedTypographyEnabled(enabled);
   }
 
+  /// MD3E 配色风格（`DynamicSchemeVariant`）。
+  ///
+  /// 默认 [AppTheme.defaultSchemeVariant]（`tonalSpot`），与改造前观感逐值一致。
+  DynamicSchemeVariant get colorSchemeVariant => _colorSchemeVariant;
+  DynamicSchemeVariant _colorSchemeVariant = AppTheme.defaultSchemeVariant;
+
+  /// 加载配色风格；下标越界时由 [AppTheme.schemeVariantFromIndex] 回落默认档。
+  Future<void> _loadColorSchemeVariant() async {
+    final index = await SettingsRepository().getColorSchemeVariantIndex();
+    _colorSchemeVariant = AppTheme.schemeVariantFromIndex(index);
+    notifyListeners();
+  }
+
+  /// 切换配色风格并持久化（存枚举下标）。
+  Future<void> setColorSchemeVariant(DynamicSchemeVariant variant) async {
+    if (_colorSchemeVariant == variant) return;
+    _colorSchemeVariant = variant;
+    notifyListeners();
+    await SettingsRepository().setColorSchemeVariantIndex(variant.index);
+  }
+
   /// 加载「显示大小」档位；各平台默认 1.00x，保留用户手动保存的档位。
   ///
   /// 顺带清掉旧键 `ui_scale`：那是已删除的逐元素缩放实现留下的，值域 0.5~5.0，
@@ -562,6 +630,29 @@ class ThemeProvider extends ChangeNotifier {
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_navLabelBehaviorKey, value.name);
+  }
+
+  Future<void> _loadRailWidthAdjustment() async {
+    final prefs = await SharedPreferences.getInstance();
+    _railWidthAdjustment = normalizeRailWidthAdjustment(
+      prefs.getDouble(_railWidthAdjustmentKey) ?? 0,
+      isAndroid: Platform.isAndroid,
+    );
+    notifyListeners();
+  }
+
+  /// 侧边栏宽度增量：0 = 当前平台默认宽度。
+  /// Android 范围 -50~+50dp，Windows 便携版等其他平台 -100~+100dp。
+  Future<void> setRailWidthAdjustment(double value) async {
+    final clamped = normalizeRailWidthAdjustment(
+      value,
+      isAndroid: Platform.isAndroid,
+    );
+    if (_railWidthAdjustment == clamped) return;
+    _railWidthAdjustment = clamped;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setDouble(_railWidthAdjustmentKey, clamped);
   }
 
   void toggleTheme() {

@@ -8,6 +8,12 @@ import 'package:provider/provider.dart';
 import 'package:m3e_core/m3e_core.dart';
 
 import '../../core/build_flags.dart';
+import '../../core/fx/waves/distortion_wave.dart';
+import '../../core/glass/glass_mode.dart';
+import '../../core/layout/bottom_chrome_scope.dart';
+import '../../core/layout/glass_dock_raise.dart';
+import '../../core/layout/responsive_layout.dart';
+import '../../core/utils/song_detail_nav.dart';
 import '../../providers/kugou_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../services/kugou_api/kugou_models.dart';
@@ -15,6 +21,7 @@ import '../discover/home_discover_refill.dart';
 import '../personal_fm/personal_fm_core.dart'
     show FmStation, PersonalFmWidgetActions, kFmStations;
 import '../player/full_player_route.dart';
+import '../../widgets/glass/glass_controls.dart';
 import '../../widgets/scroll_aware_app_bar.dart';
 import 'coverflow_source.dart';
 
@@ -45,7 +52,10 @@ int kCoverFlowIndex = 0;
 /// 队列播到末尾自动接新歌；每日推荐是固定日列表，无翻页接口。
 /// 横竖屏自适应：竖屏单卡约占屏宽 62%，横屏约 34%。
 class CoverFlowPage extends StatefulWidget {
-  const CoverFlowPage({super.key});
+  const CoverFlowPage({super.key, this.onBack});
+
+  /// 与主页面的系统返回路径保持一致。
+  final VoidCallback? onBack;
 
   @override
   State<CoverFlowPage> createState() => _CoverFlowPageState();
@@ -67,6 +77,9 @@ class _CoverFlowPageState extends State<CoverFlowPage> {
   void initState() {
     super.initState();
     kCoverFlowSource.addListener(_onSourceChanged);
+    // 点封面进播放页的波过场：提前把着色器编译好，第一下点击就走波而不是退回
+    // 面板展开（着色器没就绪时那条路选择不演波，见 DraggablePlayerRoute）。
+    unawaited(WavePrograms.load());
     // provider 内 5 分钟 TTL，重复进入自动复用缓存；跨天失效自动重拉。
     // 首拉延迟到首帧后：getPersonalFm 等在 provider 空闲时会同步
     // _beginLoading → notifyListeners，挂在 initState 里会在 build
@@ -190,53 +203,99 @@ class _CoverFlowPageState extends State<CoverFlowPage> {
 
   @override
   Widget build(BuildContext context) {
+    // 液态玻璃开关翻转（含冷启动从持久化载入）时本页必须自己重建：
+    // GlassLayer 只换宿主 Scope，缓存的页面子树不会重跑 build，否则
+    // extendBodyBehindAppBar / 顶栏形态会一直停在旧值。
+    return ListenableBuilder(
+      listenable: kLiquidGlassEnabled,
+      builder: (context, _) => _buildContent(context),
+    );
+  }
+
+  Widget _buildContent(BuildContext context) {
     final isLandscape =
         MediaQuery.orientationOf(context) == Orientation.landscape;
     final source = kCoverFlowSource.value;
+    final bool glass = glassAppBarFloats();
     return Scaffold(
+      // 玻璃态：竖屏 body 顶到顶栏之下，封面卡片从栏后滚过，玻璃顶栏才有
+      // 真实内容可采样（与 discover/launchpad 等一级页同款）。横屏沉浸态本就
+      // 没有顶栏，此开关无副作用。
+      // 关闭玻璃时为 false，body 从栏底开始，逐像素与改动前一致。
+      extendBodyBehindAppBar: glass,
       // 横屏沉浸模式：隐藏顶栏
       appBar: isLandscape
           ? null
           : ScrollAwareAppBar(title: '封面流', opaque: true),
-      body: Consumer<KugouProvider>(
-        builder: (context, kugou, _) {
-          final songs = switch (source) {
-            CoverFlowSource.daily => kugou.recommendSongs,
-            CoverFlowSource.fmHeart ||
-            CoverFlowSource.fmExplore ||
-            CoverFlowSource.fmNiche ||
-            CoverFlowSource.fmRadio => kugou.personalFmSongs,
-            CoverFlowSource.homeDiscover => kugou.homeDiscoverSongs,
-          };
-          if (songs.isEmpty && kugou.isLoading) {
-            return const Center(child: M3ELoadingIndicator());
-          }
-          if (songs.isEmpty) {
-            return _buildEmpty(source);
-          }
-          return Column(
-            children: [
-              Expanded(
-                child: _CoverFlowView(
-                  // 源切换必然换歌单列表：用 source 作 key 强制重建视图，
-                  // 内部 _pageNotifier / _lastReported 等状态随之归零，
-                  // 避免旧 page 越过新列表边界。
-                  key: ValueKey<CoverFlowSource>(source),
-                  songs: songs,
-                  initialIndex: _currentIndex,
-                  onPageChanged: (index) {
-                    // 同步回模块级变量，供横竖屏切换重建页面时恢复位置
-                    kCoverFlowIndex = index;
-                    setState(() => _currentIndex = index);
-                    // 接近末尾自动补货（私人FM / 刷歌推荐）
-                    unawaited(_maybeLoadMore(index));
-                  },
-                  onRefresh: _refresh,
-                ),
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: Consumer<KugouProvider>(
+              builder: (context, kugou, _) {
+                final songs = switch (source) {
+                  CoverFlowSource.daily => kugou.recommendSongs,
+                  CoverFlowSource.fmHeart ||
+                  CoverFlowSource.fmExplore ||
+                  CoverFlowSource.fmNiche ||
+                  CoverFlowSource.fmRadio => kugou.personalFmSongs,
+                  CoverFlowSource.homeDiscover => kugou.homeDiscoverSongs,
+                };
+                if (songs.isEmpty && kugou.isLoading) {
+                  return const Center(child: M3ELoadingIndicator());
+                }
+                if (songs.isEmpty) {
+                  return _buildEmpty(source);
+                }
+                return Column(
+                  children: [
+                    Expanded(
+                      child: _CoverFlowView(
+                        // 源切换必然换歌单列表：用 source 作 key 强制重建视图，
+                        // 内部 _pageNotifier / _lastReported 等状态随之归零，
+                        // 避免旧 page 越过新列表边界。
+                        key: ValueKey<CoverFlowSource>(source),
+                        songs: songs,
+                        initialIndex: _currentIndex,
+                        onPageChanged: (index) {
+                          // 同步回模块级变量，供横竖屏切换重建页面时恢复位置
+                          kCoverFlowIndex = index;
+                          setState(() => _currentIndex = index);
+                          // 接近末尾自动补货（私人FM / 刷歌推荐）
+                          unawaited(_maybeLoadMore(index));
+                        },
+                        onRefresh: _refresh,
+                      ),
+                    ),
+                  ],
+                );
+            },
+            ),
+          ),
+          // 横屏沉浸态没有顶栏，返回键浮在封面上：玻璃态换成与全站顶栏同款的
+          // 正圆玻璃钮（裸 IconButton 在玻璃页面上很突兀）；非玻璃态保留原样。
+          if (isLandscape)
+            Positioned(
+              top: 0,
+              left: 0,
+              child: SafeArea(
+                bottom: false,
+                right: false,
+                child: glass
+                    ? AppBackButton(
+                        key: const ValueKey('coverflow-back'),
+                        onPressed: widget.onBack ??
+                            () => Navigator.of(context).maybePop(),
+                      )
+                    : IconButton(
+                        key: const ValueKey('coverflow-back'),
+                        tooltip: '返回',
+                        icon: const Icon(Icons.arrow_back),
+                        onPressed: widget.onBack ??
+                            () => Navigator.of(context).maybePop(),
+                      ),
               ),
-            ],
-          );
-        },
+            ),
+        ],
       ),
     );
   }
@@ -633,8 +692,17 @@ class _CoverFlowViewState extends State<_CoverFlowView>
                 ),
               ),
             ),
-          // 顶层：底部歌曲信息文字（绘制在渐变之上）
-          Positioned(left: 0, right: 0, bottom: 0, child: _buildSongInfoBar()),
+          // 顶层：底部歌曲信息文字（绘制在渐变之上）。
+          // 液态玻璃：悬浮胶囊被抬高一整段 Dock 槽位高，信息条必须同量上移，
+          // 否则文字被压在胶囊下（与本地音乐加号同一份连续抬升口径，含收起过渡）。
+          // 门控与胶囊存在性对齐：悬浮形态开关关闭或沉浸（无 Dock/无胶囊）时
+          // resolveGlassDockRaise 恒返回 0，逐像素回落到旧行为。
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: _glassDockRaiseForInfoBar(context),
+            child: _buildSongInfoBar(),
+          ),
         ],
       ),
     );
@@ -678,6 +746,16 @@ class _CoverFlowViewState extends State<_CoverFlowView>
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
+  }
+
+  /// 这张卡片此刻在屏幕上的矩形，给进入播放页的波当起点。
+  ///
+  /// 取布局矩形（不含卡片自己的透视矩阵）：能进播放页的只有正中的那张，它的
+  /// 矩阵恰好是恒等（`angle = 0`、`scale = 1`、`pos = 0`），两者重合。
+  Rect? _cardRectOf(BuildContext cardContext) {
+    final box = cardContext.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return null;
+    return box.localToGlobal(Offset.zero) & box.size;
   }
 
   /// 点击中央卡起播，并按源给播放队列挂上续播器：
@@ -778,7 +856,8 @@ class _CoverFlowViewState extends State<_CoverFlowView>
                   // 点击：中央专辑播放并进入播放器；两侧专辑自动滚动聚焦到中心
                   if (isCenter) {
                     _playFromIndex(index);
-                    openFullPlayer(context);
+                    // 过场波的起点就是这张封面：从它扩散，把整屏换成播放页。
+                    openFullPlayer(context, waveSource: _cardRectOf(context));
                   } else {
                     _resetWheelTarget(); // 点击接管聚焦：滚轮基址作废
                     _animateTo(index.toDouble());
@@ -812,6 +891,20 @@ class _CoverFlowViewState extends State<_CoverFlowView>
   /// 底部歌曲信息条：透明度绑定滑动进度（[_pageNotifier]），
   /// 顺序过渡——上一首先完全淡出，下一首才开始淡入（非同时交叉）。
   /// 独立订阅 page 通道：拖动/吸附每帧只重建本条，不连坐页面其他部分。
+  /// 信息条应让出的玻璃 Dock 抬升量（dp，见底部 [Positioned] 处的说明）。
+  ///
+  /// 与悬浮胶囊同一份口径：[resolveGlassDockRaise] 按 Dock 收起进度连续衰减，
+  /// 收起/恢复全程文字与胶囊保持恒定间隙。门控与胶囊存在性对齐：悬浮形态
+  /// 开关关闭（回落底部常驻条，不渲染胶囊）或沉浸（无 Dock）时返回 0。
+  double _glassDockRaiseForInfoBar(BuildContext context) {
+    if (!kSecondaryPlayerEnabled.value) return 0.0;
+    return resolveGlassDockRaise(
+      glassShell: kLiquidGlassSupported && kLiquidGlassEnabled.value,
+      chromeCollapse: BottomChromeScope.chromeCollapseOf(context),
+      dockSlotHeight: glassDockSlotHeight,
+    );
+  }
+
   Widget _buildSongInfoBar() {
     return ValueListenableBuilder<double>(
       valueListenable: _pageNotifier,
@@ -835,7 +928,8 @@ class _CoverFlowViewState extends State<_CoverFlowView>
         return SafeArea(
           top: false,
           child: SizedBox(
-            height: 64,
+            // 歌名 + 歌手 + 专辑三行：默认字号下共 62px，留 10px 余量。
+            height: 72,
             child: Stack(
               alignment: Alignment.center,
               children: [
@@ -868,31 +962,56 @@ class _CoverFlowViewState extends State<_CoverFlowView>
     ColorScheme colorScheme,
     TextTheme textTheme,
   ) {
-    return Opacity(
-      opacity: opacity,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            song.songName,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.center,
-            style: textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.w600,
+    return IgnorePointer(
+      // 翻页过渡期两层文案叠在同一位置：只让更可见的一层接收点击，
+      // 避免点到已淡出的那一层、进错歌的详情。
+      ignoring: opacity < 0.5,
+      child: Opacity(
+        opacity: opacity,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              song.songName,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
             ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            song.artistName ?? '未知歌手',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.center,
-            style: textTheme.bodySmall?.copyWith(
-              color: colorScheme.onSurfaceVariant,
+            const SizedBox(height: 4),
+            // 歌手 / 专辑分段可点：信息条在 Stack 顶层先于卡片命中，
+            // 点文字只会进详情页，不会连带触发卡片的播放/吸附。
+            GestureDetector(
+              onTap: () => openSongArtist(context, song.toSong()),
+              child: Text(
+                song.artistName ?? '未知歌手',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: textTheme.bodySmall?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ),
             ),
-          ),
-        ],
+            if (song.albumName != null && song.albumName!.trim().isNotEmpty) ...[
+              const SizedBox(height: 2),
+              GestureDetector(
+                onTap: () => openSongAlbum(context, song.toSong()),
+                child: Text(
+                  song.albumName!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: textTheme.bodySmall?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }

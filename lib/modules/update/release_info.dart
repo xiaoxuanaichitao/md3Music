@@ -5,6 +5,8 @@ class ReleaseInfo {
     required this.version,
     required this.htmlUrl,
     this.body = '',
+    this.androidApkUrl,
+    this.androidApkSize,
     this.windowsZipUrl,
     this.windowsZipSize,
     this.windowsZipDigest,
@@ -15,6 +17,8 @@ class ReleaseInfo {
     required String tagName,
     required String htmlUrl,
     String body = '',
+    String? androidApkUrl,
+    int? androidApkSize,
     String? windowsZipUrl,
     int? windowsZipSize,
     String? windowsZipDigest,
@@ -28,6 +32,8 @@ class ReleaseInfo {
       version: bare,
       htmlUrl: htmlUrl,
       body: body,
+      androidApkUrl: androidApkUrl,
+      androidApkSize: androidApkSize,
       windowsZipUrl: windowsZipUrl,
       windowsZipSize: windowsZipSize,
       windowsZipDigest: windowsZipDigest,
@@ -43,8 +49,14 @@ class ReleaseInfo {
   /// Release 页面地址（供跳转下载）。
   final String htmlUrl;
 
-  /// Release 说明；Windows 更新提示中展示。
+  /// Release 说明；更新提示中展示。
   final String body;
+
+  /// 当前 Release 的 Android 标准版 APK 下载地址。
+  final String? androidApkUrl;
+
+  /// Android APK 字节数。
+  final int? androidApkSize;
 
   /// 当前 Release 的 Windows 便携版 ZIP 下载地址。
   final String? windowsZipUrl;

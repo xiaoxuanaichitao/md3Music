@@ -258,8 +258,8 @@ class _PlayerArtworkImageState extends State<PlayerArtworkImage> {
     _noteUriChanged();
     final cs = Theme.of(context).colorScheme;
     final uri = widget.artworkUri;
-    final bg = widget.backgroundColor ?? cs.surfaceContainerHighest;
-    final icon = widget.iconColor ?? cs.onSurfaceVariant;
+    final bg = widget.backgroundColor ?? cs.primaryContainer;
+    final icon = widget.iconColor ?? cs.primary;
     final iSize = widget.iconSize ?? 48;
 
     // 无 URI：尝试用 fallbackFilePath 读内嵌封面，否则显示占位符
@@ -559,4 +559,25 @@ Future<bool> isPlayerArtworkReady({
   if (provider == null) return true;
   final image = await _resolveCoverImage(provider);
   return image != null;
+}
+
+/// 解析封面为 `ui.Image` 位图句柄（与渲染/预热**同键**，见
+/// [coverPrewarmProviderFor]），供低分辨率模糊快照等二次加工使用。
+///
+/// 返回的位图属于图片缓存（[ImageStreamCompleter] 持有），调用方**不得**
+/// `dispose`；用完 `image.dispose()` 会破坏缓存中其他消费者的引用计数。
+/// 探测不了的源（内嵌封面 / file:// 缺失 / 解析失败）返回 null，
+/// 调用方退回既有渲染路径。
+Future<ui.Image?> resolvePlayerArtworkImage({
+  required String? artworkUri,
+  required double settledLogicalWidth,
+  required double devicePixelRatio,
+}) async {
+  final provider = coverPrewarmProviderFor(
+    artworkUri: artworkUri,
+    settledLogicalWidth: settledLogicalWidth,
+    devicePixelRatio: devicePixelRatio,
+  );
+  if (provider == null) return null;
+  return _resolveCoverImage(provider);
 }

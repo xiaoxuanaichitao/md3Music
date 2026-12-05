@@ -41,12 +41,12 @@ class GithubReleaseClient implements ReleaseSource {
             ),
           );
 
-  /// 检测目标（唯一来源；换仓库只改这两行）
-  static const String owner = 'zzyoxml';
+  /// 检测目标（天乐专属仓库；换仓库只改这两行）
+  static const String owner = 'xiaoxuanaichitao';
   static const String repo = 'md3Music';
 
   /// GitHub 要求 User-Agent 非空，显式声明产品标识避免被拒。
-  static const String userAgent = 'MD3Music';
+  static const String userAgent = 'TianLe';
 
   static final Uri apiLatestUri = Uri.parse(
     'https://api.github.com/repos/$owner/$repo/releases/latest',
@@ -100,12 +100,20 @@ class GithubReleaseClient implements ReleaseSource {
       final assetName = 'md3music-windows-$bareVersion.zip';
       final assets = response.data!['assets'];
       Map<String, dynamic>? windowsAsset;
+      Map<String, dynamic>? androidApkAsset;
       if (assets is List) {
         for (final value in assets) {
-          if (value is Map<String, dynamic> &&
-              value['name'] == assetName) {
-            windowsAsset = value;
-            break;
+          if (value is Map<String, dynamic>) {
+            final name = (value['name'] as String?) ?? '';
+            if (name == assetName) {
+              windowsAsset = value;
+            }
+            if (name.toLowerCase().endsWith('.apk')) {
+              if (androidApkAsset == null ||
+                  name.toLowerCase().startsWith('tianle')) {
+                androidApkAsset = value;
+              }
+            }
           }
         }
       }
@@ -116,6 +124,8 @@ class GithubReleaseClient implements ReleaseSource {
             ? _fallbackHtmlUri.toString()
             : htmlUrl,
         body: body,
+        androidApkUrl: androidApkAsset?['browser_download_url'] as String?,
+        androidApkSize: androidApkAsset?['size'] as int?,
         windowsZipUrl: windowsAsset?['browser_download_url'] as String?,
         windowsZipSize: windowsAsset?['size'] as int?,
         windowsZipDigest: digest,

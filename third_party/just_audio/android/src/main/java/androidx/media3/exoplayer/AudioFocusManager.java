@@ -287,6 +287,20 @@ public final class AudioFocusManager {
    */
   public @PlayerCommand int updateAudioFocus(
       boolean playWhenReady, @Player.State int playbackState) {
+    // MD3Music fork: 忽略模式（「允许与其他应用同时播放音频」）——彻底退出焦点
+    // 体系：不申请、不持有、不响应。此前 ignore 只跳过了内置响应（不 duck/暂停/
+    // abandon），但切歌（setMediaItem 的 IDLE 态 abandon + play 的 request GAIN）
+    // 仍会向系统发焦点请求，把 B 站等其它持有者踢成 LOSS 并暂停（issue #229，
+    // HarmonyOS 真机 logcat：abandon → request req=1 → removeFocus → 对方 -1）。
+    // 主动权在我们：入口拦截后共存模式下永远不发生 request，其它 app 不受影响。
+    // 若切模式前已持焦点，此处补一次 abandon 干净退出；状态置 NOT_REQUESTED，
+    // 后续 release/abandonAudioFocusIfHeld 均为空操作。拔耳机 becomingNoisy、
+    // 车机/蓝牙 MediaSession 路由不依赖音频焦点，均不受影响。
+    if (ignoreAudioFocus) {
+      abandonAudioFocusIfHeld();
+      setAudioFocusState(AUDIO_FOCUS_STATE_NOT_REQUESTED);
+      return PLAYER_COMMAND_PLAY_WHEN_READY;
+    }
     if (!shouldHandleAudioFocus(playbackState)) {
       abandonAudioFocusIfHeld();
       setAudioFocusState(AUDIO_FOCUS_STATE_NOT_REQUESTED);
@@ -324,6 +338,34 @@ public final class AudioFocusManager {
 
   private boolean shouldHandleAudioFocus(@Player.State int playbackState) {
     return playbackState != Player.STATE_IDLE && focusGainToRequest == AUDIOFOCUS_GAIN;
+  }
+
+  /**
+   * MD3Music fork（issue #254）：当前是否**真的持有**音频焦点。
+   *
+   * <p>为什么需要它：{@code stop()} 会调 {@code updateAudioFocus(pwr, STATE_IDLE)}，
+   * 而 {@link #shouldHandleAudioFocus} 对 IDLE 返回 false → {@link #abandonAudioFocusIfHeld()}
+   * 把焦点放掉（系统焦点栈变空），**但 playWhenReady 保持 true 不变**。
+   * 于是「pwr=true + playbackSuppressionReason=NONE + 无焦点」成为一个
+   * 用 pwr / suppression 都发现不了的畸形状态：此后 play() 走 pwr=true 的
+   * early-return 分支，再也没人去 requestAudioFocus，系统侧永远没有活跃
+   * AudioTrack（真机 2026-11-28 日志：14:33:24.285 abandon 之后直到静默
+   * 都没有第二次 requestAudioFocus）。
+   *
+   * <p>因此判断「要不要补一次 setPlayWhenReady」只能看焦点是否真的在手，
+   * 不能看 pwr 或 suppression。
+   *
+   * <p><b>注意</b>：调用方必须先排除「忽略焦点」模式——该模式本来就不持有焦点
+   * （每次 updateAudioFocus 都直接 abandon 并返回 PLAY_WHEN_READY），
+   * 若只看本方法会误判成「焦点丢失」并反复下发 setPlayWhenReady。
+   */
+  public boolean hasAudioFocus() {
+    return audioFocusState == AUDIO_FOCUS_STATE_HAVE_FOCUS;
+  }
+
+  /** MD3Music fork（issue #254）：是否处于「忽略音频焦点」模式（不申请/不持有）。 */
+  public static boolean isAudioFocusIgnored() {
+    return ignoreAudioFocus;
   }
 
   private @PlayerCommand int requestAudioFocus() {

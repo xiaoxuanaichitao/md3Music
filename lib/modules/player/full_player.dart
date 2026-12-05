@@ -2,23 +2,25 @@ import 'dart:async';
 import '../../core/utils/lyric_timeline.dart';
 import 'dart:io' show Platform;
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:dpad/dpad.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/gestures.dart' show kPrimaryButton;
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/services.dart';
 import 'package:m3e_core/m3e_core.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/build_flags.dart';
+import '../../core/fx/waves/wave_reveal.dart';
 import '../../core/platform_capabilities.dart';
 import '../../core/remote/tv_hint_bar.dart';
 import '../../core/remote/tv_menu_key_shortcuts.dart';
 import '../../core/remote/tv_player_back_focus.dart';
 import '../../core/layout/responsive_layout.dart';
 import '../../core/remote/remote_slider.dart';
-import '../../core/services/song_cover_saver.dart';
-import '../../core/services/song_download_service.dart';
 import '../../core/services/audio_service.dart';
 import '../../core/services/desktop_lyric_service.dart';
 import '../../core/services/depth_cover_feature.dart';
@@ -26,9 +28,15 @@ import '../../core/services/dynamic_cover_service.dart';
 import '../../core/services/equalizer_service.dart';
 import '../../core/services/media_notification_service.dart';
 import '../../core/services/music_haptics_service.dart';
+import '../../core/services/song_cover_saver.dart';
+import '../../core/services/song_download_service.dart';
 import '../../core/services/spectrum_service.dart';
+import '../../core/services/stem_separation_service.dart';
+import '../../core/fx/waves/distortion_wave_style.dart';
 import '../../core/services/windows_fullscreen.dart';
+import '../../core/services/windows_window_controls.dart';
 import '../../core/theme/app_dimens.dart';
+import '../../core/widgets/windows_caption_buttons.dart';
 import '../../widgets/depth_cover_host.dart';
 import '../../widgets/marquee_text.dart';
 import '../../widgets/player_dock/tv_player_edge_action.dart';
@@ -38,6 +46,9 @@ import '../../core/utils/local_lyric_loader.dart';
 import '../../core/utils/app_haptics.dart';
 import '../../core/utils/app_toast.dart';
 import '../../widgets/add_to_playlist_dialog.dart';
+import '../../widgets/glass/glass_controls.dart';
+import '../../widgets/glass/glass_sheet.dart';
+import '../../widgets/scroll_aware_app_bar.dart';
 import '../../main.dart';
 import '../../data/models/album.dart';
 import '../../data/models/song.dart';
@@ -52,12 +63,14 @@ import '../sheet/song_sheet_sheet.dart';
 import '../sound/sounds_page.dart';
 import 'artist_photo_background.dart';
 import 'audio_quality_dialog.dart';
+import 'accompany_toggle.dart';
 import 'mv_player_page.dart';
 import 'sleep_timer_sheet.dart';
 import 'speed_picker_sheet.dart';
 import 'song_info_page.dart';
 import '../../providers/favorites_provider.dart';
 import '../../data/repositories/song_match_repository.dart';
+import '../../providers/song_match_provider.dart';
 import '../../providers/kugou_provider.dart';
 import '../../providers/local_favorites_provider.dart';
 import '../../providers/player_provider.dart';
@@ -103,6 +116,7 @@ import 'cover_switch_physics.dart';
 import 'dlna_cast_sheet.dart';
 import 'full_player_route.dart';
 import 'lyric_flight_batcher.dart';
+import 'playback_center_sheet.dart';
 // 只引入形变槽位：PlayerCoverSlot 内部转发到 player_cover_morph.dart 的登记簿，
 // 本文件不直接用登记簿或纯函数，少引一个包就少一条 unused_import。
 import 'player_cover_morph.dart';
@@ -120,7 +134,7 @@ void _preloadArtwork(String? url) {
 }
 
 class FullPlayer extends StatefulWidget {
-  /// 可选扩展：封面长按回调（默认关闭，由私有构建注入，用于下载等旁路操作）。
+  /// 可选扩展：封面长按回调（默认关闭，由宿主注入，用于额外的封面长按操作）。
   static void Function(BuildContext context, dynamic song)?
   coverLongPressCallback;
 
@@ -145,6 +159,12 @@ class FullPlayer extends StatefulWidget {
 
 class _FullPlayerState extends State<FullPlayer>
     with TickerProviderStateMixin, WidgetsBindingObserver {
+  /// Windows 顶栏右上角窗口三键的最小可用宽度。
+  ///
+  /// 三枚按钮总宽 138dp，再叠左上收起键与尾部胶囊后 Row 会溢出；窄窗退回
+  /// 「更多」菜单里的同名三项（见 `_showMoreMenu`），不牺牲任何窗口操作。
+  static const double _kTopBarCaptionMinWidth = 400;
+
   late TabController _tabController;
 
   /// 播放列表 tab 左滑跟手的驱动（见 playlist_swipe_driver.dart）。
@@ -310,6 +330,24 @@ class _FullPlayerState extends State<FullPlayer>
   /// 长按封面进入 Zen 模式开关（设置→播放，默认开启；关闭后禁用长按）
   bool _zenLongPressEnabled = true;
 
+  /// 本趟 Zen 是否由本页把窗口切成全屏（Windows）。
+  ///
+  /// 右键封面进入的是「只淡出 Flutter 侧 chrome、窗口尺寸/位置/最大化态一律不动」
+  /// 的沉浸，不调 `WindowsFullscreen.enterZen()`，因此没有快照可恢复。
+  /// 但 peek（单击封面唤出 chrome）4 秒后会自动重新进 Zen —— 那次必须沿用**本趟**
+  /// 取值，否则右键进的沉浸会在 4 秒后突然把窗口撑成全屏。
+  /// 用「本趟」而非「上一次的残值」：长按 / F11 每次进入都显式传 true，
+  /// 不会把右键那次的 false 泄漏给下一次手势。
+  bool _zenWindowFullscreen = true;
+
+  /// 本趟 Zen 退出时由 [WindowsFullscreen.exitZen] 返回的「进入前全屏快照」。
+  ///
+  /// 只有本趟切过全屏（长按 / F11）才有值；右键进入没调 enterZen，恒为 null。
+  /// 退出波据此判「退全屏后窗口是圆角还是直角」——读 [WindowsFullscreen.active]
+  /// 镜像必然迟一轮 IPC，而波在下一帧 build 就要取圆角。 [_enterZenMode] 每次
+  /// 进入时清空。
+  bool? _zenExitSnapshot;
+
   /// Windows F11 → Zen 的桥回调（注册/注销要同一个引用，故存字段）。
   late final bool Function() _zenToggleHandler = _f11ToggleZen;
 
@@ -470,6 +508,44 @@ class _FullPlayerState extends State<FullPlayer>
 
   // ── 顶栏向下拖拽原路返回（与上滑展开镜像） ──
 
+  /// Windows 桌面禁用**顶栏**下拉收起：顶栏是窗口拖动区，下拉手势会与拖动
+  /// 窗口冲突，收起入口保留左上箭头 / Esc。Android / TV 行为不变。
+  bool get _pullToCollapseEnabled => !widget.dockMode && !isWindowsDesktop;
+
+  /// 封面（含竖屏封面 tab）向下拖拽收起：保留原来「拖封面回迷你条」的全平台行为。
+  ///
+  /// Windows 只禁用顶栏下拉（见 [_pullToCollapseEnabled]），封面不在窗口拖动
+  /// 范围内，因此这里恢复；车机面板仍不可收起。
+  bool get _coverPullToCollapseEnabled => !widget.dockMode;
+
+  /// Windows 播放页顶栏即窗口标题栏：竖向拖动交给原生窗口移动。
+  void _startWindowDrag(DragStartDetails details) {
+    WindowsWindowControls.startDrag();
+  }
+
+  /// 窗口模式 Zen 的窗口拖拽带是否可见。
+  ///
+  /// Zen 会把顶栏（窗口模式下唯一的拖动区）整体折叠掉（ZenFade），而右键封面
+  /// 进入的沉浸窗口仍是普通窗口 —— 没有拖动区窗口就挪不动（W14 已知缺口）。
+  /// 条件即「Windows 桌面 + 非车机 + Zen 中 + 未切窗口全屏」：
+  /// - 长按 / F11 进入的 Zen 已切真全屏（_zenWindowFullscreen=true），全屏没有
+  ///   「移动窗口」可言；
+  /// - peek 期间 _zenMode 已翻回 false，顶栏拖动区恢复，不需要补带；
+  /// - 用户先手动 F11 全屏再右键进 Zen 时条件仍为 true，但原生 startDrag 在
+  ///   fullscreen_ 下直接忽略（W3 守卫），拖拽带退化为无害 no-op。
+  bool get _zenWindowDragStripVisible =>
+      isWindowsDesktop && !widget.dockMode && _zenMode && !_zenWindowFullscreen;
+
+  /// 窗口模式 Zen 下贴窗口顶边的透明拖拽带：只补一条 startDrag 通道，
+  /// 不改 ZenFade 的收起语义（W14：不要动收起语义）。
+  Widget _buildZenWindowDragStrip() {
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onPanStart: _startWindowDrag,
+      child: const SizedBox(height: 24, width: double.infinity),
+    );
+  }
+
   /// 顶栏向下拖拽开始：接管路由 controller（路由已存在，无 push 事件流风险）。
   /// Zen 模式下禁用拖拽收起（退出需长按专辑图），避免误触直接关闭播放器。
   void _onTopBarDragStart(DragStartDetails details) {
@@ -483,10 +559,13 @@ class _FullPlayerState extends State<FullPlayer>
     //    导致松手 settleToFull 被吞掉、动画状态错乱。
     route.beginDrag();
     route.controller.value = 1.0;
-    // 完整收起距离：拖拽模式用 MiniPlayer 顶端；tap 模式（点击进入）用全局
-    // 记录的 MiniPlayer 顶端，让播放页沿「展开路径」原路下滑（1:1 跟手）
-    final total = route.dragOriginTop ?? playerDragOriginTop;
-    _topBarDragTotal = total > 0 ? total : MediaQuery.sizeOf(context).height;
+    // 完整收起距离 = 迷你条顶端，且必须是**当前视口**口径：[panelAnchorFor]
+    // 会丢弃「进栈那一刻」的旧视口快照、改用迷你条重登记过的全局锚点。
+    // 转屏 / 分屏 / 小窗 resize 之后仍按旧值算，收起落点就会停在屏中间
+    // （横屏点迷你条进播放页 → 转竖屏 → 下拉收起，实测落在屏高 1/3 处）。
+    final double viewportHeight = MediaQuery.sizeOf(context).height;
+    final double total = route.panelAnchorFor(viewportHeight).top;
+    _topBarDragTotal = total > 0 ? total : viewportHeight;
     route.topBarDragging = true;
     route.topBarDragTotal = _topBarDragTotal;
     _topBarDragDistance = 0.0;
@@ -578,12 +657,28 @@ class _FullPlayerState extends State<FullPlayer>
   /// 跳转到当前歌曲所在专辑页。
   /// 若 song.albumId 为空（如本地歌曲缺少元数据），提示用户无专辑信息。
   /// 跳转前先 dismiss FullPlayer，让 MiniPlayer 恢复显示。
-  /// 本地歌曲命中匹配记忆时返回对应的在线歌曲（专辑/歌手跳转用在线 id）。
-  /// 在线歌曲或未匹配时原样返回。
+  /// 本地/云盘歌曲命中匹配记忆时返回对应的在线歌曲（专辑/歌手跳转用在线 id）。
+  /// 纯在线歌曲或未匹配时原样返回。
   Song _resolveMatchedSong(Song song) {
-    if (song.isOnline) return song;
+    if (song.isOnline && !song.isCloud) return song;
     final info = SongMatchRepository().get(song.id);
     return (info != null && info.isMatched) ? info.toSong() : song;
+  }
+
+  /// 长按标题区：复制「歌名 歌手-专辑」完整信息（如 `晴天 周杰伦-叶惠美`）。
+  ///
+  /// TV 端无长按语义（接线处已用 kTvBuild 门控为 null），这里不再判平台。
+  /// 本地/云盘歌曲命中匹配记忆时用在线元数据，与专辑跳转同口径
+  /// （本地文件的 artist/album 常是「未知艺术家/未知专辑」占位）。
+  void _copySongInfoToClipboard(Song song) {
+    final text = formatSongFullCopyText(_resolveMatchedSong(song));
+    if (text.isEmpty) {
+      showToast('暂无可复制的歌曲信息', long: true);
+      return;
+    }
+    AppHaptics.click(HapticCategory.listItem);
+    Clipboard.setData(ClipboardData(text: text));
+    showToast('已复制: $text');
   }
 
   void _navigateToAlbum(Song song) {
@@ -656,7 +751,7 @@ class _FullPlayerState extends State<FullPlayer>
     Song song,
     List<String> artists,
   ) {
-    showM3EModalBottomSheet(
+    showGlassM3EModalSheet(
       context: context,
       // 播放页所有弹层统一用实色背景（全局 M3E 主题默认 0.97 alpha 让背景图透出，
       // 压在封面/壁纸上时内容会透底难辨），逐个调用点显式覆盖。
@@ -847,6 +942,8 @@ class _FullPlayerState extends State<FullPlayer>
       duration: const Duration(milliseconds: 400),
       vsync: this,
     );
+    // 长按封面进出 Zen 的波：先把着色器编译好，第一次长按不该退成直接切换。
+    unawaited(WaveReveal.precache());
     _zenAnimation = CurvedAnimation(
       parent: _zenController,
       curve: Curves.easeInOut,
@@ -1392,13 +1489,141 @@ class _FullPlayerState extends State<FullPlayer>
         !_zenMode && _landscapeImmersiveNeeded();
   }
 
+  // ── 长按封面进出 Zen 的那道波 ──
+
+  /// 切换前抓到的一帧。归 [WaveReveal] 所有：被换掉或摘掉时由它释放，
+  /// 这里只持有引用、不 dispose（否则演到一半图就没了）。
+  ui.Image? _zenWaveImage;
+
+  /// 波从哪出发：封面此刻的矩形（长按按下时量；返回键退出时现场重量）。
+  Rect? _zenWaveSource;
+
+  /// 封面包装 Builder 的最新 context：返回键退出 Zen 时用它量封面矩形作波源。
+  /// builder 每次重建都会刷新；封面不在树上时（如 Zen 停在歌词页）保持旧引用，
+  /// 量之前用 `mounted` 判活，量不到就退回波类型默认源。
+  BuildContext? _zenArtworkCtx;
+
+  /// 在状态切换**之前**抓一帧。切完就没得抓了 —— 波要把"切之前那一屏"带走。
+  void _captureZenWave({required bool wave}) {
+    if (!wave || _isDragOverlay || widget.dockMode) return;
+    // 这一层绝不能往上抛：它排在切状态**之前**，抛了 Zen 就再也进不去
+    // （长按 2 秒什么也没发生）。抓不到就只是没有波，切换照常。
+    try {
+      // 整页的 repaint boundary：路由的 modal scope，跟路由过场用的是同一个。
+      final boundary = ModalRoute.of(context)?.subtreeContext?.findRenderObject();
+      if (boundary is! RenderRepaintBoundary || !boundary.hasSize) return;
+      final image = boundary.toImageSync(
+        pixelRatio: MediaQuery.devicePixelRatioOf(context),
+      );
+      setState(() => _zenWaveImage = image);
+    } catch (error, stack) {
+      debugPrint('[ZenWave] capture failed: $error');
+      debugPrintStack(stackTrace: stack, maxFrames: 6);
+    }
+  }
+
+  /// 页面内容的独立 RepaintBoundary 的 key：**常驻**树里保证树形状稳定
+  /// （进出 Zen 不重建页面子树，见 build 里的说明）。
+  final GlobalKey _zenPageBoundary = GlobalKey();
+
+  /// Windows 上按窗口实际圆角换算波的边缘 SDF 半径（见 WindowsFullscreen
+  /// .waveCornerRadius）；其他平台 null 用 screenCenter 预设。
+  DistortionWaveStyle? get _zenWaveStyle {
+    if (!isWindowsDesktop) {
+      // 移动端（含 pad）：波的边缘贴着设备上报的屏幕 R 角。screenCenter 的 62
+      // 是手机屏量级，pad 方角屏 / 小圆角机型沿用会脱节；未上报机型按方角，
+      // 与展开面板终点同口径（DistortionWaveStyle.maxCornerRadiusOf）。
+      final radii = MediaQuery.displayCornerRadiiOf(context);
+      return DistortionWaveStyle.screenCenter.copyWith(
+        cornerRadius: DistortionWaveStyle.maxCornerRadiusOf(radii),
+      );
+    }
+    // 波期间窗口是否处于全屏/最大化形态（= 直角）：
+    // - 进入波：进入后窗口的形态 —— 本趟要切全屏（长按 / F11），或右键进入时
+    //   用户本来就处于 Zen 前全屏（右键不切窗口，形态照用户自己的）；
+    // - 退出波：本趟切过全屏时 = 恢复成进入前的状态（[_zenExitSnapshot]，本地
+    //   真值，不随 IPC 往返迟到）；没切过（右键路径）= 用户自己的窗口态。
+    // 参考 MiniPlayer 展开成播放页那条波的口径（windows_fullscreen.dart）：那些
+    // 波期间窗口形态不变，直接读 active.value 即可；Zen 会切窗口，必须预判。
+    // 注：进入前处于最大化时的直角与「普通窗口圆角」在 Dart 侧不可区分（无最大化
+    // 镜像），该情形沿用圆角口径（与改动前一致）。
+    final bool fullscreenDuringWave = _zenMode
+        ? _zenWindowFullscreen || WindowsFullscreen.active.value
+        : _zenWindowFullscreen
+            ? _zenExitSnapshot == true
+            : WindowsFullscreen.active.value;
+    return WindowsFullscreen.waveStyleForWindow(
+      context,
+      DistortionWaveStyle.screenCenter,
+      windowWillBeFullscreen: fullscreenDuringWave,
+    );
+  }
+
+  /// 波演完了：摘掉它，那一帧由 [WaveReveal] 释放，这里只清引用。
+  void _clearZenWave() {
+    if (!mounted || _zenWaveImage == null) return;
+    setState(() => _zenWaveImage = null);
+  }
+
+  /// [context] 所在控件此刻在屏幕上的矩形；量不到返回 null（波退回类型默认源）。
+  static Rect? _rectOf(BuildContext context) {
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return null;
+    return box.localToGlobal(Offset.zero) & box.size;
+  }
+
+  /// 为**进入** Zen 准备波源：现场量封面矩形（此刻还是非 Zen 布局，波就从这儿
+  /// 扩散出去）。
+  ///
+  /// 长按路径在指针按下时已经量过；F11 / 右键没有按压上下文，用封面包装 Builder
+  /// 登记的最新 context（[_zenArtworkCtx]）现场量。量不到（封面不在树上，如停在
+  /// 歌词页）就置空，由 WaveStage 退回类型默认源。
+  /// 退出的波源不在这里量 —— 回缩终点是目的屏坐标，见 _exitZenMode 的 post-frame 量取。
+  void _prepareZenWaveSource() {
+    final ctx = _zenArtworkCtx;
+    _zenWaveSource = (ctx != null && ctx.mounted) ? _rectOf(ctx) : null;
+  }
+
+  /// 长按进/退 Zen 的统一收口：**先摘提示、下一帧再切状态**。
+  ///
+  /// 提示环此刻在满进度（手指还按着），直接抓帧会把它冻进波里 —— 退出时表现为
+  /// 「提示环残留到回缩结束」（真机反馈）。这里先把按压缩制器归零（提示层与封面
+  /// 内缩当帧消失），波从下一帧才开始，抓到的帧是干净的。
+  void _toggleZenByLongPress() {
+    _zenPressController.stop();
+    _zenPressController.value = 0;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (_zenMode) {
+        _exitZenMode(wave: true);
+      } else {
+        _enterZenMode(wave: true);
+      }
+    });
+  }
+
   /// 进入 Zen 沉浸模式：隐藏顶栏、控件、系统栏，拓宽歌词/封面视图。
-  void _enterZenMode() {
+  ///
+  /// [windowFullscreen]：是否顺带把 Windows 窗口切成无边框全屏。
+  /// 长按封面与 F11 沿用历史行为（true）；右键封面传 false —— 用户要的是
+  /// 「沉浸但保留原窗口大小」，此时绝不能调 `enterZen()`（它立刻 `setFullscreen(true)`）。
+  /// 不调也天然安全：退出路径的 `exitZen()` 在快照为 null 时是 no-op，不会误关
+  /// 用户自己手动开的 F11 全屏（W2 快照模型）。
+  ///
+  /// [wave]：这一段用不用扭曲波。长按封面（进 / 退）、系统返回键退出、F11 与
+  /// 右键封面（进 / 退）给 true —— 长按起于封面控件本身，其余现场量封面矩形作
+  /// 波源；peek 的临时唤出/收回是瞬态显隐，保持原样。
+  void _enterZenMode({bool windowFullscreen = true, bool wave = false}) {
     if (_zenMode) return;
     // 车机模式：面板常驻不会 dispose，而 Zen 会设全局沉浸标志
     // kPlayerZenImmersiveActive；面板一旦进入 Zen 就没有兜底清理点，
     // 会让主界面 _SystemUiUpdater 被永久短路。
     if (widget.dockMode) return;
+    _zenWindowFullscreen = windowFullscreen;
+    // 新一趟进入：上一趟的退出快照不再适用（含 peek 回落那次进入），先清掉。
+    _zenExitSnapshot = null;
+    // 必须在切状态之前抓：波要带走的正是"切之前"那一屏。
+    _captureZenWave(wave: wave);
     // 停在控制页时**不**切走：控制页是 pager 的子页，ZenFade 只淡出底部导航条，
     // 进度条/传输行/音量条不会随之消失，切去歌词页反而会打断用户正在用的这页。
     setState(() => _zenMode = true);
@@ -1409,7 +1634,8 @@ class _FullPlayerState extends State<FullPlayer>
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     // Windows 桌面：immersiveSticky 无实现，真全屏要靠原生窗口样式
     // （否则任务栏与边框照旧可见 = 「Zen 不能完全全屏」）。
-    WindowsFullscreen.enterZen();
+    // 右键进入的沉浸刻意跳过这一步：窗口保持原尺寸/位置/最大化态。
+    if (_zenWindowFullscreen) WindowsFullscreen.enterZen();
     kPlayerZenImmersiveActive.value = true;
     _syncLandscapeImmersiveFlag();
   }
@@ -1418,7 +1644,9 @@ class _FullPlayerState extends State<FullPlayer>
   ///
   /// [keepWindowFullscreen]：peek（单击封面唤出 chrome）的临时退出用它 ——
   /// 4 秒后会自动回 Zen，若此时跟着退全屏，窗口会缩小再放大两次。
-  void _exitZenMode({bool keepWindowFullscreen = false}) {
+  ///
+  /// [wave]：见 [_enterZenMode]。
+  void _exitZenMode({bool keepWindowFullscreen = false, bool wave = false}) {
     // 显式退出要终止「唤出 4 秒后自动收回」的倒计时，否则用户刚长按退出、
     // 定时器又把 chrome 收回去。放在 !_zenMode 守卫之前：peek 期间 _zenMode
     // 已经是 false，守卫会直接 return、取消不到。
@@ -1429,14 +1657,41 @@ class _FullPlayerState extends State<FullPlayer>
     _zenChromeDim.value = 1.0;
     // Windows 窗口全屏的恢复同样必须在守卫之前：peek 期间 _zenMode 已是 false，
     // 放守卫后面会让 peek 中途按 F11 退不出全屏。
-    if (!keepWindowFullscreen) WindowsFullscreen.exitZen();
+    if (!keepWindowFullscreen) {
+      // 同帧取回快照：exitZen 内部随即清空，而退出波的 style 在下一帧 build
+      // 就要用它判窗口形态 —— 等 active.value 翻要一轮 IPC，必然迟到。
+      _zenExitSnapshot = WindowsFullscreen.exitZen();
+    }
     if (!_zenMode) return;
+    _captureZenWave(wave: wave);
+    // 退出方向的回缩：源点必须是**回缩完成后**封面所在的矩形（目的屏坐标）。
+    // 触发时刻量到的（[_prepareZenWaveSource] / 指针按下时量的）是 Zen 布局的
+    // 矩形，方向反了不能沿用 —— 先清掉，等新布局落地后现场重量。
+    _zenWaveSource = null;
     setState(() => _zenMode = false);
-    _zenController.reverse();
+    if (wave) {
+      // 带波的退出**跳过 400ms 淡入**，chrome 立即全量出现：波本身就是转场，
+      // 底下再叠一层淡入是冗余的 —— 且覆盖层只在波前后方遮住旧帧，其余部分
+      // 透出的是底下实时的新页面，chrome 不全量就会「按钮最后才出现」（真机踩过）。
+      _zenController.value = 0;
+    } else {
+      _zenController.reverse();
+    }
+    if (wave && _zenWaveImage != null) {
+      // 回缩终点 = 退出后封面所在的矩形：新布局落地后现场量（下一帧，波前
+      // 那时还在屏幕外，起点坐标的迟到无感）。
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final ctx = _zenArtworkCtx;
+        _zenWaveSource = (ctx != null && ctx.mounted) ? _rectOf(ctx) : null;
+        if (mounted) setState(() {});
+      });
+    }
     kPlayerZenImmersiveActive.value = false;
     applyImmersiveForOrientation();
     _syncLandscapeImmersiveFlag();
   }
+
 
   /// Windows F11：播放页在场且在最上层时切换 Zen，返回 true 表示消费了本次按键。
   ///
@@ -1450,15 +1705,35 @@ class _FullPlayerState extends State<FullPlayer>
     // peek 期间（chrome 已临时唤出、4s 后自动回 Zen）：F11 视为「彻底退出 Zen」，
     // 同时取消倒计时与压暗因子，否则定时器会在已回 Zen 后再把因子按到 0.2。
     if (_zenPeekTimer != null) {
-      _exitZenMode();
+      _exitZenMode(wave: true);
       return true;
     }
     if (_zenMode) {
-      _exitZenMode();
+      _exitZenMode(wave: true);
     } else {
-      _enterZenMode();
+      _prepareZenWaveSource();
+      _enterZenMode(wave: true);
     }
     return true;
+  }
+
+  /// Windows 右键封面：进入 / 退出「不持窗口全屏的 Zen」。
+  ///
+  /// 与 F11 的唯一差别是进入时的 [windowFullscreen]：右键只让 Flutter 侧 chrome
+  /// 淡出，窗口尺寸、位置、最大化/全屏状态一律不动。
+  /// 门控与 F11 同口径：拖拽覆盖层只是跟手预览（不是真页面），车机面板不是全屏页。
+  /// 无歌时封面根本不存在（build 走「暂无播放」占位），故不必再判 currentSong。
+  void _toggleZenBySecondaryClick() {
+    if (!mounted || _isDragOverlay || widget.dockMode) return;
+    // peek 期间 `_zenMode` 已是 false（chrome 临时唤出、4s 后自动收回），必须先看
+    // 倒计时：此时右键的语义应当是「彻底退出」，与 F11 在 peek 中按键一致。
+    // 顺序反过来会让右键变成「再进一次 Zen」，用户按不出退出。
+    if (_zenPeekTimer != null || _zenMode) {
+      _exitZenMode(wave: true);
+    } else {
+      _prepareZenWaveSource();
+      _enterZenMode(windowFullscreen: false, wave: true);
+    }
   }
 
   /// Zen 下单击封面：唤出 chrome，[_zenPeekDuration] 后自动收回（计划 §2.2 ③）。
@@ -1477,7 +1752,7 @@ class _FullPlayerState extends State<FullPlayer>
         timer.cancel();
         _zenPeekTimer = null;
         _zenChromeDim.value = _zenPeekEndDim;
-        if (mounted) _enterZenMode();
+        if (mounted) _enterZenMode(windowFullscreen: _zenWindowFullscreen);
       } else {
         _zenChromeDim.value =
             1.0 - (1.0 - _zenPeekEndDim) * _zenPeekStep / _zenPeekSteps;
@@ -1495,8 +1770,16 @@ class _FullPlayerState extends State<FullPlayer>
   /// 通过 Listener 的 onPointerDown/Move/Up 直接跟踪指针，
   /// 精确实现 2000ms 长按（不依赖系统 500ms 长按识别延迟），
   /// 同时不与 TabBarView 的水平滑动抢手势。
-  void _onArtworkPointerDown(PointerDownEvent event) {
+  void _onArtworkPointerDown(PointerDownEvent event, BuildContext artworkContext) {
+    // 只跟踪主键。右键由 _toggleZenBySecondaryClick 负责；这里若也起 2000ms 长按
+    // ticker，右键按住 2 秒会再切一次 Zen（进→立即退），按下期间还会误亮提示层。
+    // 只看按键位、不看设备类型：触屏/触控板点按的 down 事件 buttons 恒为
+    // kPrimaryButton（kTouchContact == kPrimaryButton），Android 长按完全不受影响；
+    // 加 `kind == mouse` 反而会漏掉触控板。
+    if ((event.buttons & kPrimaryButton) == 0) return;
     _zenPressOrigin = event.position;
+    // 顺便量一下封面此刻的矩形：长按满 2 秒进 Zen 时，波就从这儿扩散。
+    _zenWaveSource = _rectOf(artworkContext);
     _zenHintHapticFired = false;
     // 兜底复位：上一次的 tap 可能被竖直拖拽等手势抢走、没走到 onTap
     _zenPressConsumedTap = false;
@@ -1506,13 +1789,7 @@ class _FullPlayerState extends State<FullPlayer>
       _zenPressOrigin = null;
       // 中震：确认长按达到 2000ms，切换 Zen 模式
       AppHaptics.mediumImpact(HapticCategory.gesture);
-      if (_zenMode) {
-        _exitZenMode();
-      } else {
-        _enterZenMode();
-      }
-      // 提示层与封面内缩随 Zen 转场一起回弹淡出
-      _zenPressController.reverse();
+      _toggleZenByLongPress();
     });
   }
 
@@ -1561,34 +1838,67 @@ class _FullPlayerState extends State<FullPlayer>
   /// 封面长按包装：指针监听 + 按压内缩动效 + Zen 长按引导提示层。
   /// [child] 为原封面内容（含播放/暂停缩放动画）。
   Widget _wrapArtworkZenPress({required Widget child}) {
+    Widget result = child;
     // 车机模式禁用长按进 Zen：见 _enterZenMode 的说明。
     // 这一处是主守卫（连长按提示层与按压动效一并去掉）。
-    if (!_zenLongPressEnabled || widget.dockMode) return child;
-    return Listener(
-      onPointerDown: _onArtworkPointerDown,
-      onPointerMove: _onArtworkPointerMove,
-      onPointerUp: (_) => _cancelArtworkPress(),
-      onPointerCancel: (_) => _cancelArtworkPress(),
-      child: AnimatedBuilder(
-        animation: _zenPressController,
-        child: child,
-        builder: (context, artwork) {
-          final progress = _zenPressController.value;
-          // 按压时封面轻微内缩（1.0 → 0.94），松手回弹
-          final press = Curves.easeOut.transform(progress);
-          return Stack(
-            // Stack 默认 hardEdge 会把子树裁回封面布局盒，而封面投影正是画在盒子
-            // 外侧的那一圈模糊 —— 不关掉裁剪，投影就等于没加。
-            // 提示层是 Positioned.fill（本就等于盒大小），关掉裁剪不影响它。
-            clipBehavior: Clip.none,
-            children: [
-              Transform.scale(scale: 1.0 - 0.06 * press, child: artwork),
-              _buildZenPressHint(progress),
-            ],
+    if (_zenLongPressEnabled && !widget.dockMode) {
+      // ⚠️ 必须先把当前值捕获到局部量再进闭包：闭包捕获的是变量本身，若直接引用
+      // `result`，builder 首次执行时它已经指向这个 Builder 自己 —— child=自己
+      // 无限套娃，push 播放页即 Stack overflow（表现为"点了迷你条进不去"）。
+      final artwork = result;
+      result = Builder(
+        // 需要一个能"找 RenderObject"的 context 来量封面矩形（见 _rectOf）。
+        // 顺手登记最新 context：返回键退出 Zen 时据此现场量波源（见 PopScope）。
+        builder: (artworkContext) {
+          _zenArtworkCtx = artworkContext;
+          return Listener(
+            onPointerDown: (event) => _onArtworkPointerDown(event, artworkContext),
+            onPointerMove: _onArtworkPointerMove,
+            onPointerUp: (_) => _cancelArtworkPress(),
+            onPointerCancel: (_) => _cancelArtworkPress(),
+            child: AnimatedBuilder(
+              animation: _zenPressController,
+              child: artwork,
+              builder: (context, artwork) {
+                final progress = _zenPressController.value;
+                // 按压时封面轻微内缩（1.0 → 0.94），松手回弹
+                final press = Curves.easeOut.transform(progress);
+                return Stack(
+                  // Stack 默认 hardEdge 会把子树裁回封面布局盒，而封面投影正是画在
+                  // 盒子外侧的那一圈模糊 —— 不关掉裁剪，投影就等于没加。
+                  // 提示层是 Positioned.fill（本就等于盒大小），关掉裁剪不影响它。
+                  clipBehavior: Clip.none,
+                  children: [
+                    Transform.scale(scale: 1.0 - 0.06 * press, child: artwork),
+                    _buildZenPressHint(progress),
+                  ],
+                );
+              },
+            ),
           );
         },
-      ),
-    );
+      );
+    }
+    // Windows 鼠标右键：进入 / 退出「不持窗口全屏的 Zen」（见
+    // [_toggleZenBySecondaryClick]）。**必须挂在上面长按门控之外**：设置里关掉的
+    // 是「长按封面」这条手势，右键与 F11 一样不受它约束。
+    //
+    // behavior: opaque 不拦截事件下发（RenderProxyBoxWithHitTestBehavior 先
+    // hitTestChildren），后代一切照旧：DepthCoverHost 的 MouseRegion
+    // （translucent + opaque:false，W12.3）继续收 hover，外层的 onTap /
+    // onVerticalDrag* 也照常工作（次键根本不进主键识别器的候选集）。
+    // 必须自建 SecondaryTapGestureRecognizer（onSecondaryTap）而不是用 Listener
+    // 收 buttons 位：它比外层封面的 GestureDetector 更**深**，指针抬起时 arena
+    // sweep 取 members.first —— 正好补上「次键没有 no-op onTap 顶着，右键会掉进
+    // 外层竖向拖拽的零位移分支、表现为播放页闪回收起」这个洞。
+    if (isWindowsDesktop && !widget.dockMode) {
+      result = GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onSecondaryTap: _toggleZenBySecondaryClick,
+        child: result,
+      );
+    }
+    return result;
   }
 
   /// Zen 长按引导提示层：覆盖在封面上，半透明黑底 + 进度环 + 图标 + 文案。
@@ -1751,35 +2061,28 @@ class _FullPlayerState extends State<FullPlayer>
       String? romaText;
 
       // 这首歌自己的匹配记录：hash 精确检索 + 单曲偏好「使用在线歌词」
-      if (song is Song && !song.isOnline) {
+      // 云盘歌曲同样可持有匹配记忆（云盘 hash 非官方 hash）
+      if (song is Song) {
         await SongMatchRepository().ensureLoaded();
       }
-      final matchInfo = (song is Song && !song.isOnline)
-          ? SongMatchRepository().get(song.id)
-          : null;
+      final matchInfo = song is Song ? matchInfoForSong(song) : null;
       final preferOnlineLyrics = matchInfo?.preferOnlineLyrics == true;
 
       // 本地歌曲优先读取内嵌歌词（ID3 USLT / SYLT / Vorbis LYRICS / MP4 ©lyr）；
-      // 单曲偏好开启时跳过，直接走在线
-      if (song is Song && !song.isOnline && !preferOnlineLyrics) {
-        final localPath = song.localPath;
-        if (localPath != null && localPath.isNotEmpty) {
-          String filePath = localPath;
-          if (filePath.startsWith('file://')) {
-            filePath = Uri.parse(filePath).toFilePath();
-          }
-          final embedded = await LocalLyricLoader.loadForAudioAsync(filePath);
-          if (embedded != null && embedded.isNotEmpty) {
-            lyricText = embedded;
-          }
-        }
+      // 单曲偏好开启时跳过，直接走在线。云盘歌曲无本地文件，跳过内嵌读取。
+      if (song is Song && !song.isOnline && !song.isCloud && !preferOnlineLyrics) {
+        final embedded = await LocalLyricLoader.loadForSongAsync(
+          localPath: song.localPath,
+          cachedLyrics: song.localLyrics,
+        );
+        if (embedded != null && embedded.isNotEmpty) lyricText = embedded;
       }
 
       // 内嵌歌词为空（或偏好在线）时回退到酷狗 API
       if (lyricText.isEmpty) {
         if (!mounted || generation != _lyricFetchGeneration) return;
         final kugouProvider = context.read<KugouProvider>();
-        // 本地歌曲：命中匹配记忆时用在线 hash 精确检索；未命中传空 hash
+        // 本地/云盘歌曲：命中匹配记忆时用在线 hash 精确检索；未命中传空 hash
         // 让酷狗 API 完全基于 songName 搜索歌词
         final matchedHash =
             (matchInfo != null && matchInfo.isMatched) ? matchInfo.hash : null;
@@ -1938,8 +2241,8 @@ class _FullPlayerState extends State<FullPlayer>
                   fallbackFilePath: fallbackFilePath,
                   fit: BoxFit.cover,
                   iconSize: iconSize,
-                  backgroundColor: colorScheme.surfaceContainerHighest,
-                  iconColor: colorScheme.onSurfaceVariant,
+                  backgroundColor: colorScheme.primaryContainer,
+                  iconColor: colorScheme.primary,
                 ),
               ),
             ),
@@ -1954,11 +2257,37 @@ class _FullPlayerState extends State<FullPlayer>
     // 转场取证用：整页 build 次数。**期望 0** —— 页面应当作为 `child` 被复用、
     // 只由面板裁剪；一旦转场期间它还在涨，UI 侧的大头就是整页逐帧重建。
     coverMorphCountPageBuild(this);
-    return ZenChromeDim(
+    final page = ZenChromeDim(
       notifier: _zenChromeDim,
       child: Builder(
         builder: (context) => _tvMenuKeyScope(context, _buildPlayer(context)),
       ),
+    );
+    // Zen 切换波：页面内容**常驻**包一层 RepaintBoundary，覆盖层只是 Stack 的
+    // 一个条件子项。
+    //
+    // ⚠️ 树形状必须稳定：若"波激活时包 Stack、结束拆掉"，页面子树（流光背景/
+    // 写真轮播等）会因形状变化被整体卸载重建 —— FlowingBackground 重新挂载后
+    // 调色板从兜底色起步，表现为「进出 Zen 后背景闪一下」「退出后背景是兜底色」
+    // （真机反馈，开不开动态流光都会闪，因为写真/频谱背景同样被重建）。
+    // 覆盖层透明处直接透出底下实时的新页面（歌词/流光全程不冻结）。
+    final waveImage = _zenWaveImage;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        RepaintBoundary(key: _zenPageBoundary, child: page),
+        if (waveImage != null)
+          WaveReveal(
+            key: ValueKey<ui.Image>(waveImage),
+            image: waveImage,
+            source: _zenWaveSource,
+            style: _zenWaveStyle,
+            // 进（_zenMode=true）从封面扩散出去；退（false）反向回缩到封面
+            // —— 源点是退出后封面所在的矩形（见 _exitZenMode 的 post-frame 量取）。
+            reverse: !_zenMode,
+            onDone: _clearZenWave,
+          ),
+      ],
     );
   }
 
@@ -2002,7 +2331,7 @@ class _FullPlayerState extends State<FullPlayer>
     if (currentSong == null) {
       return Scaffold(
         backgroundColor: colorScheme.surface,
-        appBar: AppBar(leading: const BackButton()),
+        appBar: AppBar(leading: glassBackLeading(context)),
         body: const Center(child: Text('暂无播放')),
       );
     }
@@ -2035,7 +2364,9 @@ class _FullPlayerState extends State<FullPlayer>
           // 车机面板常驻，返回键不得让它消失
           if (widget.dockMode) return;
           if (_zenMode) {
-            _exitZenMode();
+            // 返回键退出 Zen 也走波；回缩终点（目的屏里封面的矩形）由
+            // 回缩终点在新布局落地后量（见 _exitZenMode 的 post-frame）。
+            _exitZenMode(wave: true);
             return;
           }
           // 播放列表编辑模式优先：返回键先退出编辑，而不是收起播放页
@@ -2098,6 +2429,15 @@ class _FullPlayerState extends State<FullPlayer>
               // tv: 键位提示条——焦点落在带遥控语义的控件上时，于画面下沿提示按键。
               // TvHintBar 自身是 Align(bottomCenter)+SafeArea，只需放在 Stack 最后一位。
               if (kTvBuild) const TvHintBar(),
+              // Windows 窗口模式 Zen：顶栏折叠后唯一拖动区消失，贴顶补一条
+              // 透明 startDrag 带（不参与布局，不影响 ZenFade 折叠后的居中）。
+              if (_zenWindowDragStripVisible)
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: _buildZenWindowDragStrip(),
+                ),
             ],
           ),
         ),
@@ -2131,6 +2471,7 @@ class _FullPlayerState extends State<FullPlayer>
             child: PlayerTabPager(
               key: _pagerKey,
               tabController: _tabController,
+              lightweightDesktopSwitch: isWindowsDesktop,
               children: [
                 // 播放列表面板（index 0，最左侧，与 AM 一致）
                 // 左滑切页：列表卡片吃掉了水平拖拽，靠面板内的指针判定回调补齐
@@ -2155,19 +2496,20 @@ class _FullPlayerState extends State<FullPlayer>
                       _goToTab(_tabLayout.lyricsIndex);
                     },
                     behavior: HitTestBehavior.opaque,
-                    // 封面 tab 与顶栏一样支持向下拖拽原路返回关闭播放器
-                    onVerticalDragStart: widget.dockMode
-                        ? null
-                        : _onTopBarDragStart,
-                    onVerticalDragUpdate: widget.dockMode
-                        ? null
-                        : _onTopBarDragUpdate,
-                    onVerticalDragEnd: widget.dockMode
-                        ? null
-                        : _onTopBarDragEnd,
-                    onVerticalDragCancel: widget.dockMode
-                        ? null
-                        : _onTopBarDragCancel,
+                    // 封面 tab 支持向下拖拽原路返回关闭播放器（全平台恢复：
+                    // Windows 的窗口拖动只占顶栏中段，与封面手势不冲突）
+                    onVerticalDragStart: _coverPullToCollapseEnabled
+                        ? _onTopBarDragStart
+                        : null,
+                    onVerticalDragUpdate: _coverPullToCollapseEnabled
+                        ? _onTopBarDragUpdate
+                        : null,
+                    onVerticalDragEnd: _coverPullToCollapseEnabled
+                        ? _onTopBarDragEnd
+                        : null,
+                    onVerticalDragCancel: _coverPullToCollapseEnabled
+                        ? _onTopBarDragCancel
+                        : null,
                     child: _buildArtworkView(
                       playerProvider,
                       currentSong,
@@ -2208,6 +2550,7 @@ class _FullPlayerState extends State<FullPlayer>
                 if (_tabLayout.hasComments)
                   CommentsView(
                     songHash: currentSong.id,
+                    song: currentSong,
                     albumAudioId: currentSong.albumAudioId,
                     // 输入不在播放器里：长按评论段/点「回复」弹出仅输入框的托盘
                     showComposer: false,
@@ -2325,9 +2668,8 @@ class _FullPlayerState extends State<FullPlayer>
                   child: Builder(
                     builder: (context) {
                       // 封面 / 曲名 / 进度尺 / 播放键共用**同一个内容盒**：左右内衬只按
-                      // 栏宽取一次比例，四件都贴这条边线（改造前各吃各的：栏内衬写死 16、
-                      // 曲名按封面边长、播放键按自然宽、尺还额外叠一层控制带的 16，
-                      // 实测 800×360 上 147 / 120 / 164 三种宽度并存，边缘对不齐）。
+                      // 栏宽取一次比例。曲名与进度尺贴满内容宽；封面在盒内居中，高度
+                      // 不足时按 coverSize 缩小，不再反过来限制曲名宽度。
                       // 纵向居中令上下留白相等。
                       return Padding(
                         padding: EdgeInsets.symmetric(
@@ -2342,8 +2684,8 @@ class _FullPlayerState extends State<FullPlayer>
                           builder: (context, _) => LayoutBuilder(
                           builder: (context, constraints) {
                             // 封面正方形边长：宽、高两个方向取小的那个。chrome 取
-                            // 「实际排在曲名下方那几件」的实测预留，预留准了封面边长
-                            // 才等于曲名盒的宽度，四件才共用一条左右边线。
+                            // 「实际排在曲名下方那几件」的实测预留，避免封面被 Flexible
+                            // 压成非方形；曲名盒宽度独立取 constraints.maxWidth。
                             //
                             // **chrome 要按 Zen 进度折算**：曲名 / 进度尺 / 播放键在
                             // Zen 下被 `ZenFade` 的 SizeTransition 折成 0 高，空间确实
@@ -2374,9 +2716,9 @@ class _FullPlayerState extends State<FullPlayer>
                                   // 封面：横屏 + 写真背景开启时隐藏（避免与背景写真重复）
                                   if (!hideArtworkForPhotoBg)
                                     Flexible(
-                                      // 封面定正方形且**按 size 收宽**：与下面的曲名盒同宽，
-                                      // 左栏四件（封面/曲名/尺/播放键）才共用同一条左右边线。
-                                      // chrome 预留按实测算，故这里不会被压成非方形。
+                                      // 封面定正方形且**按 size 收宽**，在完整内容盒内居中；
+                                      // 高度不足时可以比下面的曲名盒窄。chrome 预留按实测算，
+                                      // 故这里不会被压成非方形。
                                       child: SizedBox.square(
                                         dimension: size,
                                         // 封面支持向下拖拽原路返回关闭播放器（横屏/pad 与竖屏一致），
@@ -2389,18 +2731,22 @@ class _FullPlayerState extends State<FullPlayer>
                                           // 加一个 no-op onTap，让静止点击被 TapGestureRecognizer 赢下手势竞技场
                                           // （与竖屏封面一致）；拖动仍由竖向拖拽识别器接管。
                                           onTap: _onWideArtworkTap,
-                                          onVerticalDragStart: widget.dockMode
-                                              ? null
-                                              : _onTopBarDragStart,
-                                          onVerticalDragUpdate: widget.dockMode
-                                              ? null
-                                              : _onTopBarDragUpdate,
-                                          onVerticalDragEnd: widget.dockMode
-                                              ? null
-                                              : _onTopBarDragEnd,
-                                          onVerticalDragCancel: widget.dockMode
-                                              ? null
-                                              : _onTopBarDragCancel,
+                                          onVerticalDragStart:
+                                              _coverPullToCollapseEnabled
+                                              ? _onTopBarDragStart
+                                              : null,
+                                          onVerticalDragUpdate:
+                                              _coverPullToCollapseEnabled
+                                              ? _onTopBarDragUpdate
+                                              : null,
+                                          onVerticalDragEnd:
+                                              _coverPullToCollapseEnabled
+                                              ? _onTopBarDragEnd
+                                              : null,
+                                          onVerticalDragCancel:
+                                              _coverPullToCollapseEnabled
+                                              ? _onTopBarDragCancel
+                                              : null,
                                           child: _wrapArtworkZenPress(
                                             // PlayerCoverSlot 必须在 AnimatedScale
                                             // **外层**：槽位里的探针用
@@ -2479,14 +2825,13 @@ class _FullPlayerState extends State<FullPlayer>
                                           height: PlayerWidePane.titleGap,
                                         ),
                                         // 歌名 / 艺人·专辑：横屏一律**居中**于封面下方，
-                                        // 宽度取封面布局盒 size（写真背景隐封面时退回整栏宽），
-                                        // 与封面同轴；常驻档再往下就是控制带，整列一起居中。
+                                        // 宽度取左栏内容宽，与下方进度尺一致；封面因高度
+                                        // 不足缩小时，长歌名仍可使用整行，不被封面边长卡住。
+                                        // 常驻档再往下就是控制带，整列一起居中。
                                         // Zen 与传输簇同源淡出：曲名/艺人·专辑也是 chrome，
                                         // 留在屏幕上会与「只剩封面与歌词」的 Zen 语义冲突。
                                         SizedBox(
-                                          width: hideArtworkForPhotoBg
-                                              ? null
-                                              : size,
+                                          width: constraints.maxWidth,
                                           child: _buildTitleBlockMorph(
                                             playerProvider,
                                             currentSong,
@@ -2547,6 +2892,7 @@ class _FullPlayerState extends State<FullPlayer>
                           builder: (context, locked, _) => PlayerTabPager(
                             key: _pagerKey,
                             tabController: _tabController,
+                            lightweightDesktopSwitch: isWindowsDesktop,
                             // 控制页内按下期间锁横滑：进度条/音量条的水平拖动
                             // 优先于切页（R1 手势锁，见 _controlsPageGestureLock）
                             physics: locked
@@ -2609,6 +2955,7 @@ class _FullPlayerState extends State<FullPlayer>
                               if (_tabLayout.hasComments)
                                 CommentsView(
                                   songHash: currentSong.id,
+                                  song: currentSong,
                                   albumAudioId: currentSong.albumAudioId,
                                   // 输入不在播放器里：长按评论段/点「回复」弹出仅输入框的托盘
                                   showComposer: false,
@@ -2725,7 +3072,7 @@ class _FullPlayerState extends State<FullPlayer>
                   child: Builder(
                     builder: (context) {
                       // 封面 + 曲名 +（常驻档的尺与播放键）共用同一个内容盒，
-                      // **水平居中**于左栏：内衬按栏宽取比例，四件贴同一条左右边线
+                      // 内衬按栏宽取比例。曲名与尺贴满内容宽，封面在盒内居中缩小
                       // （口径与 _buildLandscapeLayout 完全一致）。
                       return Padding(
                         padding: EdgeInsets.symmetric(
@@ -2761,8 +3108,8 @@ class _FullPlayerState extends State<FullPlayer>
                                   // 封面：横屏 + 写真背景开启时隐藏（避免与背景写真重复）
                                   if (!hideArtworkForPhotoBg)
                                     Flexible(
-                                      // 与 _buildLandscapeLayout 同口径：封面按 maxSize 定方
-                                      // 正方形，与曲名/尺/播放键共用一条左右边线。
+                                      // 与 _buildLandscapeLayout 同口径：封面按 maxSize 定
+                                      // 正方形并居中，不限制曲名/进度尺的内容宽。
                                       child: SizedBox.square(
                                         dimension: maxSize,
                                         // 封面支持向下拖拽原路返回关闭播放器（横屏/pad 与竖屏一致），
@@ -2774,18 +3121,22 @@ class _FullPlayerState extends State<FullPlayer>
                                           onTap: () {
                                             _consumeZenPressTap();
                                           },
-                                          onVerticalDragStart: widget.dockMode
-                                              ? null
-                                              : _onTopBarDragStart,
-                                          onVerticalDragUpdate: widget.dockMode
-                                              ? null
-                                              : _onTopBarDragUpdate,
-                                          onVerticalDragEnd: widget.dockMode
-                                              ? null
-                                              : _onTopBarDragEnd,
-                                          onVerticalDragCancel: widget.dockMode
-                                              ? null
-                                              : _onTopBarDragCancel,
+                                          onVerticalDragStart:
+                                              _coverPullToCollapseEnabled
+                                              ? _onTopBarDragStart
+                                              : null,
+                                          onVerticalDragUpdate:
+                                              _coverPullToCollapseEnabled
+                                              ? _onTopBarDragUpdate
+                                              : null,
+                                          onVerticalDragEnd:
+                                              _coverPullToCollapseEnabled
+                                              ? _onTopBarDragEnd
+                                              : null,
+                                          onVerticalDragCancel:
+                                              _coverPullToCollapseEnabled
+                                              ? _onTopBarDragCancel
+                                              : null,
                                           child: _wrapArtworkZenPress(
                                             // PlayerCoverSlot 必须在 AnimatedScale
                                             // **外层**：槽位里的探针用
@@ -2855,14 +3206,13 @@ class _FullPlayerState extends State<FullPlayer>
                                           height: PlayerWidePane.titleGap,
                                         ),
                                         // 歌名 / 艺人·专辑：横屏一律**居中**于封面下方，
-                                        // 宽度取封面布局盒 maxSize（写真背景隐封面时退回整栏宽），
-                                        // 与封面同轴；常驻档再往下就是控制带，整列一起居中。
+                                        // 宽度取左栏内容宽，与下方进度尺一致；封面因高度
+                                        // 不足缩小时，长歌名仍可使用整行，不被封面边长卡住。
+                                        // 常驻档再往下就是控制带，整列一起居中。
                                         // Zen 与传输簇同源淡出：曲名/艺人·专辑也是 chrome，
                                         // 留在屏幕上会与「只剩封面与歌词」的 Zen 语义冲突。
                                         SizedBox(
-                                          width: hideArtworkForPhotoBg
-                                              ? null
-                                              : maxSize,
+                                          width: constraints.maxWidth,
                                           child: _buildTitleBlockMorph(
                                             playerProvider,
                                             currentSong,
@@ -2922,6 +3272,7 @@ class _FullPlayerState extends State<FullPlayer>
                           builder: (context, locked, _) => PlayerTabPager(
                             key: _pagerKey,
                             tabController: _tabController,
+                            lightweightDesktopSwitch: isWindowsDesktop,
                             // 控制页内按下期间锁横滑：进度条/音量条的水平拖动
                             // 优先于切页（R1 手势锁，见 _controlsPageGestureLock）
                             physics: locked
@@ -2984,6 +3335,7 @@ class _FullPlayerState extends State<FullPlayer>
                               if (_tabLayout.hasComments)
                                 CommentsView(
                                   songHash: currentSong.id,
+                                  song: currentSong,
                                   albumAudioId: currentSong.albumAudioId,
                                   // 输入不在播放器里：长按评论段/点「回复」弹出仅输入框的托盘
                                   showComposer: false,
@@ -3036,16 +3388,30 @@ class _FullPlayerState extends State<FullPlayer>
     // **中段的页签圆点条例外**：playerTopBarTabMiddle 在宽屏恒返回 Spacer，
     // 竖屏开启「顶栏页签圆点」时它排的是圆点形态的 PlayerTabStrip（触屏控件，
     // TV 下不是焦点停点），故整根顶栏包进去不会误伤 tab 栏段。
+    // Windows 桌面：顶栏就是窗口标题栏（拖动移动窗口），
+    // 下拉收起由 _pullToCollapseEnabled 关闭，最大化/还原与关闭交给右上角三键。
+    // **窗口拖动只挂在中段空白区**（见 playerTopBarTabMiddle 的 onWindowDrag）：
+    // 整条顶栏接管拖动时，从左上收起键或右上三键上起手的按压会被原生
+    // HTCAPTION 抢走 —— 最大化时尤其明显（拖动会把窗口还原，收起键像「点不到」）。
+    final bool desktopWindowDrag = isWindowsDesktop && !widget.dockMode;
     final bar = _tvWrapChromeScope(
       GestureDetector(
         behavior: HitTestBehavior.translucent,
         // 车机模式：顶栏不参与「下拉原路收起」，否则手势会被白白吃掉
         // （_onTopBarDragStart 内部会因 route 不是 DraggablePlayerRoute 而早返回，
         // 但仍是注册了手势识别器）。
-        onVerticalDragStart: widget.dockMode ? null : _onTopBarDragStart,
-        onVerticalDragUpdate: widget.dockMode ? null : _onTopBarDragUpdate,
-        onVerticalDragEnd: widget.dockMode ? null : _onTopBarDragEnd,
-        onVerticalDragCancel: widget.dockMode ? null : _onTopBarDragCancel,
+        onVerticalDragStart: desktopWindowDrag
+            ? null
+            : (_pullToCollapseEnabled ? _onTopBarDragStart : null),
+        onVerticalDragUpdate: desktopWindowDrag
+            ? null
+            : (_pullToCollapseEnabled ? _onTopBarDragUpdate : null),
+        onVerticalDragEnd: desktopWindowDrag
+            ? null
+            : (_pullToCollapseEnabled ? _onTopBarDragEnd : null),
+        onVerticalDragCancel: desktopWindowDrag
+            ? null
+            : (_pullToCollapseEnabled ? _onTopBarDragCancel : null),
         child: LayoutBuilder(
           // 宽屏（横屏 / Pad）的尾部胶囊贴**页面比例内衬**：顶栏与下方 Row 同宽，
           // 所以按左栏占比取到的 gutter 与左栏封面/曲名/进度尺用的是同一个值
@@ -3053,39 +3419,53 @@ class _FullPlayerState extends State<FullPlayer>
           // 竖屏沿用原来的 8，不受影响。
           builder: (context, box) => Padding(
             padding: EdgeInsets.only(
-              left: 8,
-              right: wide
-                  ? PlayerWidePane.gutter(
-                      box.maxWidth * PlayerWidePane.leftPaneFraction(
-                        _symmetricPane,
-                      ),
-                      // 「自定义宽屏边距」覆盖值：与左栏同一来源，保持对齐
-                      override: kWidePaneMarginOverride.value,
-                    )
-                  : 8,
-              top: 4,
-              bottom: 4,
+              // Windows 顶栏即窗口标题栏：左右不内缩，收起键 / 窗口三键的
+              // 命中区才能贴住窗口左右边缘（最大化 / 全屏时可直接点屏幕角落）。
+              left: desktopWindowDrag ? 0 : 8,
+              right: desktopWindowDrag
+                  ? 0
+                  : (wide
+                      ? PlayerWidePane.gutter(
+                          box.maxWidth * PlayerWidePane.leftPaneFraction(
+                            _symmetricPane,
+                          ),
+                          // 「自定义宽屏边距」覆盖值：与左栏同一来源，保持对齐
+                          override: kWidePaneMarginOverride.value,
+                        )
+                      : 8),
+              // Windows 顶栏即窗口标题栏：纵向不内缩，左上收起键的命中区才能
+              // 一直顶到窗口上沿（最大化时用户常直接点屏幕左上角）。
+              top: desktopWindowDrag ? 0 : 4,
+              bottom: desktopWindowDrag ? 0 : 4,
             ),
             child: Row(
               children: [
                 // 车机模式：面板不可收起，左侧按钮改为「退出车机模式」（二次确认）
                 if (widget.dockMode)
-                IconButton(
+                AppIconButton(
                   icon: const Icon(Icons.close_fullscreen),
                   tooltip: '退出车机模式',
                   onPressed: _confirmExitCarMode,
                 )
               else
-                IconButton(
-                  icon: const Icon(Icons.keyboard_arrow_down),
-                  // 编辑模式下先退出编辑，与系统返回键同口径
-                  onPressed: () {
-                    if (_exitPlaylistEditModeIfActive()) return;
-                    _collapseByButton();
-                  },
+                // 固定 48×48 命中盒：Windows 顶栏左侧内衬为 0 时，收起键的
+                // 命中区一直顶到窗口左上角（最大化时可直接点屏幕角落）。
+                SizedBox(
+                  width: kPlayerTopBarDragZoneHeight,
+                  height: kPlayerTopBarDragZoneHeight,
+                  child: IconButton(
+                    padding: EdgeInsets.zero,
+                    icon: const Icon(Icons.keyboard_arrow_down),
+                    // 编辑模式下先退出编辑，与系统返回键同口径
+                    onPressed: () {
+                      if (_exitPlaylistEditModeIfActive()) return;
+                      _collapseByButton();
+                    },
+                  ),
                 ),
               // 页签条位置由「顶栏页签圆点」开关决定（默认关闭 = 留在底部，见 _buildControls）；
               // 判断口径收在 playerTopBarTabMiddle 里，宽屏恒为 Spacer。
+              // Windows：中段空白区同时是窗口拖动区（不吞左右两端的按钮）。
               playerTopBarTabMiddle(
                 wide: wide,
                 segmentCount: _tabLayout.length,
@@ -3093,6 +3473,7 @@ class _FullPlayerState extends State<FullPlayer>
                   Theme.of(context).colorScheme,
                   variant: PlayerTabStripVariant.dots,
                 ),
+                onWindowDrag: desktopWindowDrag ? _startWindowDrag : null,
               ),
               // 顶栏尾部四件事：音质、睡眠定时、一起听、更多。
               // 外层订阅 provider（模式/音质，低频），内层只订阅剩余时间通道（每秒走字），
@@ -3149,6 +3530,20 @@ class _FullPlayerState extends State<FullPlayer>
                   },
                 ),
               ),
+              // Windows：右上角窗口三键（最小化 / 最大化-还原 / 关闭）。
+              // 最大化键在全屏时自动变为「退出全屏」，与标题栏三键同源。
+              // 窄窗口放不下时退回「更多」菜单里的同名三项，避免 Row 溢出。
+              if (desktopWindowDrag && box.maxWidth >= _kTopBarCaptionMinWidth)
+                Padding(
+                  padding: const EdgeInsets.only(left: 4),
+                  child: WindowsCaptionButtonRow(
+                    keyPrefix: 'player_window',
+                    // 与中段拖动区同高：按钮上下缘贴住窗口上沿，右缘贴住右缘。
+                    height: kPlayerTopBarDragZoneHeight,
+                    // MD3 播放页背景跟随主题，图标取主题 onSurface（与其它裸 chrome 一致）。
+                    foreground: Theme.of(context).colorScheme.onSurface,
+                  ),
+                ),
             ],
           ),
         ),
@@ -3161,8 +3556,10 @@ class _FullPlayerState extends State<FullPlayer>
 
   /// 顶栏尾部胶囊里的「音质」一格 —— 与睡眠定时、一起听、⋯ 共用同一颗连体背景。
   ///
-  /// 语义与原独立徽章逐条对齐：在线歌曲点开音质选择、长按开音量面板、本地歌曲屏蔽
-  /// 点击（`onTap` 给 null，胶囊据此让整格不响应也不出涟漪）。
+  /// 它是**播放与输出面板的唯一入口**：投屏 / 音量 / 音质三件事同屏，所以这里
+  /// 点一下开面板（而不是旧音质弹窗），面板底部就是四档音质。本地歌曲屏蔽点击
+  /// （`onTap` 给 null，胶囊据此让整格不响应也不出涟漪）；长按仍是音量面板，
+  /// 与触屏旧口径一致，省一步打开面板。
   /// `collapseOnlyWithPeers` = 旁边还有睡眠/一起听时才缩成一颗音符。
   TopBarTrailingSegment _qualityTopBarSegment(PlayerProvider playerProvider) {
     final song = playerProvider.currentSong;
@@ -3170,21 +3567,13 @@ class _FullPlayerState extends State<FullPlayer>
     return TopBarTrailingSegment(
       icon: Icons.music_note,
       label: playerProvider.currentQualityLabel,
-      semanticsLabel: '音质',
+      semanticsLabel: '播放与输出',
       collapseOnlyWithPeers: true,
-      onTap: isLocal
-          ? null
-          : () => showAudioQualityDialog(
-              context: context,
-              qualities: kPlayerAudioQualities,
-              selected: playerProvider.audioQuality,
-              onSelected: playerProvider.setAudioQuality,
-            ),
+      onTap: isLocal ? null : () => showPlaybackCenterSheet(context),
       onLongPress: () => _showVolumeDialog(playerProvider),
     );
   }
 
-  /// MD3E v2 质量徽章 — primaryContainer 背景 + StadiumBorder + 图标 + 文字。
   /// 本地歌曲：只读显示码率推断的音质，禁用点击切换。
   /// 在线歌曲：点击复用 showAudioQualityDialog。
   ///
@@ -3323,8 +3712,10 @@ class _FullPlayerState extends State<FullPlayer>
       fallbackFilePath: song.localPath,
       fit: BoxFit.cover,
       iconSize: iconSize,
-      backgroundColor: colorScheme.surfaceContainerHighest,
-      iconColor: colorScheme.onSurfaceVariant,
+      // 无封面占位跟随莫奈/封面取色（与本地音乐列表同口径）：横滑邻居页
+      // 滑到当前页后就是主封面，退场层才用中性灰（见 crossfade 旧层）。
+      backgroundColor: colorScheme.primaryContainer,
+      iconColor: colorScheme.primary,
     );
   }
 
@@ -3737,6 +4128,10 @@ class _FullPlayerState extends State<FullPlayer>
         children: [
           InkWell(
             onTap: () => _navigateToAlbum(currentSong as Song),
+            // 长按任意一行 = 复制完整歌曲信息（TV 端无长按语义，不接线）
+            onLongPress: kTvBuild
+                ? null
+                : () => _copySongInfoToClipboard(currentSong as Song),
             borderRadius: BorderRadius.circular(4),
             // 过长歌名不换行，改优雅滚动（两端停顿 + 缓动往返 + 边缘渐隐）。
             child: GentleScrollingText(
@@ -3748,6 +4143,9 @@ class _FullPlayerState extends State<FullPlayer>
           const SizedBox(height: 2),
           InkWell(
             onTap: () => _navigateToAlbum(currentSong as Song),
+            onLongPress: kTvBuild
+                ? null
+                : () => _copySongInfoToClipboard(currentSong as Song),
             borderRadius: BorderRadius.circular(4),
             child: GentleScrollingText(
               spec.subtitle,
@@ -3825,6 +4223,10 @@ class _FullPlayerState extends State<FullPlayer>
                     // 「音频过渡中」提示：交叉淡化起止只改这一个 notifier，
                     // 不必让整页 provider 通知跟着走（见 playback_hint_pills.dart）
                     playerProvider.crossfadeActiveNotifier,
+                    // 「伴唱中」提示：伴唱开关只改这一个 notifier
+                    playerProvider.accompanyActiveNotifier,
+                    // 「伴唱加载中」提示：加载阶段只改这一个 notifier
+                    playerProvider.accompanyLoadingNotifier,
                   ]),
                   builder: (context, _) => _buildProgressBar(
                     playerProvider,
@@ -4079,7 +4481,7 @@ class _FullPlayerState extends State<FullPlayer>
   /// 播放模式把原先分开的 shuffle 与 loop 合成一个循环按钮
   /// （不循环 → 列表循环 → 单曲循环 → 随机），传输行因此从 5 个目标回到 3 个，
   /// 播放键得以放大；模式与收藏落在居中留下的左右空白里，不额外占纵向高度。
-  /// 倍速与投屏都在右上角的更多菜单里。
+  /// 倍速在右上角的更多菜单里；投屏与音质在「播放与输出」面板里。
   Widget _buildMainControls(
     PlayerProvider playerProvider,
     ColorScheme colorScheme, {
@@ -4265,6 +4667,7 @@ class _FullPlayerState extends State<FullPlayer>
       // 选中态只剩大小差别可读（非文本图形需 3:1）。
       inactiveColor: colorScheme.onSurfaceVariant.withValues(alpha: 0.7),
       variant: variant,
+      instantDesktopTap: isWindowsDesktop,
       onSegmentWidth: (w) => _tabDragBtnW = w,
       onDragStart: _onTabDragStart,
       onDragUpdate: _onTabDragUpdate,
@@ -4274,7 +4677,7 @@ class _FullPlayerState extends State<FullPlayer>
         hasControls: _tabLayout.hasControls,
         hasComments: _tabLayout.hasComments,
         desktopLyricEnabled: DesktopLyricService.instance.enabled,
-        // 长按封面段：弹出下载音质选择（本地歌曲与钩子缺失时不给回调）
+        // 长按封面段：交给宿主注入的回调（本地歌曲或回调为 null 时不给）
         coverOnLongPress:
             song != null && isOnline && FullPlayer.coverLongPressCallback != null
             ? () {
@@ -4358,9 +4761,18 @@ class _FullPlayerState extends State<FullPlayer>
       artUrl: song?.artworkUri,
       isPlaying: player.isPlaying,
       position: player.position,
-      duration: player.duration ?? Duration.zero,
+      // 时长兜底：_duration 为空时用曲目元数据自带的总时长（见
+      // PlayerProvider._pushNotification 的同口径注释）。
+      duration: player.duration ?? song?.duration ?? Duration.zero,
       desktopLyricEnabled: DesktopLyricService.instance.enabled,
       isFavorited: isFavorited,
+      // 与 PlayerProvider._pushNotification 同口径：Windows 侧发布到 SMTC，
+      // 供第三方任务栏歌词工具做身份/匹配/时间轴外推。
+      album: song?.album ?? '',
+      albumArtist: song?.artist ?? '',
+      playbackRate: player.speed,
+      loopMode: player.loopMode.name,
+      shuffleEnabled: player.shuffleEnabled,
     );
   }
 
@@ -4536,10 +4948,15 @@ class _FullPlayerState extends State<FullPlayer>
 
   /// 逐字歌词时间偏移（仅在线音乐生效）：渲染位置 = 播放位置 - 偏移。
   /// 每帧读取 [SettingsRepository.lyricTimeOffsetMs] 内存缓存，设置页修改即时生效。
+  ///
+  /// **端侧分离补偿**：分离有固定算法延迟（[StemSeparationService.kStemSeparateLatencyMs]，
+  /// 由模型前端决定、不可调），声音比播放位置晚这么多才出来。若不补偿，歌词会比
+  /// 实际听到的早约 100ms。这里把偏移叠加进去，用户侧无感。
   Duration _adjustedLyricPosition(Duration position, Song? song) {
-    final offset = (song != null && song.isOnline)
+    var offset = (song != null && song.isOnline)
         ? SettingsRepository.lyricTimeOffsetMs.value
         : 0;
+    offset += StemSeparationService.instance.latencyCompensationMs;
     return lyricDisplayPosition(position, offsetMs: offset);
   }
 
@@ -4551,16 +4968,22 @@ class _FullPlayerState extends State<FullPlayer>
     player.seek(lyricSeekPosition(timestamp, offsetMs: offset));
   }
 
-  // 下载功能未移植（公开库不包含下载）：原封面长按入口已移除。
-
   void _showMoreMenu(BuildContext rootContext) {
     final song = context.read<PlayerProvider>().currentSong;
     if (song == null) return;
 
     // 动态标题原为 ListTile 文案（专辑名/歌手名截断），改宫格后不再需要。
-    showM3EModalBottomSheet(
+    showGlassM3EModalSheet(
       context: rootContext,
       isScrollControlled: true,
+      sheetAnimationStyle: isWindowsDesktop
+          ? (MediaQuery.disableAnimationsOf(rootContext)
+                ? AnimationStyle.noAnimation
+                : const AnimationStyle(
+                    duration: Duration(milliseconds: 180),
+                    reverseDuration: Duration(milliseconds: 160),
+                  ))
+          : null,
       // 顶栏「更多」菜单改为实色：全局 M3E 弹层主题默认用 0.97 alpha 让背景图
       // 透出，这里显式给不透明色，避免菜单压在封面/壁纸上时内容难以辨认。
       backgroundColor: Theme.of(rootContext).colorScheme.surfaceContainerLow,
@@ -4571,8 +4994,39 @@ class _FullPlayerState extends State<FullPlayer>
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                // 本地歌曲：匹配在线歌曲，补充封面兜底/歌词精确检索/评论区
-                if (!song.isOnline && song.localPath != null)
+                // Windows 播放页没有标题栏：窗口操作收在这里，避免挤占顶栏尾部。
+                if (isWindowsDesktop) ...[
+                  ListTile(
+                    leading: const Icon(Icons.minimize),
+                    title: const Text('最小化窗口'),
+                    onTap: () {
+                      Navigator.pop(sheetContext);
+                      WindowsWindowControls.minimize();
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.crop_square),
+                    title: Text(
+                      WindowsFullscreen.active.value
+                          ? '退出全屏'
+                          : '最大化 / 还原窗口',
+                    ),
+                    onTap: () {
+                      Navigator.pop(sheetContext);
+                      WindowsWindowControls.toggleMaximize();
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.close),
+                    title: const Text('关闭窗口'),
+                    onTap: () {
+                      Navigator.pop(sheetContext);
+                      WindowsWindowControls.closeWindow();
+                    },
+                  ),
+                ],
+                // 本地歌曲 / 云盘歌曲：匹配在线歌曲，补充封面兜底/歌词精确检索/评论区
+                if ((!song.isOnline && song.localPath != null) || song.isCloud)
                   ListTile(
                     leading: const Icon(Icons.manage_search),
                     title: const Text('匹配在线信息'),
@@ -4590,20 +5044,7 @@ class _FullPlayerState extends State<FullPlayer>
                       showAddToPlaylistDialog(rootContext, song);
                     },
                   ),
-                // 歌曲信息：采样频率/位深/声道/文件大小 + 本地歌曲在线信息入口。
-                // USB 独占区块只在 Android 手机显示（supportsUsbExclusive 已排除
-                // 桌面端与 TV 构建），其余内容在播放页没有等价展示，故恢复入口。
-                ListTile(
-                  leading: const Icon(Icons.info_outline),
-                  title: const Text('歌曲信息'),
-                  onTap: () {
-                    Navigator.pop(sheetContext);
-                    _pageNavigator(rootContext)?.push(
-                      MaterialPageRoute(builder: (_) => const SongInfoPage()),
-                    );
-                  },
-                ),
-                // 下载歌曲音频到系统音乐库
+                // 天乐专属：下载歌曲（五档音质）、保存静态封面、保存动态封面
                 ListTile(
                   leading: const Icon(Icons.download_outlined),
                   title: const Text('下载歌曲'),
@@ -4615,7 +5056,6 @@ class _FullPlayerState extends State<FullPlayer>
                     );
                   },
                 ),
-                // 保存歌曲封面到系统相册
                 ListTile(
                   leading: const Icon(Icons.image_outlined),
                   title: const Text('保存封面'),
@@ -4635,34 +5075,28 @@ class _FullPlayerState extends State<FullPlayer>
                     );
                   },
                 ),
-                // 播放速度：低频动作，不占底部常驻位置
-                ListTile(
-                  leading: const Icon(Icons.speed),
-                  title: const Text('播放速度'),
-                  trailing: Text(
-                    '${formatPlaybackSpeed(context.read<PlayerProvider>().speed)}x',
+                // 歌曲信息：安卓手机入口已移进「播放与输出」面板输出页的
+                // 「USB 独占」行（supportsUsbExclusive 门控，见
+                // playback_center_sheet.dart 的 UsbExclusiveTrayRow）；
+                // Windows/TV 无 USB 独占与等价的格式明细展示，此处保留入口。
+                if (!supportsUsbExclusive)
+                  ListTile(
+                    leading: const Icon(Icons.info_outline),
+                    title: const Text('歌曲信息'),
+                    onTap: () {
+                      Navigator.pop(sheetContext);
+                      _pageNavigator(rootContext)?.push(
+                        MaterialPageRoute(builder: (_) => const SongInfoPage()),
+                      );
+                    },
                   ),
-                  onTap: () {
-                    Navigator.pop(sheetContext);
-                    final player = context.read<PlayerProvider>();
-                    showSpeedPickerDialog(
-                      context: rootContext,
-                      currentSpeed: player.speed,
-                      onSelected: player.setSpeed,
-                    );
-                  },
-                ),
-                // 音量：常驻控制带已经不放音量，调节入口收进这里。形态与独立
-                // 控制页同款 —— 左端小喇叭键切静音、右端大喇叭只标量程、不写百分数。
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 4,
-                  ),
-                  child: PlayerVolumeBar(amStyle: false),
-                ),
+                // Windows 输出设备选择已并入顶栏「播放与输出」面板的输出页
+                // （playback_center_sheet.dart 的 WindowsOutputDeviceSection），
+                // 这里不再重复放二级弹窗入口，免得两处状态各说一套。
                 // 宫格组合容器：上行 MV/专辑/歌手/曲谱（一行四格），分割线，
-                // 下行 均衡器/音效/定时关闭/投屏。同一 MenuActionCell 样式。
+                // 下行 均衡器/音效/定时关闭。同一 MenuActionCell 样式。
+                // 音量与投屏**不在这里**：它们连同音质一起收进了顶栏「播放与输出」面板
+                // （单一入口，免得两处状态各说一套）。
                 Container(
                   margin: const EdgeInsets.symmetric(
                     horizontal: 16,
@@ -4738,9 +5172,11 @@ class _FullPlayerState extends State<FullPlayer>
                           alpha: 0.5,
                         ),
                       ),
-                      // 下行：均衡器 / 音效 / 定时关闭 / 投屏。均衡器/音效依赖
+                      // 下行：均衡器 / 音效 / 定时关闭 / 播放速度。均衡器/音效依赖
                       // EqualizerService 的 Android AudioSession 绑定，桌面端
                       // tryBind() 直接 return false（假成功），故桌面端整格隐藏。
+                      // 播放速度原先是上面的 ListTile，收进这一行省一行高度。
+                      // 投屏已移进「播放与输出」面板，这里不再重复（车机例外见下）。
                       Row(
                         children: [
                           if (supportsSystemAudioEffects) ...[
@@ -4804,15 +5240,46 @@ class _FullPlayerState extends State<FullPlayer>
                               );
                             },
                           ),
-                          MenuActionCell(
-                            icon: Icons.cast,
-                            label: '投屏',
-                            active: false,
-                            onTap: () {
-                              Navigator.pop(sheetContext);
-                              _showDlnaCastSheet(rootContext);
+                          // 播放速度：从上面的 ListTile 收进这一行（与定时关闭同一栏）。
+                          // 非 1.0x 时高亮，省得再打开才知道当前倍速。
+                          ListenableBuilder(
+                            listenable: context.read<PlayerProvider>(),
+                            builder: (context, _) {
+                              final player = context.read<PlayerProvider>();
+                              return MenuActionCell(
+                                icon: Icons.speed,
+                                label: '播放速度',
+                                active: player.speed != 1.0,
+                                onTap: () {
+                                  Navigator.pop(sheetContext);
+                                  showSpeedPickerDialog(
+                                    context: rootContext,
+                                    currentSpeed: player.speed,
+                                    onSelected: player.setSpeed,
+                                  );
+                                },
+                              );
                             },
                           ),
+                          // 车机面板没有「播放与输出」入口（~20% 宽的窄容器塞不下），
+                          // 投屏只能留这一格；触屏形态一律走顶栏音质格打开的面板。
+                          if (widget.dockMode)
+                            MenuActionCell(
+                              icon: Icons.cast,
+                              label: '投屏',
+                              active: false,
+                              onTap: () {
+                                Navigator.pop(sheetContext);
+                                showGlassM3EModalSheet(
+                                  context: rootContext,
+                                  isScrollControlled: true,
+                                  backgroundColor: Theme.of(
+                                    rootContext,
+                                  ).colorScheme.surfaceContainerLow,
+                                  builder: (_) => const DlnaCastSheet(),
+                                );
+                              },
+                            ),
                         ],
                       ),
                     ],
@@ -4841,9 +5308,17 @@ class _FullPlayerState extends State<FullPlayer>
 
   /// 界面设置：二级菜单弹层（歌词显示设置 / 评论设置 / 音乐频谱）。
   void _showMoreSettingsSheet(BuildContext rootContext) {
-    showM3EModalBottomSheet(
+    showGlassM3EModalSheet(
       context: rootContext,
       isScrollControlled: true,
+      sheetAnimationStyle: isWindowsDesktop
+          ? (MediaQuery.disableAnimationsOf(rootContext)
+                ? AnimationStyle.noAnimation
+                : const AnimationStyle(
+                    duration: Duration(milliseconds: 180),
+                    reverseDuration: Duration(milliseconds: 160),
+                  ))
+          : null,
       // 与一级「更多」菜单保持一致：二级菜单同样用实色背景。
       backgroundColor: Theme.of(rootContext).colorScheme.surfaceContainerLow,
       builder: (sheetContext) {
@@ -4854,16 +5329,7 @@ class _FullPlayerState extends State<FullPlayer>
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  // MD3E 拖拽把手
-                  Container(
-                    width: 32,
-                    height: 4,
-                    margin: const EdgeInsets.only(top: 12, bottom: 4),
-                    decoration: BoxDecoration(
-                      color: colorScheme.outline.withValues(alpha: 0.4),
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
+                  // 把手由玻璃 pane 提供，这里不再自绘。
                   Padding(
                     padding: const EdgeInsets.fromLTRB(20, 8, 20, 4),
                     child: Align(
@@ -4902,7 +5368,7 @@ class _FullPlayerState extends State<FullPlayer>
                   ),
                   // 歌手写真背景（原一级菜单开关收纳到二级菜单）
                   Consumer<ThemeProvider>(
-                    builder: (context, theme, _) => SwitchListTile(
+                    builder: (context, theme, _) => AppSwitchTile(
                       title: const Text('歌手写真背景'),
                       value: theme.useArtistPhotoBackground,
                       onChanged: theme.setUseArtistPhotoBackground,
@@ -4915,7 +5381,7 @@ class _FullPlayerState extends State<FullPlayer>
                   if (!kTvBuild)
                     ValueListenableBuilder<bool>(
                       valueListenable: SettingsRepository.songDanmakuEnabled,
-                      builder: (context, enabled, _) => SwitchListTile(
+                      builder: (context, enabled, _) => AppSwitchTile(
                         title: const Text('歌曲弹幕'),
                         subtitle: Text(
                           enabled
@@ -4932,7 +5398,7 @@ class _FullPlayerState extends State<FullPlayer>
                     ),
                   // 音乐频谱环绕：Android / Windows 都支持（同一套通道协议）
                   if (supportsMusicSpectrum)
-                    SwitchListTile(
+                    AppSwitchTile(
                       title: const Text('音乐频谱环绕'),
                       subtitle: Text(
                         _spectrumEnabled
@@ -4956,7 +5422,7 @@ class _FullPlayerState extends State<FullPlayer>
                     builder: (context, status, _) => Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        SwitchListTile(
+                        AppSwitchTile(
                           title: const Text('专辑动态封面'),
                           subtitle: const Text('封面播放专辑动态封面短视频'),
                           value: _dynamicCoverEnabled,
@@ -4985,7 +5451,7 @@ class _FullPlayerState extends State<FullPlayer>
                     StatefulBuilder(
                       builder: (context, setSheetState) => FutureBuilder<bool>(
                         future: SettingsRepository().getDepthCoverEnabled(),
-                        builder: (context, snap) => SwitchListTile(
+                        builder: (context, snap) => AppSwitchTile(
                           title: const Text('3D 封面'),
                           value: snap.data ?? false,
                           onChanged: (v) {
@@ -5010,7 +5476,7 @@ class _FullPlayerState extends State<FullPlayer>
   /// 评论显示设置：调节楼主 / 楼中楼字体大小。
   /// 楼中楼字号 = 楼主 - 1（自动计算，不暴露独立设置）。
   void _showCommentDisplaySheet(BuildContext rootContext) {
-    showM3EModalBottomSheet(
+    showGlassM3EModalSheet(
       context: rootContext,
       isScrollControlled: true,
       backgroundColor: Theme.of(rootContext).colorScheme.surfaceContainerLow,
@@ -5028,17 +5494,6 @@ class _FullPlayerState extends State<FullPlayer>
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Center(
-                      child: Container(
-                        width: 32,
-                        height: 4,
-                        margin: const EdgeInsets.only(bottom: 12),
-                        decoration: BoxDecoration(
-                          color: colorScheme.outline.withValues(alpha: 0.4),
-                          borderRadius: BorderRadius.circular(2),
-                        ),
-                      ),
-                    ),
                     Text(
                       '评论显示设置',
                       style: Theme.of(context).textTheme.titleMedium?.copyWith(
@@ -5239,20 +5694,21 @@ class _FullPlayerState extends State<FullPlayer>
     );
   }
 
-  /// 弹出 DLNA 投屏二级菜单（设备选择 + 传输控制）。
-  void _showDlnaCastSheet(BuildContext context) {
-    showM3EModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
-      builder: (context) => const DlnaCastSheet(),
-    );
-  }
-
   Widget _wrapMd3LyricsWithAuxToggle(Widget child) {
     return Stack(
       children: [
         Positioned.fill(child: child),
+        // 伴唱按钮：翻译按钮**上方**（伴唱是歌词页的第二个开关）。
+        // 翻译按钮 48 高、底边距 4；伴唱按钮整体 48 高，故底边抬高 48+4。
+        Positioned(
+          right: 8,
+          bottom: 4 + 48,
+          child: buildAccompanyToggle(
+            context: context,
+            amStyle: false,
+            zenMode: _zenMode,
+          ),
+        ),
         Positioned(
           right: 8,
           bottom: 4,
@@ -5331,7 +5787,7 @@ class _FullPlayerState extends State<FullPlayer>
   /// 弹出 MD3 风格播放页的歌词显示设置面板（字号/行间距/字体）。
   /// 与 Apple Music 风格的 `LyricPreferences` 完全独立。
   void _showLyricPreferencesSheet(BuildContext context) {
-    showM3EModalBottomSheet(
+    showGlassM3EModalSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,

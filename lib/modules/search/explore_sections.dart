@@ -1,3 +1,4 @@
+import '../../core/glass/glass_mode.dart';
 import '../../core/layout/adaptive_navigator.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:dpad/dpad.dart';
@@ -19,6 +20,7 @@ import '../../widgets/album_card.dart';
 import '../../widgets/compact_album_grid.dart';
 import '../../widgets/pinchable_grid_view.dart';
 import '../../widgets/playlist_cover_hero.dart';
+import '../../widgets/scroll_aware_app_bar.dart';
 import '../playlist/playlist_page.dart';
 import '../charts/charts_page.dart';
 
@@ -62,34 +64,14 @@ class _MusicExploreSectionsState extends State<MusicExploreSections> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        // 入口不放进任何数据 Selector，首次打开和请求失败时也始终可见。
-        const SearchSectionHeader(title: '探索音乐'),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
-          child: Wrap(
-            spacing: AppSpacing.sm,
-            children: [
-              _buildExploreEntry('热门歌单', Icons.queue_music,
-                  (_) => const PlaylistBrowsePage()),
-              _buildExploreEntry('排行榜', Icons.leaderboard,
-                  (_) => const ChartsPage()),
-            ],
-          ),
-        ),
+        // 「探索音乐」入口区已移除：它只是「热门歌单 / 排行榜」两个跳转按钮，
+        // 而这两个目标各自在下方的区块标题右侧就是「查看全部」，入口重复。
+        // 删掉后上方直接进入主题歌单，纵向省掉约 88dp。
         _buildThemeSection(),
         _buildPlaylistSection(),
         _buildRankSection(),
         const Gap(AppSpacing.sm),
       ],
-    );
-  }
-
-  Widget _buildExploreEntry(String label, IconData icon, WidgetBuilder page) {
-    void open() => AdaptiveNav.openDetail(context, page);
-    return TvCardFocus(
-      onSelect: open,
-      debugLabel: 'explore-entry-$label',
-      child: SearchSectionAction(icon: icon, label: label, onTap: open),
     );
   }
 
@@ -213,6 +195,8 @@ class _MusicExploreSectionsState extends State<MusicExploreSections> {
               onTap: (i) => AdaptiveNav.openDetail(context,
                 (_) => PlaylistPage(playlist: plist[i].toPlaylist()),
               ),
+              // 8 个（默认 6）：宽屏 4 列时 6 个会排成 1.5 行、第二行只填一半。
+              maxItems: 8,
               regionKey: 'tv/explore-hot-playlists',
             ),
           ],
@@ -243,6 +227,8 @@ class _MusicExploreSectionsState extends State<MusicExploreSections> {
                     rankName: ranks[i].name,
                 ),
               ),
+              // 同上：8 个恰好两行排满。
+              maxItems: 8,
               regionKey: 'tv/explore-ranks',
             ),
           ],
@@ -280,11 +266,20 @@ class _PlaylistBrowsePageState extends State<PlaylistBrowsePage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('热门歌单')),
-      body: _isLoading
-          ? const Center(child: M3ELoadingIndicator())
-          : Selector<KugouProvider, List<KugouPlaylistBrief>>(
+    // 液态玻璃：与发现页二级页同款——顶栏浮起 + alpha 遮罩，开关翻转时
+    // 订阅重建，网格顶部留白 = 顶栏高 + 2×遮罩 overhang。
+    return ListenableBuilder(
+      listenable: kLiquidGlassEnabled,
+      builder: (context, _) {
+        return Scaffold(
+          extendBodyBehindAppBar: glassAppBarFloats(),
+          appBar: ScrollAwareAppBar(
+            title: '热门歌单',
+            opaque: true,
+          ),
+          body: _isLoading
+              ? const Center(child: M3ELoadingIndicator())
+              : Selector<KugouProvider, List<KugouPlaylistBrief>>(
               selector: (_, kugou) => kugou.playlistList,
               builder: (context, list, _) {
                 if (list.isEmpty) return const Center(child: Text('暂无数据'));
@@ -299,7 +294,10 @@ class _PlaylistBrowsePageState extends State<PlaylistBrowsePage> {
                   horizontalEdge: DpadEdgeBehavior.leave,
                   child: PinchableGridView(
                     padding: EdgeInsets.fromLTRB(
-                      AppSpacing.lg, AppSpacing.lg, AppSpacing.lg,
+                      AppSpacing.lg,
+                      // 顶部留白 = 顶栏高 + 2×遮罩 overhang，与发现页同口径。
+                      glassTopContentInsetWithMask(context),
+                      AppSpacing.lg,
                       AppSpacing.lg + MediaQuery.paddingOf(context).bottom,
                     ),
                     // 0.8 与搜索结果卡、专辑浏览卡统一（浏览页已验证值）。
@@ -329,6 +327,8 @@ class _PlaylistBrowsePageState extends State<PlaylistBrowsePage> {
                 );
               },
             ),
+        );
+      },
     );
   }
 }

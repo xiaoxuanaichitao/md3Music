@@ -2,9 +2,10 @@ import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 
+import 'package:md3music/core/services/windows_default_font.dart';
+import 'package:md3music/core/utils/lyric_wrap_plan.dart';
 import 'package:md3music/widgets/apple_lyrics/models/lyric_line.dart';
 import 'lyric_preferences.dart';
-import 'package:md3music/core/utils/lyric_wrap_plan.dart';
 
 /// Apple Music 风格歌词布局常量
 ///
@@ -65,16 +66,23 @@ class LyricLayout {
   ///
   /// 所有歌词渲染/测量路径的 [TextStyle] 必须显式传入此值，否则
   /// TextPainter + Canvas 直接绘制路径不会继承 [ThemeData.fontFamily]。
-  /// - null：Flutter 走系统字体链（Android 默认 Roboto + Noto Sans CJK）
+  /// - null：非 Windows 走系统字体链（Android 默认 Roboto + Noto Sans CJK）
+  /// - 内置族名（MD3MusicSans）：Windows 上的 system 档用便携包内嵌字体
   /// - 'LyricUserCustomFont'：用户通过 SAF 选择并加载的自定义字体
-  /// （内置 SimHei 已移除；bundled 为废弃遗留值，行为等同 null）
+  /// （bundled 为废弃遗留值，行为等同 system；非 Windows 恒走系统字体链）
   static String? get fontFamily => LyricPreferences.instance.effectiveFontFamily;
 
   /// 歌词字重：返回用户偏好的字重。
   ///
   /// 所有歌词渲染/测量路径的 [TextStyle] 必须显式传入此值，
   /// 否则 TextPainter + Canvas 直接绘制路径不会继承 `TextStyle.fontWeight`。
-  static FontWeight get fontWeight => LyricPreferences.instance.fontWeight;
+  /// 歌词字重：Windows 使用内置字体（单档 Medium 500）时，请求字重高于 500
+  /// 一律回落到 500，避免假粗体合成导致的笔画发糊（见
+  /// [WindowsDefaultFont.bundledAwareFontWeight]）。其余平台/自定义字体不受影响。
+  static FontWeight get fontWeight =>
+      WindowsDefaultFont.bundledAwareFontWeight(
+        LyricPreferences.instance.fontWeight,
+      );
 
   // ============== 行 wrapper 间距 ==============
 
@@ -136,6 +144,51 @@ class LyricLayout {
     fontWeight: fontWeight,
   );
 
+  // ============== 字体柔边抗锯齿 ==============
+
+  /// 歌词字体柔边抗锯齿开关（AM 歌词专用，默认关闭）。
+  static bool get softEdgeAntiAlias =>
+      LyricPreferences.instance.softEdgeAntiAlias;
+
+  /// 柔边 sigma（逻辑 px）：随字号缓慢增长，限制在 [0.35, 1.0]。
+  static double softEdgeSigma(double fontSize) =>
+      (fontSize * 0.02).clamp(0.35, 1.0);
+
+  /// 柔边外扩（逻辑 px）：3σ，保证模糊衰减不被图层/图片边界裁断。
+  static double softEdgePad(double fontSize) => softEdgeSigma(fontSize) * 3;
+
+  /// 歌词文字绘制样式（统一注入柔边抗锯齿）。
+  ///
+  /// - 关闭柔边：普通 `color` 绘制，与改造前逐像素一致；
+  /// - 开启柔边：改用 `foreground` Paint + `MaskFilter.blur`，字形 alpha 边缘
+  ///   多一圈亚像素过渡。**不要同时设置 color**（两者互斥）。
+  ///
+  /// [softSigma] 供超采样烘焙覆盖：字形图按 `fontSize × 超采样倍数` 渲染时，
+  /// 传入 `softEdgeSigma(逻辑字号) × 超采样倍数`，缩回逻辑尺寸后柔边宽度才一致。
+  static TextStyle paintStyle({
+    required double fontSize,
+    required double height,
+    required Color color,
+    double? softSigma,
+  }) {
+    final TextStyle base = TextStyle(
+      fontSize: fontSize,
+      height: height,
+      fontFamily: fontFamily,
+      fontWeight: fontWeight,
+    );
+    if (!softEdgeAntiAlias) return base.copyWith(color: color);
+    return base.copyWith(
+      foreground: Paint()
+        ..color = color
+        ..isAntiAlias = true
+        ..maskFilter = MaskFilter.blur(
+          BlurStyle.normal,
+          softSigma ?? softEdgeSigma(fontSize),
+        ),
+    );
+  }
+
   /// 测量指定行在视口宽度内实际占用的总高度（含自动换行）。
   ///
   /// 行数一律由 `LyricWrapPlanner` 的换行计划给出，测量方不再自行数行。
@@ -191,8 +244,12 @@ class LyricLayout {
 
   /// 副行（翻译/罗马音）占用的垂直高度。
   ///
-  /// 公式：`rows × transFontSize × translationLineHeight + transFontSize × 0.3`，
-  /// 其中 0.3em 为副行与主行之间的间隙（与 renderer 绘制位置一致）。
+  /// 公式：`rows × transFontSize × translationLineHeight + 0.3em + 0.3em`，
+  /// 其中 0.3em 为副行与主行之间的间隙（与 renderer 绘制位置一致），
+  /// 另一份 0.3em 为副行与下一行歌词之间的**呼吸余量**。
+  ///
+  /// 没有这份额外余量时，副行底边会严丝合缝地顶到下一行顶部（数学恒等），
+  /// 再叠加字形降部（英文 g/j/p 等）的下探，视觉即成「副行压住下一行」。
   ///
   /// [rows] 为该副行在可用宽度内的**实际视觉行数**（过长换行时 > 1）；
   /// `rows <= 0` 表示无副行，返回 0。
@@ -204,8 +261,44 @@ class LyricLayout {
   static double auxSubHeight(double fontSize, int rows) {
     if (rows <= 0) return 0;
     final trans = translationFontSize(fontSize);
-    return rows * trans * translationLineHeight + trans * 0.3;
+    return rows * trans * translationLineHeight +
+        // 上方 0.3em（与 renderer 绘制间隙一致）+ 下方 0.3em（呼吸余量）
+        trans * (0.3 + 0.3);
   }
+
+  /// 副行与主行之间的形变间隙（0.3em 副行字号），与 [auxSubHeight] 同口径。
+  ///
+  /// 模糊层副行定位与缩放补偿都要用它，避免两处各写一遍 `transFontSize * 0.3`。
+  static double auxGap(double fontSize) => translationFontSize(fontSize) * 0.3;
+
+  /// 模糊层「主行图」的缩放中心补偿量（垂直像素，正值 = 下移）。
+  ///
+  /// **问题**：清晰层（`_LyricsPainter.paint`）对**整行**做一次 `canvas.scale`，
+  /// pivotY = `y + (主行高 + 副行高 × 进度) / 2`——副行一展开这个中心就往下走。
+  /// 而模糊层是「主行图 + 副行图」两张图各自绕**自身块中心**缩放（缓存图不可能
+  /// 每帧重烘一个新 pivot）。两个中心相差 `d`，同一内容缩放后落点相差
+  /// `d × (1 - scale)`：副行展开（进度 1、scale 0.85、副行高约 30px）时约 2px，
+  /// 观感就是「清晰字与模糊影上下错开」。
+  ///
+  /// 本函数给出 `d_main = 副行高 × 进度 / 2`；调用方把它乘 `(1 - scale)` 作为纯
+  /// 位移加到合成期的 top 上（不动烘焙内容、不加缓存键、不触发重烘）。
+  static double blurPivotShiftMain({
+    required double auxSubHeight,
+    required double auxProgress,
+  }) => auxSubHeight * auxProgress / 2;
+
+  /// 模糊层「副行图」的缩放中心补偿量（垂直像素，负值 = 上移）。
+  ///
+  /// `d_aux = -(主行高/2 + 形变间隙) + 副行高 × (1 - 进度) / 2`。
+  /// 副行满进度时退化为 `-(主行高/2 + gap)`：约 -(24~30)px，乘 `(1 - scale)`
+  /// 后是 3~5px——这是副行展开后「模糊副行明显低于清晰副行」的主因。
+  static double blurPivotShiftAux({
+    required double mainHeight,
+    required double auxSubHeight,
+    required double auxProgress,
+    required double auxGap,
+  }) =>
+      -(mainHeight / 2 + auxGap) + auxSubHeight * (1 - auxProgress) / 2;
 
   /// 测量副行文本在 [maxWidth] 内的视觉行数（无副行文本 → 0）。
   ///
@@ -226,6 +319,19 @@ class LyricLayout {
   ///
   /// 0.5 居中于"已播字(0.8~1.0)"和"未播字(0.2~0.4)"之间，符合"翻译半透明介于已播未播之间"的视觉要求。
   static const double translationOpacity = 0.5;
+
+  /// 离屏模糊图的烘焙 alpha（主行）。
+  ///
+  /// 不在缓存签名里——用户调「已播 / 未播歌词透明度」时由合成期
+  /// `blurOpacityScaleFor` 的比例系数生效，避免逐次拖动都重烘焙整行图。
+  static const double blurBakedAlpha = 0.5;
+
+  /// 离屏模糊图的烘焙 alpha（副行）。
+  ///
+  /// 取主行烘焙值再乘 [translationOpacity]，才能让模糊层里的主副行亮度关系
+  /// 与清晰层一致（主行一半）。此前副行图也用 0.5，模糊态下主副行一样亮，
+  /// 调透明度时层次错乱。
+  static const double blurAuxBakedAlpha = blurBakedAlpha * translationOpacity;
 
   // ============== 副行日历式翻转动效 ==============
 
@@ -290,8 +396,8 @@ class LyricLayout {
   ///   出场取副行**顶边**（`transY`）向上翻走。
   ///
   /// [sublineHeight] 传副行 `TextPainter.height`（= 视觉行数 × 副行字号 ×
-  /// [translationLineHeight]），不要传 [auxSubHeight]：后者含底部的 0.3em 间隙，
-  /// 会让入场锚线下移 0.3em 而与文字底边错位。
+  /// [translationLineHeight]），不要传 [auxSubHeight]：后者含下方的 0.3em
+  /// 呼吸余量，传它会让入场锚线整体下移一截而与文字底边错位。
   /// [sublineWidth] 传副行 `TextPainter.width`。
   static Offset sublineFlipAnchor({
     required double transX,
@@ -342,7 +448,17 @@ class LyricLayout {
   /// 由用户在设置页调节（[LyricPreferences.inactiveScale]），默认 0.850。
   /// 清晰层非当前行与 AM 歌词模糊层共用此值：模糊图在离屏渲染时烘焙同一
   /// pivot+scale 变换，保证两层字形尺寸在任何取值下都严格一致。
-  static double get inactiveScale => LyricPreferences.instance.inactiveScale;
+  ///
+  /// 用户可把范围拖到 0~1；缩放为 0 会让离屏模糊矩阵退化（canvas.scale(0)
+  /// 不可逆），故对外暴露时钳到一个极小正数，避免黑屏/异常。
+  static const double _minEffectiveInactiveScale = 0.01;
+
+  static double get inactiveScale {
+    final raw = LyricPreferences.instance.inactiveScale;
+    return raw < _minEffectiveInactiveScale
+        ? _minEffectiveInactiveScale
+        : raw;
+  }
 
   /// 模糊层离屏渲染缩放：与清晰层非当前行 scale 完全同源，不叠任何额外因子。
   ///
@@ -390,6 +506,69 @@ class LyricLayout {
   /// 当前字未播暗态 alpha（满 scale 时 0.2）
   static const double currentDarkAlpha = 0.2;
 
+  /// 已播歌词透明度（满 factor 时的亮态目标 alpha）。
+  static double get playedOpacity => LyricPreferences.instance.playedOpacity;
+
+  /// 未播歌词透明度（满 factor 时的暗态目标 alpha）。
+  static double get unplayedOpacity => LyricPreferences.instance.unplayedOpacity;
+
+  /// alpha 渐隐基线：默认 0.4 × 0.5 = 0.2，逐点复刻原公式的常数项。
+  static double get alphaBase => unplayedOpacity * 0.5;
+
+  /// 亮态 alpha：默认代入后等于原 `factor * 0.8 + 0.2`。
+  static double brightAlphaFor(double factor) {
+    final double f = factor.clamp(0.0, 1.0).toDouble();
+    return alphaBase + f * (playedOpacity - alphaBase);
+  }
+
+  /// 暗态 alpha：默认代入后等于原 `factor * 0.2 + 0.2`。
+  static double darkAlphaFor(double factor) {
+    final double f = factor.clamp(0.0, 1.0).toDouble();
+    return alphaBase + f * (unplayedOpacity - alphaBase);
+  }
+
+  /// 上方已播行的清晰层 alpha（仅「上方行使用已播颜色」开启时启用）。
+  ///
+  /// 非当前行的 factor 恒为 0，按 [darkAlphaFor] 只会得到渐隐基线（默认 0.2），
+  /// 与模糊层的有效 alpha（烘焙 0.5）差距过大：关闭模糊或滚动使模糊层淡出后，
+  /// 已播色在细笔画上几乎不可见。这里取已播透明度的一半（默认 0.5），与模糊层
+  /// 视觉权重对齐，同时仍弱于当前行（满 factor 的 `playedOpacity`）。
+  static double get aboveLineAlpha => playedOpacity * 0.5;
+
+  /// 由行缩放求 factor（0~1）；`inactiveScale == activeScale` 时退化为 1.0，
+  /// 与 WordRenderer.factor 同款分母保护，避免 LineRenderer 侧产生 NaN。
+  static double factorFor(double scale) {
+    final double denom = activeScale - inactiveScale;
+    if (denom.abs() < 1e-9) return 1.0;
+    return ((scale - inactiveScale) / denom).clamp(0.0, 1.0).toDouble();
+  }
+
+  /// 高斯模糊层合成期系数：让**模糊层的有效 alpha 严格等于同一行清晰层的
+  /// alpha**（模糊全开时非当前行的清晰层被 P2-I 跳过，模糊图就是该行唯一的
+  /// 呈现，两者不同就等于"开关模糊会改变歌词亮度"）。
+  ///
+  /// 目标 alpha：
+  /// - 上方已播行 = [aboveLineAlpha]（= playedOpacity × 0.5）；
+  /// - 下方未播行 = [alphaBase]（= unplayedOpacity × 0.5）。
+  ///
+  /// 烘焙图 alpha 恒为 [blurBakedAlpha]，故系数 = 目标 α ÷ 烘焙 α。
+  ///
+  /// **旧口径的坑**：此前按「相对默认偏好的比例」缩放（`U ÷ 0.4`），与清晰层的
+  /// 绝对基线（`U × 0.5`）不是同一口径——默认偏好下未播模糊行就已比清晰层亮
+  /// 2.5 倍（0.5 vs 0.2），未播透明度调得越低偏差越大，观感"下方未播歌词的
+  /// 模糊层偏白"（用户 2026-11-13 反馈）。上方已播行两种口径数值相同，所以只有
+  /// 未播行露馅。
+  ///
+  /// 只压暗不提亮：`Opacity` 上限为 1.0，目标 α 最大 0.5（= 烘焙 α）时系数到顶，
+  /// 调高透明度不再叠加（清晰层仍会生效）；离屏模糊图仍不随偏好重烘焙。
+  static double blurOpacityScaleFor({required bool isAbove}) {
+    final prefs = LyricPreferences.instance;
+    final double targetAlpha = isAbove
+        ? prefs.playedOpacity * 0.5
+        : prefs.unplayedOpacity * 0.5;
+    return (targetAlpha / blurBakedAlpha).clamp(0.0, 1.0).toDouble();
+  }
+
   /// ATTACK 速度：当前字变亮指数渐变系数
   static const double attackSpeed = 50.0;
 
@@ -405,6 +584,55 @@ class LyricLayout {
   ///
   /// 由用户在设置页调节（[LyricPreferences.alignPosition]）。
   static double get alignPosition => LyricPreferences.instance.alignPosition;
+
+  /// 超长换行行「行顶保底」安全上沿（px）：与歌词区上下 24px 渐隐带同值。
+  /// 行盒顶高于此值时首行会被渐隐/裁掉，仅对超长行生效；正常行不触发。
+  static const double tallLineSafeTopPx = 24.0;
+
+  /// 把行滚动目标钳到「行顶不越过安全上沿」。
+  ///
+  /// 正常行：`anchorY − lineHeight/2` 远大于安全上沿，原样返回（零回归）；
+  /// 超长换行行：居中会把行顶推到视口上方，此时把目标钳到
+  /// `tallLineSafeTopPx − lineTop`，保证该行首行可见。
+  /// 视口未知（<=0，如无 LayoutBuilder 的预览）时不钳制。
+  static double clampTargetYToKeepLineTopVisible({
+    required double targetY,
+    required double lineTop,
+    required double viewportHeight,
+  }) {
+    if (viewportHeight <= 0) return targetY;
+    final double minTargetY = tallLineSafeTopPx - lineTop;
+    return targetY < minTargetY ? minTargetY : targetY;
+  }
+
+  /// 慢-快-慢三次缓动（smoothstep）：`3t²−2t³`，两端一阶导为 0。
+  /// [t] 钳到 [0,1]。行内滚动的单次 tween 用它做位置插值。
+  static double smoothstepEase(double t) {
+    final double p = t.clamp(0.0, 1.0).toDouble();
+    return p * p * (3.0 - 2.0 * p);
+  }
+
+  /// 当前行是否需要行内滚动：行盒顶按 [anchorY] 居中时，下界超过安全下界。
+  static bool needsInlineScroll({
+    required double lineHeight,
+    required double anchorY,
+    required double safeBottomY,
+  }) => (anchorY + lineHeight / 2) > safeBottomY + 1e-9;
+
+  /// 行内滚动目标偏移（px，负 = 内容上移）。
+  ///
+  /// [rowBoxTopOffset] = 行盒顶相对锚点的偏移（负 = 在锚点上方，= −lineHeight/2）；
+  /// [wordYInLine] = 当前唱字相对行盒顶的 y。其视口 y = anchorY + rowBoxTopOffset + wordYInLine。
+  /// 超过 [safeBottomY] 时把该字拉回安全下界（只上推、不下拽）。
+  static double inlineScrollTargetOffset({
+    required double wordYInLine,
+    required double rowBoxTopOffset,
+    required double anchorY,
+    required double safeBottomY,
+  }) {
+    final double screenY = anchorY + rowBoxTopOffset + wordYInLine;
+    return screenY > safeBottomY ? safeBottomY - screenY : 0.0;
+  }
 
   /// overscan：视口上下额外预渲染像素
   static const double overscanPx = 300;

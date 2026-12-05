@@ -1,9 +1,13 @@
 import '../../core/layout/adaptive_navigator.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../../widgets/app_empty_state.dart';
 import 'package:provider/provider.dart';
 import 'package:m3e_core/m3e_core.dart';
 
+import '../../core/glass/glass_mode.dart';
+import '../../core/services/song_download_service.dart';
 import '../../core/theme/app_dimens.dart';
 import '../../core/utils/app_text_context_menu.dart';
 import '../../core/utils/app_toast.dart';
@@ -16,10 +20,13 @@ import '../../providers/playlist_collection_notifier.dart';
 import '../../providers/theme_provider.dart';
 import '../../services/kugou_api/kugou_api_client.dart';
 import '../../services/kugou_api/kugou_models.dart';
+import '../../widgets/glass/glass_controls.dart';
+import '../../widgets/glass/glass_sheet.dart';
 import '../../widgets/keyboard_expand_sheet.dart';
 import '../../widgets/m3e_sort_sheet.dart';
 import '../../widgets/playlist_comments_view.dart';
 import '../../widgets/playlist_cover_hero.dart';
+import '../../widgets/scroll_aware_app_bar.dart';
 import '../../widgets/song_list_item.dart';
 import '../player/secondary_mini_player.dart';
 
@@ -49,7 +56,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
 
   // 排序
   _SortBy _sortBy = _SortBy.time;
-  bool _sortAscending = false;
+  bool _sortAscending = true;
 
   // 专辑内搜索
   bool _isSearching = false;
@@ -101,11 +108,17 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
             (s.album?.toLowerCase().contains(q) ?? false);
       }).toList();
     }
+    // 预建 id→下标 map：「时间」排序用原列表位置做键，
+    // 避免 indexOf 在比较器里 O(N²) 扫描（与 playlist_song_sort 同一做法）。
+    final rank = <String, int>{
+      for (var i = 0; i < _songs.length; i++) _songs[i].id: i,
+    };
+    int indexRank(Song song) => rank[song.id] ?? _songs.length;
     list.sort((a, b) {
       int cmp;
       switch (_sortBy) {
         case _SortBy.time:
-          cmp = _songs.indexOf(a).compareTo(_songs.indexOf(b));
+          cmp = indexRank(a).compareTo(indexRank(b));
           break;
         case _SortBy.title:
           cmp = a.displayName.toLowerCase().compareTo(b.displayName.toLowerCase());
@@ -397,7 +410,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
   void _showCommentsSheet(BuildContext context) {
     const minChildSize = 0.3;
     const maxChildSize = 1.0;
-    showModalBottomSheet<void>(
+    showGlassModalSheet<void>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
@@ -411,59 +424,47 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
         maxChildSize: maxChildSize,
         builderWithController: (context, scrollController, sheetController) {
           final colorScheme = Theme.of(context).colorScheme;
-          return Container(
-            decoration: BoxDecoration(
-              color: colorScheme.surface,
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
-            ),
-            child: Column(
-              children: [
-                DraggableSheetHeader(
-                  controller: sheetController,
-                  minChildSize: minChildSize,
-                  maxChildSize: maxChildSize,
-                  child: Column(
+          return Column(
+            children: [
+              DraggableSheetHeader(
+                controller: sheetController,
+                minChildSize: minChildSize,
+                maxChildSize: maxChildSize,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.lg,
+                    vertical: AppSpacing.md,
+                  ),
+                  child: Row(
                     children: [
-                      Container(
-                        margin: const EdgeInsets.only(top: AppSpacing.md),
-                        width: 40,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
-                          borderRadius: BorderRadius.circular(2),
-                        ),
+                      Icon(
+                        Icons.comment_outlined,
+                        size: 20,
+                        color: colorScheme.onSurfaceVariant,
                       ),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg, vertical: AppSpacing.md),
-                        child: Row(
-                          children: [
-                            Icon(Icons.comment_outlined, size: 20, color: colorScheme.onSurfaceVariant),
-                            const Gap(AppSpacing.sm),
-                            Text(
-                              '评论',
-                              style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
-                            ),
-                            const Spacer(),
-                            IconButton(
-                              icon: const Icon(Icons.close, size: 20),
-                              onPressed: () => Navigator.pop(context),
-                            ),
-                          ],
-                        ),
+                      const Gap(AppSpacing.sm),
+                      Text(
+                        '评论',
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(fontWeight: FontWeight.w600),
+                      ),
+                      const Spacer(),
+                      IconButton(
+                        icon: const Icon(Icons.close, size: 20),
+                        onPressed: () => Navigator.pop(context),
                       ),
                     ],
                   ),
                 ),
-                Divider(height: 1, color: colorScheme.outlineVariant.withValues(alpha: 0.3)),
-                Expanded(
-                  child: PlaylistCommentsView(
-                    specialId: widget.album.globalCollectionId ?? widget.album.id,
-                    commentType: 'album',
-                    scrollController: scrollController,
-                  ),
+              ),
+              Expanded(
+                child: PlaylistCommentsView(
+                  specialId: widget.album.globalCollectionId ?? widget.album.id,
+                  commentType: 'album',
+                  scrollController: scrollController,
                 ),
-              ],
-            ),
+              ),
+            ],
           );
         },
       ),
@@ -508,44 +509,53 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                             280,
                           ),
                             pinned: true,
+                            // 玻璃模式换成正圆玻璃返回键；关闭时回落 Material 自动 leading。
+                            leading: glassBackLeading(context),
                             // 背景图模式：顶栏恒透明——flexibleSpace 是普通 Stack
                             // （非 FlexibleSpaceBar，折叠时不产生视差位移，壁纸层顶部
                             // 固定裁剪），任意滚动位置壁纸都与主体背景对齐、不透 UI；
                             // 非背景图：上划渐变到 surface（遮住列表不穿透）
-                            backgroundColor: useBackgroundImage
+                            // 玻璃：顶栏透明让内容从栏下透出；壁纸：恒透明；
+                            // 其余走主页同款 surface alpha 渐变（不再 lerp 发灰）。
+                            backgroundColor: (kLiquidGlassSupported &&
+                                        kLiquidGlassEnabled.value) ||
+                                    useBackgroundImage
                                 ? Colors.transparent
-                                : Color.lerp(
-                                    Colors.transparent,
-                                    colorScheme.surface,
-                                    (_scrollOffset - (DetailPaneContent.headerHeight(
-                                                    context,
-                                                    280 ,
-                                                  ) - kToolbarHeight))
-                                        .clamp(0.0, 60.0) / 60,
-                                  )!,
+                                : colorScheme.surface.withValues(
+                                    alpha: ((_scrollOffset -
+                                                (DetailPaneContent.headerHeight(
+                                                      context,
+                                                      280,
+                                                    ) -
+                                                    kToolbarHeight)) /
+                                            60.0)
+                                        .clamp(0.0, 1.0),
+                                  ),
                             surfaceTintColor: Colors.transparent,
                             scrolledUnderElevation: 0,
                             actions: [
                               if (_songs.isNotEmpty)
-                                IconButton(
+                                AppIconButton(
                                   icon: Icon(_isSearching ? Icons.close : Icons.search,
                                 ),
                                   onPressed: _toggleSearch,
                                 ),
                               if (_songs.isNotEmpty)
-                                IconButton(
+                                AppIconButton(
                                   icon: const Icon(Icons.comment_outlined),
                                   onPressed: () => _showCommentsSheet(context),
                                   tooltip: '评论',
                                 ),
                               if (_songs.isNotEmpty)
-                                IconButton(
+                                AppIconButton(
                                   icon: const Icon(Icons.my_location),
                                   onPressed: _scrollToPlayingSong,
                                   tooltip: '定位正在播放',
                                 ),
                               if (_songs.isNotEmpty)
                                 M3ESortButton<_SortBy>(
+                                  glass: kLiquidGlassSupported &&
+                                      kLiquidGlassEnabled.value,
                                   tooltip: '排序',
                                   // 图标随升/降序切换（与歌单页一致）
                                   icon: _sortAscending
@@ -553,14 +563,14 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                                       : Icons.arrow_downward_rounded,
                                   current: _sortBy,
                                   options: const [
-                                    (value: _SortBy.time, label: '添加时间'),
+                                    (value: _SortBy.time, label: '专辑顺序'),
                                     (value: _SortBy.title, label: '歌曲名称'),
                                     (value: _SortBy.duration, label: '时长'),
                                   ],
                                   onPicked: (value) {
                                     setState(() {
                                       _sortBy = value;
-                                      _sortAscending = value == _SortBy.time ? false : true;
+                                      _sortAscending = true;
                                       _invalidateDisplaySongs();
                                     });
                                   },
@@ -702,7 +712,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                                                           ),
                                                   ),
                                                 ),
-                                                const SizedBox(width: 20),
+                                                const Gap(AppSpacing.xl),
                                                 Expanded(
                                                   // 文字区可视高度随 availH 收缩：超出部分由
                                                   // ClipRect 裁掉并配合淡出，折叠过程中不触发
@@ -762,6 +772,55 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                               ),
                             ),
                         ),
+                          // 专辑元数据（发行时间 / 语言）
+                          // 上游 /kmr/v2/albums 一直在返回 publish_date 与 language，
+                          // 此前模型未接 language、页面也没展示任何一项（discussion #252：
+                          // 「专辑界面介绍更加详细」）。有值才渲染，无值不占位。
+                          if ((_albumDetail?.publishDate != null &&
+                                  _albumDetail!.publishDate!.isNotEmpty) ||
+                              (_albumDetail?.language != null &&
+                                  _albumDetail!.language!.isNotEmpty))
+                            SliverToBoxAdapter(
+                              child: Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                    AppSpacing.lg, AppSpacing.sm, AppSpacing.lg, AppSpacing.none),
+                                child: Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: AppSpacing.md, vertical: AppSpacing.sm),
+                                  decoration: BoxDecoration(
+                                    color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
+                                    borderRadius: AppRadius.mdAll,
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      if (_albumDetail?.publishDate != null &&
+                                          _albumDetail!.publishDate!.isNotEmpty)
+                                        _buildAlbumMetaRow(
+                                          context,
+                                          icon: Icons.event_outlined,
+                                          label: '发行时间',
+                                          value: _albumDetail!.publishDate!,
+                                        ),
+                                      if (_albumDetail?.publishDate != null &&
+                                          _albumDetail!.publishDate!.isNotEmpty &&
+                                          _albumDetail?.language != null &&
+                                          _albumDetail!.language!.isNotEmpty)
+                                        const Gap(AppSpacing.sm),
+                                      if (_albumDetail?.language != null &&
+                                          _albumDetail!.language!.isNotEmpty)
+                                        _buildAlbumMetaRow(
+                                          context,
+                                          icon: Icons.translate_outlined,
+                                          label: '语言',
+                                          value: _albumDetail!.language!,
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
                           // 专辑介绍
                           if (description != null && description.isNotEmpty)
                             SliverToBoxAdapter(
@@ -788,7 +847,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                                           children: [
                                             Icon(Icons.info_outline, size: 16, color: colorScheme.onSurfaceVariant,
                                           ),
-                                            const SizedBox(width: 6),
+                                            const Gap(AppSpacing.sm),
                                             Text(
                                               '专辑介绍',
                                               style: textTheme.labelLarge?.copyWith(color: colorScheme.onSurfaceVariant,
@@ -916,6 +975,17 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                                       label: const Text('随机播放'),
                                     ),
                                   ),
+                                  const Gap(AppSpacing.sm),
+                                  IconButton.filledTonal(
+                                    tooltip: '批量下载专辑歌曲',
+                                    onPressed: () => SongDownloadService
+                                        .showBatchDownloadDialog(
+                                          context,
+                                          _displaySongs,
+                                          playlistTitle: widget.album.name,
+                                        ),
+                                    icon: const Icon(Icons.download_rounded),
+                                  ),
                                   const Gap(AppSpacing.md),
                                   IconButton.filledTonal(
                                     onPressed: _isCollected ? _uncollectAlbum : _collectAlbum,
@@ -929,8 +999,12 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                             ),
                           ),
                           // 歌曲列表
+                          // SliverPadding 补 6：SongListItem 自带 10dp，6+10=16 才能与
+                          // 上方介绍块 / 搜索框的页面边距对齐（原先是 10，比同页其它内容浅 6）。
                           if (!_isLoading)
-                          SliverList(
+                          SliverPadding(
+                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                            sliver: SliverList(
                             delegate: SliverChildBuilderDelegate(
                               (context, index,
                           ) {
@@ -953,26 +1027,15 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                               },
                               childCount: _displaySongs.length),
                           ),
+                          ),
                           // 搜索无结果
                           if (_isSearching && _displaySongs.isEmpty && _songs.isNotEmpty)
                             SliverToBoxAdapter(
-                              child: Padding(
-                                padding: const EdgeInsets.all(AppSpacing.xxl),
-                                child: Column(
-                                  children: [
-                                    Icon(Icons.search_off, size: 48, color: colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
-                                  ),
-                                    const Gap(AppSpacing.sm),
-                                    Text(
-                                      '没有找到「$_searchQuery」相关的歌曲',
-                                      style: textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant,
-                                    ),
-                                    ),
-                                  ],
-                                ),
+                              child: AppEmptyState.inline(
+                                icon: Icons.search_off,
+                                title: '没有找到「$_searchQuery」相关的歌曲',
                               ),
                             ),
-                          // CustomScrollView 不会像 ListView 自动消费 MediaQuery.padding；
                           // 宿主已把悬浮播放器高度合入底部 padding，这里显式补成可滚动空间，
                           // 让专辑最后一首歌也能滚到悬浮条上方。
                           SliverToBoxAdapter(
@@ -989,30 +1052,35 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
     );
   }
 
-  Widget _buildError(BuildContext context, ColorScheme colorScheme) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(AppSpacing.xxl),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(Icons.cloud_off, size: 48, color: colorScheme.onSurfaceVariant.withValues(alpha: 0.5)),
-            const Gap(AppSpacing.md),
-            Text(
-              '加载失败',
-              style: Theme.of(context).textTheme.titleMedium?.copyWith(color: colorScheme.onSurfaceVariant),
-            ),
-            const Gap(AppSpacing.sm),
-            Text(
-              _error ?? '未知错误',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
-              textAlign: TextAlign.center,
-            ),
-            const Gap(AppSpacing.lg),
-            FilledButton.tonal(onPressed: _fetchAlbum, child: const Text('重试')),
-          ],
+  /// 专辑元数据一行（标签 + 值），用于发行时间 / 语言等详情展示。
+  /// 样式与「专辑介绍」卡片内的标签行保持一致（labelLarge + onSurfaceVariant）。
+  Widget _buildAlbumMetaRow(
+    BuildContext context, {
+    required IconData icon,
+    required String label,
+    required String value,
+  }) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Row(
+      children: [
+        Icon(icon, size: 16, color: colorScheme.onSurfaceVariant),
+        const Gap(AppSpacing.sm),
+        Text(
+          '$label：$value',
+          style: Theme.of(context).textTheme.labelLarge?.copyWith(
+            color: colorScheme.onSurfaceVariant,
+          ),
         ),
-      ),
+      ],
+    );
+  }
+
+  Widget _buildError(BuildContext context, ColorScheme colorScheme) {
+    return AppEmptyState(
+      icon: Icons.cloud_off,
+      title: '加载失败',
+      subtitle: _error ?? '未知错误',
+      action: FilledButton.tonal(onPressed: _fetchAlbum, child: const Text('重试')),
     );
   }
 }

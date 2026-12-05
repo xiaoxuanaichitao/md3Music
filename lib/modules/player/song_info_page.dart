@@ -5,14 +5,15 @@ import 'package:material_ui/material_ui.dart';
 import 'package:http/http.dart' as http;
 import 'package:provider/provider.dart';
 
+import '../../core/platform_capabilities.dart';
 import '../../core/services/song_cover_saver.dart';
 import '../../core/services/song_download_service.dart';
-import '../../core/platform_capabilities.dart';
 import '../../core/services/usb_audio_service.dart';
 import '../../core/utils/audio_format_utils.dart';
 import '../../core/utils/audio_scanner.dart' show audioExtensions;
 import '../../data/models/album.dart';
 import '../../data/models/song.dart';
+import '../../data/repositories/settings_repository.dart';
 import '../../providers/player_provider.dart';
 import '../../providers/song_match_provider.dart';
 import '../../widgets/player_artwork_image.dart';
@@ -24,6 +25,7 @@ import '../sheet/song_sheet_sheet.dart';
 import 'comments_view.dart';
 import 'song_accompany_sheet.dart';
 import 'song_ranking_sheet.dart';
+import '../../widgets/scroll_aware_app_bar.dart';
 
 /// 歌曲信息页：展示当前播放歌曲的音频格式（采样频率/位深/码率/声道）与
 /// USB 独占输出开关（与设置页共用同一 [UsbExclusiveSection]，信息保持一致）。
@@ -205,12 +207,12 @@ class _SongInfoPageState extends State<SongInfoPage> {
     }
 
     return Scaffold(
-      appBar: AppBar(title: const Text('歌曲信息')),
+      appBar: AppBar(leading: glassBackLeading(context), title: const Text('歌曲信息')),
       body: ListView(
         children: [
           _buildSongHeader(song, colorScheme, textTheme),
-          // 本地歌曲：在线信息（匹配记忆 / 专辑 / 歌手 / 评论入口）
-          if (song != null && !song.isOnline) ...[
+          // 本地/云盘歌曲：在线信息（匹配记忆 / 专辑 / 歌手 / 评论入口）
+          if (song != null && (!song.isOnline || song.isCloud)) ...[
             const SizedBox(height: 8),
             _buildSectionHeader('在线信息'),
             _buildOnlineMatchCard(song, colorScheme),
@@ -247,7 +249,7 @@ class _SongInfoPageState extends State<SongInfoPage> {
     );
   }
 
-  /// 本地歌曲的在线信息卡：已匹配展示专辑/歌手（可跳详情页）+ 评论/管理入口；
+  /// 本地/云盘歌曲的在线信息卡：已匹配展示专辑/歌手（可跳详情页）+ 评论/管理入口；
   /// 未匹配给出引导与「去匹配」。
   Widget _buildOnlineMatchCard(Song song, ColorScheme colorScheme) {
     final textTheme = Theme.of(context).textTheme;
@@ -337,7 +339,8 @@ class _SongInfoPageState extends State<SongInfoPage> {
                             showSongRankingSheet(context, matchedSong),
                         child: const Text('看成绩单'),
                       ),
-                    if (isMatched)
+                    if (isMatched &&
+                        SettingsRepository.accompanyFeatureEnabled.value)
                       TextButton(
                         onPressed: () =>
                             showSongAccompanySheet(context, matchedSong),
@@ -390,23 +393,17 @@ class _SongInfoPageState extends State<SongInfoPage> {
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
       child: Row(
         children: [
-          InkWell(
+          ClipRRect(
             borderRadius: BorderRadius.circular(12),
-            onTap: song != null
-                ? () => SongCoverSaver.showCoverPreviewDialog(context, song)
-                : null,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: SizedBox(
-                width: 64,
-                height: 64,
-                child: artUrl != null
-                    ? PlayerArtworkImage(artworkUri: artUrl, isFill: true)
-                    : Container(
-                        color: colorScheme.surfaceContainerHighest,
-                        child: const Icon(Icons.music_note, size: 28),
-                      ),
-              ),
+            child: SizedBox(
+              width: 64,
+              height: 64,
+              child: artUrl != null
+                  ? PlayerArtworkImage(artworkUri: artUrl, isFill: true)
+                  : Container(
+                      color: colorScheme.surfaceContainerHighest,
+                      child: const Icon(Icons.music_note, size: 28),
+                    ),
             ),
           ),
           const SizedBox(width: 12),

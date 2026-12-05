@@ -1,28 +1,41 @@
+import 'dart:io';
+
 import 'package:m3e_core/m3e_core.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/painting.dart';
 import 'package:flutter/services.dart';
+import 'package:provider/provider.dart';
 
-import '../widgets/app_background.dart';
+import '../../providers/theme_provider.dart';
+import '../services/windows_default_font.dart';
+import 'app_dimens.dart';
 
-/// 仅在路由过渡中遮住旧页面；静止后交给 MaterialApp.builder 的唯一全局壁纸。
-/// 保持节点挂载，避免动画两端切换背景子树导致页面重新挂载。
-Widget _transitionBackground(
-  Animation<double> animation,
+bool _usesWallpaper(BuildContext context) =>
+    context.watch<ThemeProvider?>()?.useBackgroundImage ??
+    (Theme.of(context).scaffoldBackgroundColor == Colors.transparent);
+
+/// 壁纸只由 MaterialApp.builder 绘制，转场不再临时叠加局部背景。
+/// 与单栏详情路由相同：避让被覆盖的旧页面，返回结束后再显示，防止串影。
+Widget _wallpaperSafeTransition(
+  BuildContext context,
+  PageRoute<dynamic> route,
   Animation<double> secondaryAnimation,
-) => AnimatedBuilder(
-  animation: Listenable.merge([animation, secondaryAnimation]),
-  builder: (context, child) => Opacity(
-    opacity: animation.value < 1 || secondaryAnimation.isAnimating ? 1 : 0,
+  Widget child,
+) {
+  final wallpaper = _usesWallpaper(context);
+  if (!wallpaper) return child;
+  return AnimatedBuilder(
+    animation: secondaryAnimation,
     child: child,
-  ),
-  child: const AppBackground(),
-);
+    builder: (context, content) => Offstage(
+      // 预测性返回仍允许框架预览上一页，不干预系统手势。
+      offstage: secondaryAnimation.status != AnimationStatus.dismissed &&
+          !route.popGestureInProgress,
+      child: content,
+    ),
+  );
+}
 
-/// 路由过渡：M3 FadeForwards 动效 + 过渡期背景遮罩。
-///
-/// 启用全局背景图时页面背景透明，路由过渡中新旧页面内容会叠加重叠。
-/// 转场时给每个 MaterialPageRoute 的 child 内嵌 [AppBackground]，
-/// 遮住下层旧页面；静止后停止绘制，避免嵌套路由把同一壁纸叠加多次。
 class _BgSafeFadeForwardsBuilder extends PageTransitionsBuilder {
   const _BgSafeFadeForwardsBuilder();
 
@@ -33,35 +46,15 @@ class _BgSafeFadeForwardsBuilder extends PageTransitionsBuilder {
     Animation<double> animation,
     Animation<double> secondaryAnimation,
     Widget child,
-  ) {
-    // 背景只在过渡期作为页面底层，随 FadeForwards 一起滑动/淡入。
-    final withBg = Stack(
-      fit: StackFit.expand,
-      children: [
-        _transitionBackground(animation, secondaryAnimation),
-        child,
-      ],
-    );
-    // FadeForwards 基础动效：新页面右侧滑入 + 淡入（无白色屏障层）
-    return FadeForwardsPageTransitionsBuilder().buildTransitions(
-      route,
-      context,
-      animation,
-      secondaryAnimation,
-      withBg,
-    );
-  }
+  ) => _wallpaperSafeTransition(
+    context, route, secondaryAnimation,
+    const FadeForwardsPageTransitionsBuilder().buildTransitions(
+      route, context, animation, secondaryAnimation, child,
+    ),
+  );
 }
 
-/// 路由过渡：Android 预测性返回（共享元素）动效 + 页面自带背景。
-///
-/// 背景内嵌策略与 [_BgSafeFadeForwardsBuilder] 完全一致，仅把基础动效换成
-/// material_ui 的 [PredictiveBackPageTransitionsBuilder]：系统返回手势期间
-/// 实时预览上一页，松手完成、拖回边缘取消；非手势 pop（按钮 / 三键 /
-/// 不支持的机型）自动回退 FadeForwards。
-/// 对 [PopScope.canPop] == false、首页路由、过渡中的路由，框架
-/// （Route.popGestureEnabled）不会启动预测动画，天然落回各页现有返回逻辑
-/// （播放页收起动画、双击返回退出等），无需在此处理。
+/// 保留 Android 的预测性返回，普通返回同样共享唯一全局壁纸。
 class BgSafePredictiveBackBuilder extends PageTransitionsBuilder {
   const BgSafePredictiveBackBuilder();
 
@@ -72,21 +65,33 @@ class BgSafePredictiveBackBuilder extends PageTransitionsBuilder {
     Animation<double> animation,
     Animation<double> secondaryAnimation,
     Widget child,
+  ) => _wallpaperSafeTransition(
+    context, route, secondaryAnimation,
+    const PredictiveBackPageTransitionsBuilder().buildTransitions(
+      route, context, animation, secondaryAnimation, child,
+    ),
+  );
+}
+
+/// 桌面壁纸模式不走会绘制实色遮罩的 Zoom 转场；非壁纸模式保持原样。
+class _BgSafeDesktopBuilder extends PageTransitionsBuilder {
+  const _BgSafeDesktopBuilder();
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
   ) {
-    // 背景仅在过渡期入场（与 FadeForwards 版同策略）。
-    final withBg = Stack(
-      fit: StackFit.expand,
-      children: [
-        _transitionBackground(animation, secondaryAnimation),
-        child,
-      ],
-    );
-    return const PredictiveBackPageTransitionsBuilder().buildTransitions(
-      route,
-      context,
-      animation,
-      secondaryAnimation,
-      withBg,
+    if (!_usesWallpaper(context)) {
+      return const ZoomPageTransitionsBuilder().buildTransitions(
+        route, context, animation, secondaryAnimation, child,
+      );
+    }
+    return const _BgSafeFadeForwardsBuilder().buildTransitions(
+      route, context, animation, secondaryAnimation, child,
     );
   }
 }
@@ -111,6 +116,40 @@ class AppTheme {
   /// 默认种子色（蓝色），用于未启用系统主题色且未手动选择时的兜底。
   /// 必须独立定义为 const，不能引用 [presetSeedColors] 的索引（非常量表达式）。
   static const Color defaultSeedColor = Color(0xFF0061A4);
+
+  /// 默认色彩生成算法：`tonalSpot` 与 M3 baseline 逐值一致，
+  /// 保证未改设置前观感零变化（MD3E 变体由用户 opt-in）。
+  static const DynamicSchemeVariant defaultSchemeVariant =
+      DynamicSchemeVariant.tonalSpot;
+
+  /// 设置页「配色风格」可选的档位，顺序即切换器按钮顺序。
+  ///
+  /// 只暴露观感差异明确、且在本仓动态取色链路上验证过的档位：
+  /// - `tonalSpot`：M3 默认（低彩度粉彩，与旧版逐值一致）
+  /// - `expressive`：MD3E 表现力变体（互补色相旋转，最具辨识度）
+  /// - `vibrant`：高彩度，主色更艳
+  /// - `fidelity`：忠于封面/种子色本身，不偏移色相
+  /// `monochrome`/`neutral` 会抽掉动态取色的卖点，`content`/`rainbow`/`fruitSalad`
+  /// 偏移过大易与封面主色冲突，均不列入可选档。
+  static const List<DynamicSchemeVariant> selectableSchemeVariants = [
+    DynamicSchemeVariant.tonalSpot,
+    DynamicSchemeVariant.expressive,
+    DynamicSchemeVariant.vibrant,
+    DynamicSchemeVariant.fidelity,
+  ];
+
+  /// 把持久化的枚举下标归一为合法档位。
+  ///
+  /// 下标来自 SharedPreferences，可能在版本回退后越界或指向已移除的档位，
+  /// 一律回落到 [defaultSchemeVariant]，避免 `values[index]` 抛 RangeError。
+  static DynamicSchemeVariant schemeVariantFromIndex(int? index) {
+    if (index == null ||
+        index < 0 ||
+        index >= DynamicSchemeVariant.values.length) {
+      return defaultSchemeVariant;
+    }
+    return DynamicSchemeVariant.values[index];
+  }
 
   // CJK 字体回退链 - 按平台优先级排序:
   // 1) Web 浏览器(Windows + Edge) 优先用系统自带的 "Microsoft YaHei" (无需下载)
@@ -156,6 +195,9 @@ class AppTheme {
   /// [fontFamily] 控制全局字体：
   /// - null：使用系统字体优先（让 Flutter 走系统字体链）
   /// - 'UserCustomFont'：使用用户通过 SAF 选择并加载的自定义字体
+  ///
+  /// [schemeVariant] 是色彩生成算法（MD3E ColorSpec）：默认 [DynamicSchemeVariant.tonalSpot]
+  /// 与 M3 baseline 完全一致；`expressive`/`vibrant` 等为 MD3E 的表现力变体，由设置项 opt-in。
   static ThemeData lightThemeFromSeed(
     Color seedColor, {
     String? fontFamily,
@@ -164,10 +206,12 @@ class AppTheme {
     NavigationDestinationLabelBehavior labelBehavior =
         NavigationDestinationLabelBehavior.alwaysHide,
     bool predictiveBack = false,
+    DynamicSchemeVariant schemeVariant = defaultSchemeVariant,
   }) {
     var colorScheme = ColorScheme.fromSeed(
       seedColor: seedColor,
       brightness: Brightness.light,
+      dynamicSchemeVariant: schemeVariant,
     );
     if (textColor != null) {
       colorScheme = colorScheme.copyWith(
@@ -202,10 +246,12 @@ class AppTheme {
     NavigationDestinationLabelBehavior labelBehavior =
         NavigationDestinationLabelBehavior.alwaysHide,
     bool predictiveBack = false,
+    DynamicSchemeVariant schemeVariant = defaultSchemeVariant,
   }) {
     var colorScheme = ColorScheme.fromSeed(
       seedColor: seedColor,
       brightness: Brightness.dark,
+      dynamicSchemeVariant: schemeVariant,
     );
     if (useOledBlack) {
       colorScheme = colorScheme.copyWith(
@@ -251,14 +297,15 @@ class AppTheme {
       useMaterial3: true,
       colorScheme: colorScheme,
       brightness: brightness,
-      // 全局路由过渡：Android 用 FadeForwards（滑动 + 淡入）+ 过渡期间
-      // 背景遮罩（避免透明页面过渡重叠，完成后再露出背景图）。
+      // 壁纸模式共享全局背景，避免转场临时背景交接时闪色。
       // 其余平台（iOS/macOS）保留系统默认 Cupertino 过渡。
       pageTransitionsTheme: PageTransitionsTheme(
         builders: {
           TargetPlatform.android: predictiveBack
               ? const BgSafePredictiveBackBuilder()
               : const _BgSafeFadeForwardsBuilder(),
+          TargetPlatform.windows: const _BgSafeDesktopBuilder(),
+          TargetPlatform.linux: const _BgSafeDesktopBuilder(),
         },
       ),
       // fontFamily 为 null 时，Flutter 会走系统字体链（Android 上是 Roboto +
@@ -420,6 +467,273 @@ class AppTheme {
       dividerTheme: DividerThemeData(
         color: colorScheme.outlineVariant,
         thickness: 1,
+      ),
+      // ===================== MD3E 组件主题（批次 2）=====================
+      //
+      // 目的：把散落在各页面的「组件默认外观」收口到主题层，页面不再各自
+      // 手写 shape/色，全站一致性由一处保证。**只设 shape / color / textStyle
+      // 三类字段，绝不设 minimumSize / padding / constraints / visualDensity**
+      // —— 那些是布局尺寸，各页面有紧凑与 TV 10-foot 两套取值，主题一接管就会
+      // 顶坏既有布局（尤其 TV）。这条是本区块的硬约束。
+      //
+      // 形状语汇对齐 MD3E「形状多样性」：按钮走全圆角（StadiumBorder，M3E
+      // 按钮即胶囊），图标钮走圆角方（AppRadius.md），弹层/菜单走
+      // AppRadius.xl（28），与既有 bottomSheetTheme 的 28 同心。
+      //
+      // 克制项：封面仍为 6dp 圆角矩形（AppRadius.cover，用户明确偏好），
+      // 本区块不碰任何封面相关组件。
+
+      // ── 按钮族（仓内 131 Filled / 140 Text / 20 Outlined / 171 IconButton）──
+      // 形状取 StadiumBorder，与 M3E 按钮规范一致；四族共用同一圆角语汇，
+      // 避免「胶囊按钮旁边站着直角按钮」。
+      filledButtonTheme: const FilledButtonThemeData(
+        style: ButtonStyle(shape: WidgetStatePropertyAll(StadiumBorder())),
+      ),
+      textButtonTheme: const TextButtonThemeData(
+        style: ButtonStyle(shape: WidgetStatePropertyAll(StadiumBorder())),
+      ),
+      outlinedButtonTheme: const OutlinedButtonThemeData(
+        style: ButtonStyle(shape: WidgetStatePropertyAll(StadiumBorder())),
+      ),
+      // 图标钮：正圆（CircleBorder）。不用圆角矩形——顶栏/播放页的图标钮在
+      // 观感上要么是胶囊要么是圆，圆角方会读成「没对齐的小方块」。
+      // 与按钮族的 StadiumBorder 同属圆润语汇，视觉上互相自洽。
+      iconButtonTheme: const IconButtonThemeData(
+        style: ButtonStyle(
+          shape: WidgetStatePropertyAll(CircleBorder()),
+        ),
+      ),
+
+      // ── 弹层族 ──
+      // 对话框：28dp 圆角 + surfaceContainerHigh，与 bottomSheet 的 28 同心。
+      // 不设 titleTextStyle/contentTextStyle：仓内 dialog 各自带文案样式，
+      // 主题强塞会覆盖掉字号偏好（受「显示大小」与自定义字体影响）。
+      dialogTheme: DialogThemeData(
+        backgroundColor: colorScheme.surfaceContainerHigh,
+        surfaceTintColor: colorScheme.surfaceTint,
+        elevation: isLight ? 3 : 6,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.all(Radius.circular(AppRadius.xl)),
+        ),
+        // 遮罩统一压暗：弹层在壁纸/玻璃背景上仍要有明确层级。
+        barrierColor: Colors.black54,
+      ),
+      // 弹出菜单：与对话框同一 28dp 语汇；条目文字显式带 fontFamily，
+      // 否则自定义字体下菜单文字不跟随（与 chipTheme 同一个坑）。
+      popupMenuTheme: PopupMenuThemeData(
+        color: colorScheme.surfaceContainerHigh,
+        surfaceTintColor: colorScheme.surfaceTint,
+        elevation: isLight ? 3 : 6,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.all(Radius.circular(AppRadius.lg)),
+        ),
+        textStyle: _buildTextStyle(
+          colorScheme.onSurface,
+          14,
+          FontWeight.w400,
+          fontFamily: fontFamily,
+        ),
+        labelTextStyle: WidgetStatePropertyAll(
+          _buildTextStyle(
+            colorScheme.onSurfaceVariant,
+            12,
+            FontWeight.w500,
+            fontFamily: fontFamily,
+          ),
+        ),
+      ),
+
+      // ── 选择族 ──
+      // Switch：只给轨道/滑块取色，不设 materialTapTargetSize 与 padding
+      // （那是尺寸，见区块头硬约束）。
+      switchTheme: SwitchThemeData(
+        thumbColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.disabled)) {
+            return colorScheme.onSurface.withValues(alpha: 0.38);
+          }
+          if (states.contains(WidgetState.selected)) {
+            return colorScheme.onPrimary;
+          }
+          return colorScheme.outline;
+        }),
+        trackColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.disabled)) {
+            return colorScheme.surfaceContainerHighest;
+          }
+          if (states.contains(WidgetState.selected)) {
+            return colorScheme.primary;
+          }
+          return colorScheme.surfaceContainerHighest;
+        }),
+        trackOutlineColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) return Colors.transparent;
+          return colorScheme.outline;
+        }),
+      ),
+      checkboxTheme: CheckboxThemeData(
+        fillColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.disabled)) {
+            return colorScheme.onSurface.withValues(alpha: 0.38);
+          }
+          if (states.contains(WidgetState.selected)) {
+            return colorScheme.primary;
+          }
+          return Colors.transparent;
+        }),
+        checkColor: const WidgetStatePropertyAll(Colors.white),
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.all(Radius.circular(AppRadius.xs)),
+        ),
+      ),
+      radioTheme: RadioThemeData(
+        fillColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.disabled)) {
+            return colorScheme.onSurface.withValues(alpha: 0.38);
+          }
+          if (states.contains(WidgetState.selected)) {
+            return colorScheme.primary;
+          }
+          return colorScheme.onSurfaceVariant;
+        }),
+      ),
+      // 分段按钮：MD3E 的形态是「圆角芯片串」，两端大圆角、中间小圆角由
+      // 组件自身处理；这里只给整体形状与取色，不改尺寸。
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: ButtonStyle(
+          shape: const WidgetStatePropertyAll(StadiumBorder()),
+          backgroundColor: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.selected)) {
+              return colorScheme.secondaryContainer;
+            }
+            return colorScheme.surfaceContainerHighest;
+          }),
+          foregroundColor: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.selected)) {
+              return colorScheme.onSecondaryContainer;
+            }
+            return colorScheme.onSurfaceVariant;
+          }),
+        ),
+      ),
+
+      // ── 导航族 ──
+      // TabBar：指示器改胶囊（MD3E 语汇），文字色与字体显式声明。
+      // 只影响未显式传 indicator 的 TabBar —— 播放页标签条与玻璃 TabBar
+      // 都自带 indicator，它们不受影响（验收须重点看这两处）。
+      tabBarTheme: TabBarThemeData(
+        indicatorSize: TabBarIndicatorSize.label,
+        indicatorColor: colorScheme.primary,
+        dividerColor: colorScheme.outlineVariant,
+        labelColor: colorScheme.primary,
+        unselectedLabelColor: colorScheme.onSurfaceVariant,
+        labelStyle: _buildTextStyle(
+          colorScheme.primary,
+          14,
+          FontWeight.w600,
+          fontFamily: fontFamily,
+        ),
+        unselectedLabelStyle: _buildTextStyle(
+          colorScheme.onSurfaceVariant,
+          14,
+          FontWeight.w500,
+          fontFamily: fontFamily,
+        ),
+      ),
+
+      // ── 搜索族 ──
+      // SearchBar：全圆角（M3 SearchBar 规范），填充 surfaceContainerHigh。
+      // 不设 padding/constraints —— 搜索页显式传了自己的高度与内衬，
+      // 主题若设尺寸会与之打架（search_page.dart 的 _buildSearchField）。
+      searchBarTheme: SearchBarThemeData(
+        backgroundColor: WidgetStatePropertyAll(
+          colorScheme.surfaceContainerHigh,
+        ),
+        surfaceTintColor: WidgetStatePropertyAll(colorScheme.surfaceTint),
+        elevation: const WidgetStatePropertyAll(0),
+        shape: const WidgetStatePropertyAll(StadiumBorder()),
+        textStyle: WidgetStatePropertyAll(
+          _buildTextStyle(
+            colorScheme.onSurface,
+            16,
+            FontWeight.w400,
+            fontFamily: fontFamily,
+          ),
+        ),
+        hintStyle: WidgetStatePropertyAll(
+          _buildTextStyle(
+            colorScheme.onSurfaceVariant,
+            16,
+            FontWeight.w400,
+            fontFamily: fontFamily,
+          ),
+        ),
+      ),
+
+      // ── 反馈族 ──
+      // SnackBar：仓内禁用 SnackBar 通知（走原生 Toast），但第三方/系统路径
+      // 仍可能弹，配色对齐主题以免出现「一块反色空条」。
+      snackBarTheme: SnackBarThemeData(
+        backgroundColor: colorScheme.inverseSurface,
+        contentTextStyle: _buildTextStyle(
+          colorScheme.onInverseSurface,
+          14,
+          FontWeight.w400,
+          fontFamily: fontFamily,
+        ),
+        actionTextColor: colorScheme.inversePrimary,
+        behavior: SnackBarBehavior.floating,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.all(Radius.circular(AppRadius.sm)),
+        ),
+      ),
+      tooltipTheme: TooltipThemeData(
+        decoration: BoxDecoration(
+          color: colorScheme.inverseSurface,
+          borderRadius: AppRadius.smAll,
+        ),
+        textStyle: _buildTextStyle(
+          colorScheme.onInverseSurface,
+          12,
+          FontWeight.w400,
+          fontFamily: fontFamily,
+        ),
+        waitDuration: const Duration(milliseconds: 500),
+      ),
+      badgeTheme: BadgeThemeData(
+        backgroundColor: colorScheme.error,
+        textColor: colorScheme.onError,
+        textStyle: _buildTextStyle(
+          colorScheme.onError,
+          11,
+          FontWeight.w600,
+          fontFamily: fontFamily,
+        ),
+      ),
+
+      // ── 低频但补齐即零成本 ──
+      expansionTileTheme: ExpansionTileThemeData(
+        iconColor: colorScheme.primary,
+        collapsedIconColor: colorScheme.onSurfaceVariant,
+        textColor: colorScheme.onSurface,
+        collapsedTextColor: colorScheme.onSurface,
+      ),
+      toggleButtonsTheme: ToggleButtonsThemeData(
+        color: colorScheme.onSurfaceVariant,
+        selectedColor: colorScheme.onSecondaryContainer,
+        fillColor: colorScheme.secondaryContainer,
+        borderRadius: AppRadius.smAll,
+        borderColor: colorScheme.outlineVariant,
+        selectedBorderColor: colorScheme.outline,
+      ),
+      textSelectionTheme: TextSelectionThemeData(
+        cursorColor: colorScheme.primary,
+        selectionColor: colorScheme.primary.withValues(alpha: 0.3),
+        selectionHandleColor: colorScheme.primary,
+      ),
+      bottomAppBarTheme: BottomAppBarThemeData(
+        color: colorScheme.surfaceContainer,
+        surfaceTintColor: colorScheme.surfaceTint,
+        elevation: 0,
       ),
       // 显式把 fontFamily 注入 textTheme：发现页"每日推荐"标题、搜索页"搜索历史"/"热门搜索"标题
       // 都用 Theme.of(context).textTheme.titleLarge/titleMedium，必须显式 apply 才能跟随自定义字体
@@ -673,6 +987,43 @@ class AppTheme {
     );
     // M3E 强调排版：统一提升字重并写入 wght/opsz 字轴。
     // rond 固定 0：不引入圆角字轴，避免改变字形。
-    return emphasized ? M3ETypography.emphasized(base, rond: 0) : base;
+    final TextTheme result =
+        emphasized ? M3ETypography.emphasized(base, rond: 0) : base;
+    return _clampTextThemeWeightToBundled(result, fontFamily);
+  }
+
+  /// Windows 使用内置字体（单档 Medium 500）时，把 TextTheme 里所有高于 500 的
+  /// 字重回落到 500：Skia 对单实例静态字体请求更粗字重时会做假粗体合成
+  /// （机械加粗、边缘发糊、小字号尤其明显）。真实字形渲染更清晰。非 Windows /
+  /// 内置字体未加载 / 自定义字体不受影响（[WindowsDefaultFont.bundledAwareFontWeight]
+  /// 已按平台与加载状态门控）。
+  static TextTheme _clampTextThemeWeightToBundled(
+      TextTheme theme, String? fontFamily) {
+    if (!Platform.isWindows ||
+        fontFamily != WindowsDefaultFont.loadedFamily) {
+      return theme;
+    }
+    // 本文件在 _buildTextTheme 中显式构造了全部 15 个档位，钳制时可安全取非空。
+    final clamp = (TextStyle s) => s.copyWith(
+          fontWeight: WindowsDefaultFont.bundledAwareFontWeight(
+              s.fontWeight ?? FontWeight.w400),
+        );
+    return theme.copyWith(
+      displayLarge: clamp(theme.displayLarge!),
+      displayMedium: clamp(theme.displayMedium!),
+      displaySmall: clamp(theme.displaySmall!),
+      headlineLarge: clamp(theme.headlineLarge!),
+      headlineMedium: clamp(theme.headlineMedium!),
+      headlineSmall: clamp(theme.headlineSmall!),
+      titleLarge: clamp(theme.titleLarge!),
+      titleMedium: clamp(theme.titleMedium!),
+      titleSmall: clamp(theme.titleSmall!),
+      bodyLarge: clamp(theme.bodyLarge!),
+      bodyMedium: clamp(theme.bodyMedium!),
+      bodySmall: clamp(theme.bodySmall!),
+      labelLarge: clamp(theme.labelLarge!),
+      labelMedium: clamp(theme.labelMedium!),
+      labelSmall: clamp(theme.labelSmall!),
+    );
   }
 }

@@ -64,6 +64,9 @@ jobs:
       - name: Flutter pub get
         run: flutter pub get
 
+      - name: Flutter analyze
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
       - name: Download release keystore
         id: keystore
         continue-on-error: true
@@ -99,12 +102,12 @@ jobs:
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
 
-      # 仅构建标准版 Release APK（arm64-v8a, Skia），自动递增 build-number 防止覆盖安装版本冲突
-      - name: Flutter build APK (standard, release, arm64-v8a, Skia)
+      # 仅构建标准版 Release APK（lite flavor, arm64-v8a, Skia），自动递增 build-number 防止覆盖安装版本冲突
+      - name: Flutter build APK (lite, release, arm64-v8a, Skia)
         run: |
           ver="$(grep -m1 '^version:' pubspec.yaml | sed 's/^version:[[:space:]]*//' | cut -d+ -f1)"
-          build_num=$((100 + GITHUB_RUN_NUMBER))
-          flutter build apk --release --flavor standard --split-per-abi --target-platform android-arm64 \
+          build_num=$((120 + GITHUB_RUN_NUMBER))
+          flutter build apk --release --flavor lite --split-per-abi --target-platform android-arm64 \
             --build-name="${ver}" \
             --build-number="${build_num}" \
             --android-project-arg=md3EnableImpeller=false \
@@ -116,7 +119,7 @@ jobs:
           apk_dir="build/app/outputs/flutter-apk"
           ver="$(grep -m1 '^version:' pubspec.yaml | sed 's/^version:[[:space:]]*//' | cut -d+ -f1)"
           echo "VER=${ver}" >> "$GITHUB_ENV"
-          mv "$apk_dir/app-arm64-v8a-standard-release.apk" "$apk_dir/TianLe-${ver}.apk"
+          mv "$apk_dir/app-arm64-v8a-lite-release.apk" "$apk_dir/TianLe-${ver}.apk"
           ls -lh "$apk_dir"/
 
       - name: Upload standard APK (arm64-v8a, Skia)
@@ -127,18 +130,26 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      - name: Create CI Release
+      - name: Create TianLe Release
         if: github.event_name == 'push' ||
           github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ci-${{ github.sha }}
-          name: 天乐 v${{ env.VER }} (${{ github.sha }})
+          tag_name: v${{ env.VER }}-b${{ github.run_number }}
+          name: 天乐 v${{ env.VER }}
           body: |
-            ## 天乐（个人专版）自动构建
+            ## 天乐 v${{ env.VER }}（个人专版）
 
-            - **TianLe-${{ env.VER }}.apk** — 标准版 64位（Android arm64-v8a，Skia 渲染引擎）
+            ### 📥 下载安装
+            - **TianLe-${{ env.VER }}.apk** — 标准版 64位（Android arm64-v8a，Skia 渲染引擎，支持覆盖安装更新）
+
+            ### ✨ 核心亮点
+            - **同步上游最新内核（至 2026-12-05）**：液态玻璃 UI、MD3E 主题、新版高性能歌词引擎、登录后自动签到、ALAC 软解、音频焦点无声与后台划掉停播修复、本地指定文件夹扫描与去重
+            - **天乐专属更新检测**：启动自动检查及「设置 → 关于」手动检测咱们自己仓库的新版并一键下载 APK
+            - **下载体验全面升级**：五档音质选择 + 实时下载进度条（支持后台/取消）+ 可选同时保存同名 `.lrc` 歌词与封面 + 下载完自动刷新本地曲库 + 歌单/专辑一键批量下载
+            - **封面保存**：支持保存 1000px 高清静态封面及动态封面（MP4 视频）至系统相册
           prerelease: false
+          make_latest: true
           generate_release_notes: false
           files: |
             build/app/outputs/flutter-apk/TianLe-${{ env.VER }}.apk

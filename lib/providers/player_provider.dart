@@ -12,11 +12,14 @@ import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/build_flags.dart';
 import '../core/services/audio_offload_service.dart';
+import '../core/services/accompany/accompany_source.dart';
+import '../core/services/accompany_mix.dart';
+import '../core/services/stem_separation_service.dart';
 import '../core/services/audio_service.dart';
 import '../core/services/audio_service_io.dart'
     hide AudioService, createAudioSource;
-import '../core/services/automix/automix_analysis.dart';
 import '../core/services/automix/automix_analysis_store.dart';
 import '../core/services/automix/automix_analyzer.dart';
 import '../core/services/automix/automix_planner.dart';
@@ -26,11 +29,13 @@ import '../core/services/diagnostic_logger.dart';
 import '../core/services/equalizer_service.dart';
 import '../core/services/home_widget_service.dart';
 import '../core/services/lyricon_provider_service.dart';
+import '../core/services/notification_position_gate.dart';
 import '../core/services/listening_grade_service.dart';
 import '../core/services/listen_report_service.dart';
 import '../core/services/listen_stats_record_service.dart';
 import '../core/services/playback_duration_tracker.dart';
 import '../core/services/media_notification_service.dart';
+import '../core/services/windows_audio_output_device_service.dart';
 import '../core/services/play_history_sync_service.dart';
 import '../core/services/wakelock_service.dart';
 import '../core/services/media_store_service.dart';
@@ -56,6 +61,7 @@ import '../data/repositories/history_repository.dart';
 import '../data/repositories/player_state_repository.dart';
 import '../data/repositories/settings_repository.dart';
 import '../data/repositories/song_match_repository.dart';
+import 'song_match_provider.dart';
 import '../main.dart';
 import '../services/kugou_server.dart';
 import 'package:md3music/widgets/apple_lyrics/models/lyric_line.dart';
@@ -323,7 +329,9 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
         _isPlaying = false;
         _isResolvingUrl = false;
         _playbackNotReady = error is AudioSourceLoadDeadlineExceeded;
-        _resolveError = '播放失败，请重试';
+        // 网络类失败交自愈会话（自动重试 / 耗尽后 toast）；
+        // 本地文件缺失等确定性问题维持常驻错误条。
+        _failResolution(song, '播放失败，请重试');
         notifyListeners();
         try {
           _updateNotification();
@@ -359,7 +367,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     );
   }
 
-  // 播放源开始/停止时的旁路回调。公开构建不注入，均为空操作。
+  // 播放源开始/停止时的旁路回调。默认不注入，均为空操作。
   static Future<String?> Function(String hash, String quality)?
   resolveLocalAudioPath;
   static Future<String?> Function(String hash)? resolveLocalArtworkPath;
@@ -385,9 +393,22 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
   /// [_stallRecoveryPosition] 优先取本值兜底。
   Duration _lastSeekTarget = Duration.zero;
   String? _lastSeekTargetSongId;
+
+  /// 装载窗口内被 seek 覆盖的落点（含歌曲 id）。
+  ///
+  /// fork 的 just_audio 在 `ProcessingState.loading` 分支会**静默丢弃** seek，
+  /// 丢弃前还会清掉在途装载的 initialPosition（见铁律 18）。这里先把落点记账，
+  /// 装载成功后由 [_setUrlAndPlay] 补一次平台 seek，不依赖 initialPosition 存活。
+  Duration? _pendingSeek;
+  String? _pendingSeekSongId;
   Duration? _duration;
   List<Song> _playlist = [];
   List<Song> _originalPlaylist = [];
+  // 当前队列的来源歌单 id（globalCollectionId ?? id 口径）：仅内存、不持久化。
+  // 「以歌单为单位整单播放」的入口（playPlaylist / playOnlinePlaylist /
+  // playCloudPlaylist）显式传入时标记；单曲、搜索、FM 等其余队列替换一律
+  // 置 null（无来源）。歌单内切歌/上一首/下一首/随机、暂停均不变更本标记。
+  String? _playingSourcePlaylistId;
   int _currentIndex = -1;
   AppLoopMode _loopMode = AppLoopMode.off;
   bool _shuffleEnabled = false;
@@ -402,6 +423,17 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
   bool _isAppBackgrounded = false;
   // 后台失败恢复使用有限退避预算，耗尽后等待前台/用户/网络状态改变。
   Timer? _retryFailedTimer;
+  // —— 网络类失败的自愈会话 ——
+  // 「有网但 API 不通」或断网导致的解析失败不再向 UI 投放红色错误条：
+  // 会话内按短退避自动重试（或等网络恢复事件续播），预算耗尽只 toast 一次，
+  // 不留需要用户点击的重试控件。确定性失败（鉴权/付费章节）不进会话。
+  /// 处于自愈会话的歌曲 id；会话期间 UI 隐藏常驻错误条。
+  String? _networkRecoverySongId;
+  /// 本会话是否已 toast 过「网络失败」，防止重复提示刷屏。
+  bool _networkFailureToasted = false;
+  /// 自动恢复任务是否在途。用于区分「用户触发的失败」与「自动重试链内的
+  /// 失败」：只有前者重新起 kick，避免自动链自我放大成风暴。
+  bool _autoRecoveryActive = false;
   AudioQuality _audioQuality = AudioQuality.standard;
   // 音质降级提示开关（设置→播放→音质降级提示）。默认关闭。
   bool _showQualityDowngradeToast = false;
@@ -701,6 +733,85 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
   /// 不该让整页 `Consumer<PlayerProvider>` 跟着重建。
   final ValueNotifier<bool> crossfadeActiveNotifier = ValueNotifier<bool>(false);
 
+  /// 伴唱模式（伴奏轨与原曲并行播放）是否已开启。
+  ///
+  /// 伴唱是**本地会话行为**：不进通知栏、不进媒体卡片、不上报「一起听」房间，
+  /// 只在本机多播一路伴奏并把原曲音量按比例折减。因此用独立 [ValueNotifier]
+  /// 而不并入 notifyListeners —— 开关伴唱不该让整页 `Consumer<PlayerProvider>`
+  /// 重建。
+  ///
+  /// 播放页把它并入进度条的 Listenable，据此在时间行中央显示「伴唱中」胶囊
+  /// （见 `widgets/playback_hint_pills.dart`）。
+  final ValueNotifier<bool> accompanyActiveNotifier = ValueNotifier<bool>(
+    false,
+  );
+
+  /// 伴唱加载阶段（匹配伴奏 + 解析地址 + 装载音频轨）。
+  ///
+  /// 与 [accompanyActiveNotifier] 分开：`active` 表示「伴奏已出声」，
+  /// 这里是「正在准备」。播放页据此在进度条时间行显示「伴唱加载中」，
+  /// 加载失败或完成后恢复。
+  final ValueNotifier<bool> accompanyLoadingNotifier = ValueNotifier<bool>(
+    false,
+  );
+
+  /// 伴唱混音比例（伴奏占比）。
+  /// 在线伴唱状态。
+  ///
+  /// null = 在线伴唱未开启。开启后恒为 [AccompanyMix.accompanyOnly]（纯伴奏、
+  /// 原曲静音）。**不再有比例调节**：两路独立解码的物理延迟差无法用媒体位置
+  /// 消除，比例小于 1 就必然错位（详见 [AccompanyMix]）。
+  AccompanyMix? _accompanyMix;
+
+  /// 端侧分离伴唱是否已开启。
+  ///
+  /// 与 [_accompanyMix] 互斥。分开存是因为端侧模式**不能折减原曲音量**
+  /// （它就是那条唯一的输出），而在线模式的 `originalVolumeScale` 是 0。
+  bool _accompanyStem = false;
+
+  /// 端侧分离当前的比例（**只有端侧才有意义**，在线恒为纯伴奏）。
+  ///
+  /// 为什么只有端侧可调：端侧只有一条输出管线，混音在 AudioProcessor 里做，
+  /// 不存在「两路各自 AudioTrack 排队深度不同」的延迟差，调比例不会错位。
+  /// 在线伴奏是两条独立解码管线，比例 < 1 必然错位，故固定纯伴奏。
+  double _stemMix = 1.0;
+
+  /// 端侧分离的比例（0 = 纯原音，1 = 纯伴奏）。
+  double get stemMix => _stemMix;
+
+  /// 伴唱模式是否已开启（在线伴奏轨 或 端侧分离）。
+  bool get accompanyActive => _accompanyMix != null || _accompanyStem;
+
+  /// 端侧分离是否正在作为当前伴奏来源。
+  bool get accompanyOnDevice => _accompanyStem;
+
+  /// 当前是否允许调节比例（仅端侧；在线恒为纯伴奏、无比例可调）。
+  bool get accompanyMixAdjustable => _accompanyStem;
+
+  /// 设置端侧分离的比例（0 = 纯原音，1 = 纯伴奏）。
+  ///
+  /// 未开启端侧分离时只记录待生效值，下次开启时使用（与音量胶囊的既有口径
+  /// 一致：拖动时先改本地、松手才落到播放器不会打断手势）。
+  Future<void> setStemMix(double mix) async {
+    final clamped = mix.clamp(0.0, 1.0);
+    if ((_stemMix - clamped).abs() < 1e-9) return;
+    _stemMix = clamped;
+    if (_accompanyStem) {
+      await _audioService?.setStemMix(clamped);
+    }
+    if (_isDisposed) return;
+    notifyListeners();
+  }
+
+  /// 伴唱混音比例（在线伴奏未开启时为 null）。
+  AccompanyMix? get accompanyMix => _accompanyMix;
+
+  /// 伴唱会话对应的歌曲 id（伴奏是按歌匹配的，换歌即失效）。
+  String? _accompanySongId;
+
+  /// 伴唱开关是否正在处理中（防止连点重复拉取）。
+  bool _accompanyBusy = false;
+
   /// 换源装载期间的「位置回退闸门」（见 [_updatePosition]、[PositionRewindGate]）。
   final PositionRewindGate _positionRewindGate = PositionRewindGate();
 
@@ -710,9 +821,23 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
   bool _autoRecoveryBlockedByPlatformError = false;
   _PlaybackRequestCancellationSource? _lastRequestCancellationSource;
 
+  /// 上一次源装载是否在途时被暂停/拖条抢占而作废。
+  ///
+  /// 只有「装载真的被打断」才置位：源已就绪时的普通暂停不置位，否则每次
+  /// 暂停再播放都会白白重载一遍源（冷启动恢复的定位会因此回到 0）。
+  bool _sourceLoadCanceled = false;
+
+  /// 源装载是否仍在途（本次请求已下发、尚未拿到装载结果）。
+  bool get _sourceLoadInFlight =>
+      _diagnosticPlaybackRequest != null && _completionReadyRequest == null;
+
   final Duration _audioSourceLoadTimeout;
   final Duration _playbackDiagnosticSampleInterval;
   final bool _isAndroidPlatform;
+
+  /// 是否运行在 Windows（completed 误报防护的分流开关，见
+  /// [_inSpuriousCompletedGuardForEvent] / [_positionFallbackLoadGuardActive]）。
+  final bool _isWindowsPlatform;
 
   int _issuePlaybackRequest() {
     if (_isDisposed) return -1;
@@ -720,6 +845,8 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     _lastNonZeroPositionSongId = null;
     // 新的显式播放意图（包括用户手动重试）重新允许本次会话自动恢复。
     _lastRequestCancellationSource = null;
+    // 新的播放意图接管后，「上次装载被取消」不再影响后续的恢复判定。
+    _sourceLoadCanceled = false;
     _autoRecoveryBlockedByPlatformError = false;
     _seekPlaybackIntentGeneration++;
     // 新请求接管播放器时，旧的换源请求留下的位置回退闸门也必须立即失效。
@@ -744,6 +871,9 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     required _PlaybackRequestCancellationSource source,
   }) {
     _lastRequestCancellationSource = source;
+    // 源仍在装载：记下「装载被打断」。旧装载即使迟到完成也不再属于当前请求，
+    // resume() 必须重载（见 player_provider_request_race_test 的既有语义）。
+    if (_sourceLoadInFlight) _sourceLoadCanceled = true;
     _seekPlaybackIntentGeneration++;
     final request = _diagnosticPlaybackRequest;
     if (request != null) {
@@ -894,6 +1024,20 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       _shuffleEnabled ? 3 : (_loopMode == AppLoopMode.one ? 2 : 1);
   Duration? get duration => _duration;
   List<Song> get playlist => _playlist;
+
+  /// 当前队列的来源歌单 id（持久化单键 player_playing_source；
+  /// 详见 [_playingSourcePlaylistId]）。收藏页歌单封面 overlay 据此判断
+  /// 「队列来源 = 该歌单」，冷启动随队列一并恢复。
+  String? get playingSourcePlaylistId => _playingSourcePlaylistId;
+
+  /// 来源歌单标记唯一收口：赋值 + fire-and-forget 落盘（用户操作级低频，
+  /// 不 await 队列替换链路，与 [_savePlaylistIfChanged] 的开关守卫同口径）。
+  /// [persist] 为 false 供冷启动恢复直接回填（读回即写回无意义）。
+  void _setPlayingSource(String? id, {bool persist = true}) {
+    _playingSourcePlaylistId = id;
+    if (!persist || !_restoreMemoryEnabled) return;
+    _observeStateWrite(_stateRepo.savePlayingSource(id), 'playing_source');
+  }
   int get currentIndex => _currentIndex;
   AppLoopMode get loopMode => _loopMode;
   bool get shuffleEnabled => _shuffleEnabled;
@@ -917,7 +1061,15 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
   double get speed => _speed;
   bool get isResolvingUrl => _isResolvingUrl;
   String? get resolveError => _resolveError;
-  String? get resolveErrorForDisplay => safePlaybackErrorMessage(_resolveError);
+  String? get resolveErrorForDisplay {
+    // 网络类失败已进入自愈会话：不投放常驻错误条（自动重试 / 等待网络恢复），
+    // 预算耗尽也只 toast（见 [_failResolution]），不留需要点击的重试控件。
+    if (_networkRecoverySongId != null &&
+        _networkRecoverySongId == _currentSong?.id) {
+      return null;
+    }
+    return safePlaybackErrorMessage(_resolveError);
+  }
   bool get isManualRetryInFlight => _manualRetryRequest != null;
 
   /// 实际音质低于用户设置时提示一次。
@@ -936,6 +1088,84 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
   String _resolveErrorText(Song? song) {
     if (song?.isLongAudio ?? false) return '该章节为 听书VIP单独付费内容';
     return '无法获取播放链接';
+  }
+
+  /// 清空解析失败态（含网络自愈会话）——新一轮播放/切歌开始时调用。
+  void _clearResolveError() {
+    _resolveError = null;
+    _networkRecoverySongId = null;
+    _networkFailureToasted = false;
+  }
+
+  /// 作废进行中的网络自愈会话（确定性失败接管 / 用户换上下文）。
+  void _clearNetworkRecoverySession() {
+    _networkRecoverySongId = null;
+    _networkFailureToasted = false;
+  }
+
+  /// 登记当前歌曲的解析/装载失败。
+  ///
+  /// 网络/API 类失败（在在线/云盘歌曲上的瞬时解析失败、或完全断网）不再投放
+  /// 红色错误条，改由 [_engageNetworkRecovery] 的自愈会话接管：前台按短退避
+  /// 自动重试、断网等「恢复」事件自动续播，预算耗尽也只 toast 一次——绝不
+  /// 留一个需要用户点击的重试控件。返回 true 表示已进入（或仍在）自愈会话，
+  /// 调用方据此跳过「歌曲无法播放」弹窗与自动跳下一首。确定性失败（鉴权 /
+  /// 付费章节）照旧投放常驻错误条，作废残留会话后返回 false。
+  ///
+  /// [stayOnFailure] 为 false 时表示调用方（next/previous 走路链）即将切到
+  /// 下一首：不登记会话，避免给即将被放弃的歌曲起自愈。
+  bool _failResolution(
+    Song? song,
+    String message, {
+    bool stayOnFailure = true,
+  }) {
+    _resolveError = message;
+    if (kIsWeb || song == null || !(song.isOnline || song.isCloud)) {
+      return false;
+    }
+    final kind = classifyPlaybackRecoveryFailure(
+      hasFailure: true,
+      userCanceled:
+          _lastRequestCancellationSource ==
+          _PlaybackRequestCancellationSource.userPause,
+      authenticationRequired: !KugouApiClient().isLoggedIn,
+      paidContent: song.isLongAudio,
+      networkAvailable: _lastHasNetwork,
+    );
+    final isNetworkKind = kind == PlaybackRecoveryFailureKind.transientResolution ||
+        kind == PlaybackRecoveryFailureKind.networkUnavailable;
+    if (!isNetworkKind) {
+      _clearNetworkRecoverySession();
+      return false;
+    }
+    if (!stayOnFailure) return false;
+    _engageNetworkRecovery(song);
+    return true;
+  }
+
+  /// 登记并驱动一次网络自愈会话。
+  ///
+  /// 完全断网：立即重试没有意义，等「断网→恢复」事件自动续播，只 toast 一次；
+  /// 有网但 API 不通：重置预算并按短退避链自动重试；自动重试已在途时不再叠
+  /// kick，避免请求风暴（与诊断日志中的密集重试同源问题）。
+  void _engageNetworkRecovery(Song song) {
+    _networkRecoverySongId = song.id;
+    if (!_lastHasNetwork) {
+      if (!_networkFailureToasted && !_isDisposed) {
+        _networkFailureToasted = true;
+        showToast(
+          safePlaybackErrorMessage('播放失败，请检查网络') ?? '播放失败，请检查网络',
+          long: true,
+        );
+      }
+      return;
+    }
+    if (_autoRecoveryActive) return;
+    _networkFailureToasted = false;
+    _failedRecoveryBudget.reset(song.id);
+    _retryFailedTimer?.cancel();
+    _retryFailedTimer = null;
+    unawaited(_retryFailedPlayback());
   }
 
   AudioQuality get audioQuality => _audioQuality;
@@ -990,6 +1220,12 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     final song = _currentSong;
     if (song == null) return unknownQualityLabel;
     if (!song.isOnline) {
+      // 本地 m4a 按容器名如实展示：不因码率推断出的 320/128 档位
+      // 显示「高音质/标准音质」。其余格式保持原判定不变。
+      if (AudioFormatUtils.codecLabelFromPath(song.url, song.localPath) ==
+          'M4A') {
+        return 'M4A 音质';
+      }
       final quality = song.quality;
       switch (quality) {
         case '128':
@@ -1054,7 +1290,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
   // 未登录时尝试播放需联网歌曲,通知 UI 弹窗
   void Function()? onLoginRequired;
 
-  /// 「一起听」房主播放守卫：由私有装配层注入（公开构建不注册）。
+  /// 「一起听」房主播放守卫：由宿主装配层注入（默认不注册）。
   ///
   /// 房主在房间里是播放权威且每次起播都会上报服务端，本地起播绕不过去——
   /// 房间歌单外的曲目（典型为本地音乐）若照播，服务端会收到一个不存在的
@@ -1088,7 +1324,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
   /// 否则房主会把 `progress=0` 上报给房间，成员被拉到开头。
   void Function(int positionMs)? onSeekedByUser;
 
-  // —— 一起听会话委托（由私有装配层注入，公开构建不注册）——
+  // —— 一起听会话委托（由宿主装配层注入，默认不注册）——
 
   /// 听众在房间内自然播完：只暂停本机等待房主切歌（对齐 EchoMusic
   /// autoNextSuppressed）。返回 true 表示已接管，completed 分支不再连播。
@@ -1122,7 +1358,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
   /// 未注入（测试 / 未接线）时到点保持原有的仅暂停行为。
   Future<void> Function()? onSleepTimerExit;
 
-  // —— 一起听听众起播确认（由私有装配层注入，公开构建不注册）——
+  // —— 一起听听众起播确认（由宿主装配层注入，默认不注册）——
 
   /// 听众起播前是否需要弹「脱离房间播放 / 申请点歌」确认窗（同步判定）。
   ///
@@ -1231,7 +1467,10 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       seekTo: position > Duration.zero ? position : null,
       playbackRequest: playbackRequest,
     );
-    if (!result.succeeded) _resolveError = _resolveErrorText(_currentSong);
+    if (!result.succeeded) {
+      // 退房恢复失败与常规起播同口径：网络类转自愈会话。
+      _failResolution(_currentSong, _resolveErrorText(_currentSong));
+    }
     notifyListeners();
   }
 
@@ -1260,12 +1499,30 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     PlaybackRecoveryBudget? failedRecoveryBudget,
     PlayerStateRepository? stateRepository,
     @visibleForTesting bool? isAndroidForTest,
+    @visibleForTesting bool? isWindowsForTest,
   }) : _audioSourceLoadTimeout = audioSourceLoadTimeout,
        _playbackDiagnosticSampleInterval =
            playbackDiagnosticSampleInterval ?? const Duration(seconds: 10),
        _stateRepo = stateRepository ?? PlayerStateRepository(),
-       _failedRecoveryBudget = failedRecoveryBudget ?? PlaybackRecoveryBudget(),
-       _isAndroidPlatform = isAndroidForTest ?? Platform.isAndroid {
+       // 未注入（生产）时使用「后台长退避 + 前台秒级快速退避」双档预算；
+       // 测试注入自定义预算时前台档回退为其 backoff，行为不变。
+       _failedRecoveryBudget = failedRecoveryBudget ??
+           PlaybackRecoveryBudget(
+             maxAttempts: 4,
+             backoff: const [
+               Duration(seconds: 30),
+               Duration(seconds: 60),
+               Duration(seconds: 120),
+             ],
+             foregroundBackoff: const [
+               Duration(seconds: 1),
+               Duration(seconds: 2),
+               Duration(seconds: 4),
+               Duration(seconds: 8),
+             ],
+           ),
+       _isAndroidPlatform = isAndroidForTest ?? Platform.isAndroid,
+       _isWindowsPlatform = isWindowsForTest ?? Platform.isWindows {
     WidgetsBinding.instance.addObserver(this);
     _initAudioService();
     // 监听自身变化检测切歌 → 推送 Lyricon（仅 enabled 时实际推送）
@@ -1419,6 +1676,17 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
           orElse: () => AppLoopMode.off,
         ));
       };
+      // Windows SMTC 随机按钮（ISystemMediaTransportControls2）：系统把目标态
+      // 算好后回传，这里直接设定而非自行取反。
+      MediaNotificationService.onSetShuffle = (enabled) {
+        if (_isDisposed) return;
+        setShuffle(enabled);
+      };
+      // Windows SMTC 倍速按钮：setSpeed 内部自己夹到 0.25~4.0。
+      MediaNotificationService.onSetPlaybackSpeed = (rate) {
+        if (_isDisposed) return;
+        setSpeed(rate);
+      };
       // 概念版 4×1 小组件的播放模式键：与播放页底部模式按钮同一条 cyclePlayMode。
       // 装在这里而不是 DesktopLyricService——那里的 _player 是惰性绑定，未开桌面
       // 歌词时为 null，模式键会静默失效。
@@ -1432,6 +1700,10 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       _audioInitialized = true;
       await _audioService.init();
       _ensureNotDisposed();
+      if (Platform.isWindows) {
+        await WindowsAudioOutputDeviceService.restore();
+        _ensureNotDisposed();
+      }
       _initStreams();
       // USB 独占关闭后自动恢复 delegate 输出：旧 usb HAL 输出流被独占 force
       // disconnect 杀死，只有重建 AudioTrack（复刻"暂停→重播"）才能重新出声。
@@ -1458,6 +1730,12 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       _ensureNotDisposed();
       await OutputModeCoordinator.instance.init();
       _ensureNotDisposed();
+      // 端侧分离：后台探测模型可用性（不阻塞启动；模型缺失时 available=false，
+      // 设置页的「端侧分离」项随之置灰）。失败静默，不影响启动。
+      // lite 包无此能力（kStemSeparationAvailable=false），整行被 const 折叠。
+      if (kStemSeparationAvailable) {
+        unawaited(StemSeparationService.instance.init());
+      }
       // 硬件解码播放（offload）：注入冲突判定器（任一条命中即让路），并恢复
       // 持久化开关。条件器全部是同步闭包，服务只在 refresh 时拉取，避免把
       // provider 状态变化逐条推给服务。
@@ -1471,6 +1749,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
             (() => _audioService?.volumeNormalizationEnabled ?? false)
         ..spectrumCapturing =
             (() => SpectrumService.instance.isNativeCaptureActive)
+        ..stemSeparationActive = (() => _accompanyStem)
         ..usbOrDirectPcmActive =
             (() =>
                 UsbAudioService.instance.lastStatus['enabled'] == true ||
@@ -1636,15 +1915,34 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     if (song == null ||
         !song.isOnline ||
         failureKind != PlaybackRecoveryFailureKind.transientResolution) {
+      // 鉴权/付费等确定性失败若中途接管，必须作废自愈会话，让错误条重新可见
+      //（断网不在此列：会话继续等待网络恢复事件，UI 保持静默）。
+      if (failureKind == PlaybackRecoveryFailureKind.authenticationRequired ||
+          failureKind == PlaybackRecoveryFailureKind.paidContent) {
+        _clearNetworkRecoverySession();
+      }
       _stopRetryFailedTimer();
       return;
     }
     if (!_failedRecoveryBudget.tryConsume(song.id)) {
+      // 前台自愈预算耗尽：不再自动重试，也不再投放常驻错误条——只 toast
+      // 一次；用户再次点播或网络恢复事件会开启新的恢复窗口。
+      if (!_isAppBackgrounded &&
+          _networkRecoverySongId == song.id &&
+          !_networkFailureToasted) {
+        _networkFailureToasted = true;
+        showToast(
+          safePlaybackErrorMessage('播放失败，请检查网络') ?? '播放失败，请检查网络',
+          long: true,
+        );
+      }
       _stopRetryFailedTimer();
       return;
     }
     final token = _retryFailedFlight.tryStart();
     if (token == null) return;
+    // 标记自动重试在途：期间到来的用户触发失败不再叠 kick（见 _failResolution）。
+    _autoRecoveryActive = true;
     try {
       // 失败重试时使旧在线URL失效，强制走完整解析链路重新拿地址。
       // 否则当前Song仍带有旧URL，解析器会直接重播同一个已失效资源。
@@ -1668,10 +1966,11 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       if (result.succeeded) {
         _failedPlaybackPosition = null;
         _failedRecoveryBudget.reset(song.id);
-        _resolveError = null;
+        _clearResolveError();
         _stopRetryFailedTimer();
         notifyListeners();
-      } else if (_isAppBackgrounded) {
+      } else {
+        // 前台/后台失败都排下一次退避重试（前台秒级、后台分钟级）。
         _scheduleNextFailedRetry(song.id);
       }
     } catch (error) {
@@ -1684,12 +1983,14 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
           song: song,
           outcome: 'exception',
           error: error,
-          retryable: _isAppBackgrounded,
+          retryable: true,
         );
-        _resolveError ??= '播放恢复失败，请稍后重试';
-        if (_isAppBackgrounded) _scheduleNextFailedRetry(song.id);
+        // 前台自动链内的异常也接管为静默自愈（不再弹「请稍后重试」常驻条）。
+        _failResolution(_currentSong, '播放恢复失败，请稍后重试');
+        _scheduleNextFailedRetry(song.id);
       }
     } finally {
+      _autoRecoveryActive = false;
       _retryFailedFlight.releaseIfOwned(token);
     }
   }
@@ -1701,14 +2002,15 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     _scheduleNextFailedRetry(_currentSong?.id);
   }
 
+  /// 排下一次失败重试：前台按秒级快速退避（网络抖动尽快自愈且全程静默），
+  /// 后台保持分钟级长退避。预算耗尽返回 null，链自然停止。
   void _scheduleNextFailedRetry(String? songId) {
-    if (!_isAppBackgrounded ||
-        _resolveError == null ||
+    if (_resolveError == null ||
         songId == null ||
         _retryFailedTimer != null) {
       return;
     }
-    final delay = _failedRecoveryBudget.nextDelay;
+    final delay = _failedRecoveryBudget.nextDelay(background: _isAppBackgrounded);
     if (delay == null) return;
     final sequence = _retryFailedFlight.sequence;
     _retryFailedTimer = Timer(delay, () {
@@ -2003,6 +2305,11 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
         orElse: () => AppLoopMode.off,
       );
       _shuffleEnabled = state.shuffleEnabled;
+      // 恢复队列来源歌单标记：与队列持久化同刻写入、此处一并读回，收藏页
+      // 封面的播放/暂停态在杀后台重开后立即可用。恢复在 _initAudioService
+      // 异步链内完成，恢复前封面短暂无叠加属可接受（该时段队列尚未恢复，
+      // 显示空闲语义正确）。persist:false——读回即写回无意义。
+      _setPlayingSource(await _stateRepo.readPlayingSource(), persist: false);
       // 以恢复出来的进度作为初始发布值（不再"先置零"）。
       // 置零会让歌词视图/进度条在源装载完成前看到 0：歌词把行号判成第一行并
       // 用掉"首次定位瞬移"，等下面 seek 到真实位置后再从开头长距离滚回当前行
@@ -2195,10 +2502,11 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
 
         // 位置兜底：播放中 position >= duration 且 processingState 非 completed
         // 时主动触发切歌，防止 completed 事件丢失导致永不切歌（Media3 偶发）。
-        // 同样受 Windows 误报防护窗口约束：setUrl 加载新源后 3s 内不兜底切歌。
-        final insideLoadGuard =
-            DateTime.now().difference(_lastUrlLoadStarted) <
-            _urlLoadGuardWindow;
+        // 换源装载后的防护窗按平台分流（Windows 长窗 / Android 短窗，成因见
+        // [_inSpuriousCompletedGuardForEvent] 处注释）：Android 的 completed
+        // **事件**本身不受时间窗拦截，故本窗口只决定兜底路径要不要让位，不会
+        // 再出现两条检测路径同时失效的死区。
+        final bool insideLoadGuard = _positionFallbackLoadGuardActive();
         final duration = _duration ?? Duration.zero;
         if (_isPlaying &&
             !insideLoadGuard &&
@@ -2292,8 +2600,20 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       }, onError: (e) {});
 
       _durationSubscription = _audioService.durationStream.listen((duration) {
+        final changed = duration != _duration;
         _duration = duration;
         notifyListeners();
+        // 时长回填必须补推一次通知：切歌瞬间 durationStream 还没给出新值，
+        // _pushNotification 带着上一首（或 0）的时长进原生，Windows SMTC 的
+        // UpdateTimelineProperties 在 duration<=0 时整段跳过 → EndTime 停在
+        // 上一首。第三方任务栏歌词工具（TaskbarLyrics / AF Media Bar）正是
+        // 从 EndTime 取曲长做歌词候选打分与进度换算的，拿到错的时长就取不到词。
+        // 这里只在真正变化时补推，避免 durationStream 重复发同值造成通道洪泛。
+        if (changed) {
+          try {
+            _updateNotification();
+          } catch (_) {}
+        }
       }, onError: (e) {});
 
       _playingSubscription = _audioService.playingStream.listen((isPlaying) {
@@ -2403,7 +2723,14 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
           _completionReadyRequest = null;
           _isResolvingUrl = false;
           _isPlaying = false;
-          _resolveError = '播放失败，请重试';
+          // 带 HTTP 状态的上游失败（签名过期/限流/5xx）属于「网络连接在、API/CDN
+          // 不通」：交自愈会话（前台短退避自动重解析，预算耗尽只 toast 一次）。
+          // 无状态的解码器/容器错误重解析同样无效，维持常驻错误条供用户感知。
+          if (autoRetryPlatformError && e.httpStatusCode != null) {
+            _failResolution(song, '播放失败，请重试');
+          } else {
+            _resolveError = '播放失败，请重试';
+          }
           try {
             _updateNotification();
           } catch (_) {}
@@ -2459,12 +2786,18 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
           if (playerState.processingState ==
               just_audio.ProcessingState.completed) {
             final request = _diagnosticPlaybackRequest;
-            if (request == null ||
-                !_isPlaybackRequestCurrent(request) ||
-                _completionReadyRequest != request ||
-                _handledCompletedRequest == request ||
-                _audioService?.processingState !=
-                    just_audio.ProcessingState.completed) {
+            final ignoredReason = _playbackCompletionIgnoreReason(request);
+            if (ignoredReason != null) {
+              _logPlaybackEvent(
+                'completion.ignored',
+                request: request,
+                song: _currentSong,
+                outcome: ignoredReason,
+                details: <String, Object?>{
+                  'positionMs': position.inMilliseconds,
+                  'durationMs': _duration?.inMilliseconds,
+                },
+              );
               return;
             }
             // 取证：切源/起播瞬间旧源的 ENDED 会被观测成 completed，若照常走
@@ -2524,8 +2857,17 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
             details: <String, Object?>{'speed': speed},
           );
         }
+        final changed = speed != _speed;
         _speed = speed;
         notifyListeners();
+        // 倍速变化必须同步到 SMTC：Windows 侧发布的是 PlaybackRate，
+        // 第三方任务栏歌词工具按它外推时间轴。不推的话它们一直按 1.0x 算，
+        // 1.25x/1.5x 播放时歌词会越拖越远。同样只在真正变化时推。
+        if (changed) {
+          try {
+            _updateNotification();
+          } catch (_) {}
+        }
       }, onError: (e) {});
 
       // 交叉淡化状态：播放页「音频过渡中」胶囊的唯一数据源。
@@ -2591,15 +2933,62 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     return request != null && _isPlaybackRequestCurrent(request);
   }
 
-  // —— Windows 误报 completed 防护 ——
-  // just_audio_windows（WinRT MediaPlayer）在 setUrl() 加载新源时，旧源
-  // 会异步触发一次 completed 事件（或 processingState 短暂变 completed），
-  // 导致 _handlePlaybackCompleted / position 兜底被误触发 → 自动 next() 跳到
-  // 下一首。Android(Media3) 无此行为。播放列表点歌"总切到下一首"即由此引起。
-  // 方案：每次开始加载新源时记录时间戳；completed 兜底切歌若发生在
-  // [guard 窗口]内则判定为误报并忽略。真实播完一首歌必然远超该窗口。
+  // —— completed 误报防护（按平台分流，见 [_inSpuriousCompletedGuardForEvent]）——
+  // just_audio_windows（WinRT MediaPlayer）在 setUrl() 加载新源时，旧源会异步
+  // 补发一次 completed（或处理态短暂变 completed），若不拦就会自动 next() 跳到
+  // 下一首 —— 原修复针对的正是「播放列表点歌总切到下一首」。
+  // Android(Media3) 无此行为：长窗对它没有防护收益，反而把「重载后短时间内
+  // 真实播完」（曲尾附近恢复播放 / CDN 看门狗换源续播）的合法曲尾一并吞掉。
+  // 更糟的是 completed **事件**与位置**兜底**两条检测路径共用本时间戳，被吞后
+  // 两者同时失效：平台停在 completed、位置冻结在 duration，再无任何自愈，
+  // 即偶发「播完当前歌曲不自动续播」的死区。方案：Windows 沿用长窗；
+  // Android 事件路径完全不受时间窗拦截（request 代次 + completionReady 闸门
+  // 已能精确拒收过期事件），兜底路径只留短窗防「刚换源、旧时长残留」瞬态。
   static const Duration _urlLoadGuardWindow = Duration(milliseconds: 3000);
+
+  /// Android 的误报防护短窗（毫秒级）：远小于 [_urlLoadGuardWindow]，只覆盖
+  /// 「刚换源、旧时长残留」的兜底误切。由 Android 事件路径零窗口兜底，短窗
+  /// 不会重新制造「播完不切歌」的死区（两条检测路径至少一路始终可用）。
+  static const Duration _androidCompletedGuardWindow = Duration(milliseconds: 1000);
+
   DateTime _lastUrlLoadStarted = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// completed **事件**路径的误报判定：仅 Windows 有防护期。
+  ///
+  /// WinRT 在 setUrl() 加载新源时会异步补发旧源的 completed，落在 [_urlLoadGuardWindow]
+  /// 内即判误报并忽略。Android(Media3) 不补发此类事件，绝不能在这里加时间窗——
+  /// 合法的曲尾 completed 会被吞掉，而位置兜底（见 [_positionFallbackLoadGuardActive]）
+  /// 同时被挡在窗外，形成无自愈死区。
+  bool _inSpuriousCompletedGuardForEvent() =>
+      _isWindowsPlatform &&
+      DateTime.now().difference(_lastUrlLoadStarted) < _urlLoadGuardWindow;
+
+  /// 位置**兜底**路径的防护期判定：按平台取不同窗口。
+  ///
+  /// Windows 保持 [_urlLoadGuardWindow] 长窗；Android 只留
+  /// [_androidCompletedGuardWindow] 短窗——兜底是 completed 事件丢失时唯一
+  /// 的检测路径（fork 注释所称的「Media3 偶发」），必须给它留活路，否则 R1
+  /// 的「曲尾重载后自然播完」场景连兜底也进不来。窗口按平台参数化后，事件
+  /// 路径在 Android 上已完全放开，两路不会同时失效。
+  bool _positionFallbackLoadGuardActive() =>
+      DateTime.now().difference(_lastUrlLoadStarted) <
+      (_isWindowsPlatform
+          ? _urlLoadGuardWindow
+          : _androidCompletedGuardWindow);
+
+  /// completed 事件被丢弃的原因，供诊断日志定位（Issue #190）。
+  ///
+  /// 返回 `null` 表示当前请求可以进入正常播完处理。
+  String? _playbackCompletionIgnoreReason(int? request) {
+    if (request == null) return 'no_request';
+    if (!_isPlaybackRequestCurrent(request)) return 'stale_request';
+    if (_completionReadyRequest != request) return 'not_completion_ready';
+    if (_handledCompletedRequest == request) return 'already_handled';
+    if (_audioService?.processingState != just_audio.ProcessingState.completed) {
+      return 'platform_not_completed';
+    }
+    return null;
+  }
 
   Future<void> _handlePlaybackCompleted() async {
     if (_isDisposed) return;
@@ -2619,10 +3008,12 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       print('[Crossfade] 忽略 completed：淡化进行中');
       return;
     }
-    // Windows 误报 completed 防护：just_audio_windows 在 setUrl() 加载新源时，
-    // 旧源会异步补发一次 completed，若距上次加载源 < 窗口则判为误报并忽略，
-    // 避免"播放列表点歌总自动跳到下一首"。真实播完一首歌必然远超该窗口。
-    if (DateTime.now().difference(_lastUrlLoadStarted) < _urlLoadGuardWindow) {
+    // 误报防护仅在 Windows 生效（见 [_inSpuriousCompletedGuardForEvent]）：
+    // just_audio_windows 在 setUrl() 加载新源时，旧源会异步补发一次 completed，
+    // 落在 3s 窗口内判为误报并忽略，避免「播放列表点歌总自动跳到下一首」。
+    // Android(Media3) 无此行为，且若在此吞掉合法曲尾，completed 事件与位置
+    // 兜底两条检测路径会一起失效、无任何自愈 —— 即 R1「播完不续播」的死区。
+    if (_inSpuriousCompletedGuardForEvent()) {
       print(
         '[PlaybackCompleted] ignored: within ${_urlLoadGuardWindow} of url '
         'load (likely spurious completed on Windows)',
@@ -2715,12 +3106,12 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
           }
           _abnormalEndRetries++;
           if (_abnormalEndRetries > _maxAbnormalRetries) {
-            // 重试次数耗尽，停止播放
+            // 重试次数耗尽，停止播放（网络类失败转静默自愈）
             _abnormalEndRetries = 0;
             _retryingSongId = null;
             await _audioService?.pause();
             if (!_isPlaybackRequestCurrent(playbackRequest)) return;
-            _resolveError = '播放失败，请检查网络';
+            _failResolution(_currentSong, '播放失败，请检查网络');
             notifyListeners();
             return;
           }
@@ -2730,9 +3121,9 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
           final result = await _resolveAndPlayCurrentSong(seekTo: lastPosition);
           if (result == _PlaybackRequestResult.canceled) return;
           if (result.succeeded) {
-            _resolveError = null;
+            _clearResolveError();
           } else {
-            _resolveError = _resolveErrorText(_currentSong);
+            _failResolution(_currentSong, _resolveErrorText(_currentSong));
           }
           notifyListeners();
         } else {
@@ -2819,13 +3210,13 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
               final result = await _resolveAndPlayCurrentSong();
               if (result == _PlaybackRequestResult.canceled) return;
               if (!result.succeeded) {
-                _resolveError = _resolveErrorText(_currentSong);
+                _failResolution(_currentSong, _resolveErrorText(_currentSong));
               }
             } else {
-              // 仅一首歌时直接停止
+              // 仅一首歌时直接停止（网络类失败转静默自愈）
               await _audioService?.pause();
               if (!_isPlaybackRequestCurrent(playbackRequest)) return;
-              _resolveError = '播放失败，请检查网络';
+              _failResolution(_currentSong, '播放失败，请检查网络');
             }
             // 队列结构已变化（删除故障歌）：持久化队列本体
             _savePlaylistIfChanged();
@@ -2868,9 +3259,9 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
           final result = await _resolveAndPlayCurrentSong(seekTo: seekTo);
           if (result == _PlaybackRequestResult.canceled) return;
           if (result.succeeded) {
-            _resolveError = null;
+            _clearResolveError();
           } else {
-            _resolveError = _resolveErrorText(_currentSong);
+            _failResolution(_currentSong, _resolveErrorText(_currentSong));
           }
           // 队列结构可能已变化（随机模式播完重排）：持久化队列本体
           _savePlaylistIfChanged();
@@ -2892,6 +3283,9 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     _retryFailedFlight.invalidate();
     _failedRecoveryBudget.reset(_currentSong?.id);
     _stopRetryFailedTimer();
+    // 用户切歌：旧歌的网络自愈会话一并作废（新歌失败时另起）。
+    _networkRecoverySongId = null;
+    _networkFailureToasted = false;
     _abnormalEndRetries = 0;
     _retryingSongId = null;
     _actualPlayingQuality = null;
@@ -3051,7 +3445,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
         _rateCheckPos = Duration.zero;
         _rateCheckTime = DateTime.now();
         _rateCheckSeenPlay = false;
-        _resolveError = null;
+        _clearResolveError();
         recoveryOutcome = 'recovered';
         debugPrint('[CdnStall] URL 刷新成功，从 ${stallPos.inSeconds}s 续播');
       } else {
@@ -3180,7 +3574,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
         _rateCheckPos = Duration.zero;
         _rateCheckTime = DateTime.now();
         _rateCheckSeenPlay = false;
-        _resolveError = null;
+        _clearResolveError();
         recoveryOutcome = 'recovered';
         debugPrint(
           '[CdnStall] 降级成功，从 ${stallPos.inSeconds}s 以 '
@@ -3458,6 +3852,8 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     // 双播放器方案依赖 Media3（共享 audioSessionId、跳过第二个 MediaSession）
     if (kIsWeb || !Platform.isAndroid) return '非 Android 平台';
     if (!_isPlaying) return '未在播放';
+    // 端侧分离期间不做叠化：两路各跑一次推理会把 CPU 打满，必然卡顿。
+    if (_accompanyStem) return '端侧分离中';
     if (_isResolvingUrl) return '正在解析播放链接';
     if (_handlingCompletion) return '正在处理播放结束';
     // 「定时结束后播完当前歌曲」等待态：当前曲必须自然发出 completed 才能
@@ -3742,6 +4138,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     final fromIndex = _currentIndex;
     try {
       // 复用 Windows 误报 completed 的防护窗口：新歌刚起播时不做位置兜底切歌
+      //（Android 上窗口为短窗，成因见 [_inSpuriousCompletedGuardForEvent]）。
       _lastUrlLoadStarted = DateTime.now();
       // 作废可能仍在跑的暂停淡入/淡出循环：它们会往播放器写音量，
       // 和淡化斜坡抢同一个 setVolume 通道
@@ -3813,7 +4210,8 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     _currentIndex = index;
     _currentSong = song;
     _actualPlayingQuality = quality;
-    _resolveError = null;
+    // 交叉淡化接管新歌：清掉旧歌可能残留的失败态/自愈会话。
+    _clearResolveError();
     // 新歌此刻已经播了半个淡化时长，用它的真实进度而不是 0
     _updatePosition(_audioService?.position ?? Duration.zero);
     _recordHistory(song);
@@ -3906,10 +4304,12 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     _queueRevision++;
     _prefetchedUrlQuality.clear();
     _currentSong = song;
+    // 单曲播放替换队列：清除来源歌单标记。
+    _setPlayingSource(null);
     _playlist = [song];
     _originalPlaylist = [song];
     _currentIndex = 0;
-    _resolveError = null;
+    _clearResolveError();
     _updatePosition(Duration.zero);
     _recordHistory(song);
     _updateNotification();
@@ -3923,7 +4323,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       );
       if (!_isPlaybackRequestCurrent(playbackRequest)) return;
       if (playbackUrl == null || playbackUrl.isEmpty) {
-        _resolveError = _resolveErrorText(song);
+        _failResolution(song, _resolveErrorText(song));
         notifyListeners();
         return;
       }
@@ -3983,7 +4383,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
             );
             return;
           }
-          _resolveError = _resolveErrorText(_currentSong);
+          _failResolution(_currentSong, _resolveErrorText(_currentSong));
           _isPlaying = false;
           notifyListeners();
         },
@@ -4028,7 +4428,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     if (onRoomOwnerInterceptPlayback?.call(song) ?? false) return;
     _resetAbnormalRetry();
 
-    // 可选扩展：播放前解析本地已持久化的音频（默认关闭，由私有构建注入）
+    // 可选扩展：播放前解析本地已持久化的音频（默认关闭，由宿主注入）
     String? cachedPath;
     final localAudioResolver = PlayerProvider.resolveLocalAudioPath;
     if (localAudioResolver != null) {
@@ -4039,11 +4439,13 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     _queueRevision++;
     _prefetchedUrlQuality.clear();
     _currentSong = song;
+    // 在线单曲播放替换队列：清除来源歌单标记。
+    _setPlayingSource(null);
     _playlist = [song];
     _originalPlaylist = [song];
     _currentIndex = 0;
     _isResolvingUrl = true;
-    _resolveError = null;
+    _clearResolveError();
     _updatePosition(Duration.zero);
     _recordHistory(song);
     _updateNotification();
@@ -4143,7 +4545,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
         notifyListeners();
         // 拿不到播放地址：先尝试曲库 MV 音轨兜底（成功即已接管播放）
         if (!await _tryMvAudioFallback(song, request: request)) {
-          _resolveError = _resolveErrorText(song);
+          _failResolution(song, _resolveErrorText(song));
           notifyListeners();
         }
       }
@@ -4151,7 +4553,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       _isResolvingUrl = false;
       notifyListeners();
       if (!await _tryMvAudioFallback(song, request: request)) {
-        _resolveError = e.toString();
+        _failResolution(song, e.toString());
         notifyListeners();
       }
     }
@@ -4178,7 +4580,13 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  Future<void> playPlaylist(List<Song> songs, int startIndex) async {
+  Future<void> playPlaylist(
+    List<Song> songs,
+    int startIndex, {
+    // 来源歌单 id：歌单详情页等「以歌单为单位整单播放」的入口传入；
+    // 其余调用点不传即清除标记（详见 [_playingSourcePlaylistId]）。
+    String? playingSourcePlaylistId,
+  }) async {
     if (songs.isEmpty) return;
     // 过滤 Live/现场——起播点校正（放在一起听门控之前，让判定基于最终
     // 起播的那首）
@@ -4193,9 +4601,11 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     // 避免只拦下第一首、续播时又静默播出未上报的曲目
     if (onRoomOwnerInterceptPlayback?.call(songs[startIndex]) ?? false) return;
 
+    // 来源标记与队列替换严格同步：await 门控中途 return 时不改动旧标记。
+    _setPlayingSource(playingSourcePlaylistId);
     _loadPlaylist(songs, startIndex);
     _currentSong = _playlist[_currentIndex];
-    _resolveError = null;
+    _clearResolveError();
     _updatePosition(Duration.zero);
     _recordHistory(_currentSong!);
     _savePlaylistIfChanged();
@@ -4240,20 +4650,25 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
           }
         } else {
           _isResolvingUrl = false;
-          _resolveError = _resolveErrorText(_currentSong);
-          final failedSong = _currentSong!;
+          // 网络/API 类失败已转后台自愈（自动重试 / 网络恢复后续播）：
+          // 不弹「歌曲无法播放」窗、不自动跳下一首，由自愈会话决定去留。
+          final recovering =
+              _failResolution(_currentSong, _resolveErrorText(_currentSong));
           notifyListeners();
-          // 先弹窗提示，随即切到下一首（不阻塞）
-          _showUnplayableSongDialog(failedSong);
-          // 听书付费章节失败不自动跳下一曲：整专辑大概率连续付费，
-          // 自动切会疯狂刷日志且无意义，由用户手动选择。
-          if (_playlist.length > 1 && !failedSong.isLongAudio) {
-            await next(autoPlay: true);
+          if (!recovering) {
+            final failedSong = _currentSong!;
+            // 先弹窗提示，随即切到下一首（不阻塞）
+            _showUnplayableSongDialog(failedSong);
+            // 听书付费章节失败不自动跳下一曲：整专辑大概率连续付费，
+            // 自动切会疯狂刷日志且无意义，由用户手动选择。
+            if (_playlist.length > 1 && !failedSong.isLongAudio) {
+              await next(autoPlay: true);
+            }
           }
         }
       } catch (e) {
         _isResolvingUrl = false;
-        _resolveError = e.toString();
+        _failResolution(_currentSong, e.toString());
         notifyListeners();
       }
 
@@ -4265,7 +4680,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       );
       if (!_isPlaybackRequestCurrent(playbackRequest)) return;
       if (playbackUrl == null || playbackUrl.isEmpty) {
-        _resolveError = _resolveErrorText(_currentSong);
+        _failResolution(_currentSong, _resolveErrorText(_currentSong));
         notifyListeners();
         return;
       }
@@ -4279,7 +4694,14 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  Future<void> playOnlinePlaylist(List<Song> songs, int startIndex) async {
+  Future<void> playOnlinePlaylist(
+    List<Song> songs,
+    int startIndex, {
+    // 来源歌单 id：歌单详情页、收藏页封面等「以歌单为单位整单播放」的入口
+    // 传入；语音点歌 / FM / 每日推荐等其余调用点不传即清除标记
+    // （详见 [_playingSourcePlaylistId]）。
+    String? playingSourcePlaylistId,
+  }) async {
     if (songs.isEmpty) return;
     // 过滤 Live/现场——起播点校正（同 playPlaylist，门控之前）
     startIndex = _liveFilteredStartIndex(songs, startIndex);
@@ -4315,10 +4737,12 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     // 旧列表续延跑赢就是持久化污染。
     if (!_isPlaybackRequestCurrent(playbackRequest)) return;
 
+    // 来源标记与队列替换严格同步：await 门控中途 return 时不改动旧标记。
+    _setPlayingSource(playingSourcePlaylistId);
     _loadPlaylist(songs, startIndex);
     _currentSong = _playlist[_currentIndex];
     _isResolvingUrl = true;
-    _resolveError = null;
+    _clearResolveError();
     _updatePosition(Duration.zero);
     _recordHistory(_currentSong!);
     // 整表替换队列后必须落盘：私人FM（发现页区块 / 桌面小部件）与在线歌单
@@ -4386,21 +4810,25 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
           );
         } else {
           _isResolvingUrl = false;
-          _resolveError = _resolveErrorText(_currentSong);
-          final failedSong = _currentSong!;
+          // 网络/API 类失败转后台自愈：不弹「歌曲无法播放」窗、不自动跳下一首。
+          final recovering =
+              _failResolution(_currentSong, _resolveErrorText(_currentSong));
           notifyListeners();
-          // 先弹窗提示，随即切到下一首（不阻塞）
-          _showUnplayableSongDialog(failedSong);
-          // 听书付费章节失败不自动跳下一曲：整专辑大概率连续付费，
-          // 自动切会疯狂刷日志且无意义，由用户手动选择。
-          if (_playlist.length > 1 && !failedSong.isLongAudio) {
-            await next(autoPlay: true);
+          if (!recovering) {
+            final failedSong = _currentSong!;
+            // 先弹窗提示，随即切到下一首（不阻塞）
+            _showUnplayableSongDialog(failedSong);
+            // 听书付费章节失败不自动跳下一曲：整专辑大概率连续付费，
+            // 自动切会疯狂刷日志且无意义，由用户手动选择。
+            if (_playlist.length > 1 && !failedSong.isLongAudio) {
+              await next(autoPlay: true);
+            }
           }
         }
       }
     } catch (e) {
       _isResolvingUrl = false;
-      _resolveError = e.toString();
+      _failResolution(_currentSong, e.toString());
       notifyListeners();
     }
 
@@ -4508,7 +4936,13 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
   /// 播放云盘歌曲列表。
   /// 与 [playOnlinePlaylist] 的区别：URL 解析优先走 /user/cloud/url，
   /// 失败再回退到 /song/url，适配用户上传到云盘的音乐。
-  Future<void> playCloudPlaylist(List<Song> songs, int startIndex) async {
+  Future<void> playCloudPlaylist(
+    List<Song> songs,
+    int startIndex, {
+    // 来源歌单 id：云盘歌单详情页整单播放时传入；其余调用点不传即清除标记
+    // （详见 [_playingSourcePlaylistId]）。
+    String? playingSourcePlaylistId,
+  }) async {
     if (songs.isEmpty) return;
     // 过滤 Live/现场——起播点校正（同 playPlaylist，门控之前）
     startIndex = _liveFilteredStartIndex(songs, startIndex);
@@ -4528,10 +4962,12 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     // 等待期被顶替则作罢，不入队不落盘。
     if (!_isPlaybackRequestCurrent(playbackRequest)) return;
 
+    // 来源标记与队列替换严格同步：await 门控中途 return 时不改动旧标记。
+    _setPlayingSource(playingSourcePlaylistId);
     _loadPlaylist(songs, startIndex);
     _currentSong = _playlist[_currentIndex];
     _isResolvingUrl = true;
-    _resolveError = null;
+    _clearResolveError();
     _updatePosition(Duration.zero);
     _recordHistory(_currentSong!);
     // 整表替换队列后必须落盘（同 playOnlinePlaylist：云盘列表同样需要
@@ -4558,12 +4994,12 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
         _extractCloudArtwork(resolvedSong, url);
       } else {
         _isResolvingUrl = false;
-        _resolveError = '无法获取云盘播放链接';
+        _failResolution(_currentSong, '无法获取云盘播放链接');
         notifyListeners();
       }
     } catch (e) {
       _isResolvingUrl = false;
-      _resolveError = e.toString();
+      _failResolution(_currentSong, e.toString());
       notifyListeners();
     }
 
@@ -4618,11 +5054,25 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
 
   /// 云盘封面内嵌在音频文件中（API 不返回封面 URL），播放后异步提取。
   ///
-  /// 本地持久化封面提取扩展点：公开版本无实现（保持调用方兼容）。
+  /// 本地持久化封面提取扩展点：默认无实现（保持调用方兼容）。
   Future<void> _extractCloudArtwork(Song song, String audioUrl) async {
     try {
-      final extract = PlayerProvider.extractEmbeddedArtwork;
-      final path = extract != null ? await extract(song.id, audioUrl) : null;
+      // 单曲偏好「使用在线封面」且命中匹配记忆时：直接用在线封面，
+      // 跳过内嵌封面提取（与本地歌曲 preferOnlineCover 行为一致）。
+      final info = matchInfoForSong(song);
+      final onlineUri = (info != null &&
+              info.isMatched &&
+              info.preferOnlineCover &&
+              (info.artworkUri ?? '').isNotEmpty)
+          ? info.artworkUri
+          : null;
+      final String? path;
+      if (onlineUri != null) {
+        path = onlineUri;
+      } else {
+        final extract = PlayerProvider.extractEmbeddedArtwork;
+        path = extract != null ? await extract(song.id, audioUrl) : null;
+      }
       if (path == null) return;
       // 回填封面路径（file://），并同步通知栏/UI
       final updated = song.copyWith(artworkUri: path);
@@ -4728,7 +5178,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       return false;
     }
     _isPlayingMvAudio = true;
-    _resolveError = null;
+    _clearResolveError();
     for (final url in urls) {
       if (!isCurrent()) return false;
       final ok = await _setUrlAndPlay(
@@ -4765,13 +5215,26 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     if (isCurrent() && !_isDisposed) {
       _isPlaying = false;
       _isResolvingUrl = false;
-      _resolveError = '播放失败，请重试';
+      // 在线歌曲的网络/API 类失败交自愈会话（静默自动重试）；确定性失败
+      // （含无可用 MV 音轨）维持常驻错误条。
+      _failResolution(_currentSong, '播放失败，请重试');
       notifyListeners();
       try {
         _updateNotification();
       } catch (_) {}
     }
     return false;
+  }
+
+  /// 取走属于 [songId] 的待落地 seek（一次性消费）。
+  ///
+  /// 歌曲不匹配时不清空（换歌时的清理由 [_setUrlAndPlay] 开头负责）。
+  Duration? _takePendingSeekFor(String? songId) {
+    final pending = _pendingSeek;
+    if (pending == null || _pendingSeekSongId != songId) return null;
+    _pendingSeek = null;
+    _pendingSeekSongId = null;
+    return pending;
   }
 
   /// 设置音频源并等待就绪后播放。
@@ -4799,8 +5262,19 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       return false;
     }
     if (!_isPlaybackRequestCurrent(request)) return false;
+    // 上一首歌遗留的待落地 seek 不得套到新歌上。
+    if (_pendingSeekSongId != null && _pendingSeekSongId != song?.id) {
+      _pendingSeek = null;
+      _pendingSeekSongId = null;
+    }
     final loadTimer = Stopwatch()..start();
     _playbackProgressGate.begin(request, baseline: seekTo ?? Duration.zero);
+    // 伴唱是按歌匹配的：换了歌就换伴奏（或没有伴奏），必须退出旧伴唱会话。
+    // 同一首歌的音质切换 id 不变，伴唱继续有效（伴奏音质独立，不受影响）。
+    final accompanySongId = _accompanySongId;
+    if (accompanySongId != null && song?.id != accompanySongId) {
+      await _exitAccompanySilently();
+    }
     // 记录本次加载新源时间，防护 Windows 误报 completed 导致的自动切歌
     _lastUrlLoadStarted = DateTime.now();
     // 加载新源：重置 CDN 限速速率检测采样基线
@@ -4868,7 +5342,20 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       }
       if (!_isPlaybackRequestCurrent(request)) return false;
       _completionReadyRequest = request;
-      if (gateRewind) {
+      // 装载窗口内的 seek 被 fork 丢弃（且清掉了在途 initialPosition），这里用记账
+      // 的落点覆盖回填：优先 pending（用户最新意图），否则退回本次装载的 seekTo。
+      final pendingSeek = _takePendingSeekFor(song?.id);
+      if (pendingSeek != null) {
+        _positionRewindGate.disarm();
+        // 快照同步到 pending：CDN 看门狗续播 / 后续 resume 的重载定位都以它为准。
+        _lastSeekTarget = pendingSeek;
+        _lastSeekTargetSongId = song?.id;
+        try {
+          await _audioService!.seek(pendingSeek);
+        } catch (_) {}
+        if (!_isPlaybackRequestCurrent(request)) return false;
+        _updatePosition(pendingSeek);
+      } else if (gateRewind) {
         // 闸门关闭 + 立即回填目标位置：UI 不等下一帧采样即可回到正确进度
         _positionRewindGate.disarm();
         _updatePosition(seekTo);
@@ -4897,7 +5384,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
               unawaited(_tryMvAudioFallback(song, request: request));
               return;
             }
-            _resolveError = _resolveErrorText(song);
+            _failResolution(song, _resolveErrorText(song));
             _isPlaying = false;
             notifyListeners();
           },
@@ -4929,7 +5416,8 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
         _isPlaying = false;
         _isResolvingUrl = false;
         _playbackNotReady = false;
-        _resolveError = '播放失败，请重试';
+        // 网络类失败由自愈会话接管（自动重试 / toast），不投放红色错误条。
+        _failResolution(song, '播放失败，请重试');
         notifyListeners();
         try {
           _updateNotification();
@@ -5040,7 +5528,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
         }
       } catch (_) {}
       if (!_playbackRequestGate.isCurrent(pauseGeneration) || _isDisposed) {
-        if (fadeToken == _fadeToken) target.setVolume(_volume);
+        if (fadeToken == _fadeToken) target.setVolume(_originalTrackVolume);
         return;
       }
       await _audioService?.pause();
@@ -5053,9 +5541,9 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       // （未被 _fadeToken 拦住），听感正是「音量突然变大」。
       // ignore: avoid_print
       print('[VolAudit] 暂停淡出收尾 tokenOk=${fadeToken == _fadeToken} '
-          '目标=${_volume.toStringAsFixed(3)} '
+          '目标=${_originalTrackVolume.toStringAsFixed(3)} '
           '播放器当前=${target.volume.toStringAsFixed(3)}');
-      if (fadeToken == _fadeToken) target.setVolume(_volume);
+      if (fadeToken == _fadeToken) target.setVolume(_originalTrackVolume);
     } else {
       if (!_playbackRequestGate.isCurrent(pauseGeneration) || _isDisposed) {
         return;
@@ -5089,7 +5577,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     } catch (error) {
       if (!_isPlaybackRequestCurrent(request)) return;
       _isPlaying = false;
-      _resolveError = _resolveErrorText(_currentSong);
+      _failResolution(_currentSong, _resolveErrorText(_currentSong));
       _logPlaybackEvent(
         'play.command.error',
         request: request,
@@ -5166,7 +5654,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       _playlist[index] = _currentSong!;
     }
     _failedRecoveryBudget.reset(previousSong.id);
-    _resolveError = null;
+    _clearResolveError();
     _isPlaying = true;
     notifyListeners();
     try {
@@ -5183,7 +5671,8 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       succeeded = result.succeeded;
       if (!succeeded) {
         _isPlaying = false;
-        _resolveError ??= _resolveErrorText(_currentSong);
+        // 手动重试失败同样按网络类别分流：网络类转自愈会话，其余照旧提示。
+        _failResolution(_currentSong, _resolveErrorText(_currentSong));
       }
       _saveState();
       _updateNotification();
@@ -5199,7 +5688,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
           retryable: true,
         );
         _isPlaying = false;
-        _resolveError = _resolveErrorText(_currentSong);
+        _failResolution(_currentSong, _resolveErrorText(_currentSong));
         _updateNotification();
       }
     } finally {
@@ -5212,13 +5701,28 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> resume({bool notifyRoom = true}) async {
     final song = _currentSong;
-    // 在线歌手里没有 URL 就等于源还没装载（冷启动恢复时登录态/本地服务器尚未
-    // 就绪，解析会被静默跳过）—— 这种「播放」必须走完整解析，否则 play() 作用在
-    // 空源上什么都不发生。
+    // 恢复播放只在「源确实不可用」时重载：
+    // 1) 地址解析在途；2) 在线歌没有 URL（冷启动恢复时登录态/本地服务器尚未就绪，
+    //    解析会被静默跳过，play() 作用在空源上什么都不发生）；
+    // 3) 上次装载被暂停/拖条抢占而作废；4) 平台 idle（没有可用源）；
+    // 5) 已播完 completed（点播放按用户预期从头重播）。
+    //
+    // 刻意不再用 `_playbackNotReady`：该口径含 buffering/loading，拖动松手后的
+    // 再缓冲、冷启动恢复的装载窗口都会被误判成「源没装载」→ 走不带定位的 setUrl
+    // 全量重载，平台位置回到 0（本期 bug 的根因）。这些状态改由下方 playCommand
+    // 让平台从当前位置继续。
+    final bool sourceLoadCanceled = _sourceLoadCanceled;
+    final bool sourceCompleted =
+        _processingState == just_audio.ProcessingState.completed;
+    // 没有当前歌时重载没有意义（旧行为是直接把播放意图下发给平台），
+    // 因此 idle/completed/canceled 只对有歌的场景生效。
     final needsReload =
-        _playbackNotReady ||
         _isResolvingUrl ||
-        (song != null && song.isOnline && (song.url?.isEmpty ?? true));
+        (song != null && song.isOnline && (song.url?.isEmpty ?? true)) ||
+        (song != null &&
+            (sourceLoadCanceled ||
+                _processingState == just_audio.ProcessingState.idle ||
+                sourceCompleted));
     final progressBaseline = _lastPlatformPosition;
     final playbackRequest = _issuePlaybackRequest();
     _playbackProgressGate.begin(playbackRequest, baseline: progressBaseline);
@@ -5243,13 +5747,35 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       _updateNotification();
     } catch (_) {}
     if (needsReload) {
+      // 重载必须带定位：否则 setUrl 的 initialPosition 为 null，平台从 0 起播。
+      // 恢复点一律以暂停时的实际位置为准：[_lastSeekTarget] 只在用户 seek 时写入，
+      // 播放推进不会更新它；把它排在前面会让「seek 到 Q → 播了 Δ → 暂停 → 恢复」
+      // 被拽回 Q。它仅在位置不可信（UI 位置仍为 0，如装载未完成）时兜底。
+      // completed 例外——播完点播放要按用户预期从头开始。
+      final Duration? reloadSeekTo;
+      if (sourceCompleted) {
+        reloadSeekTo = null;
+      } else if (_position > Duration.zero) {
+        reloadSeekTo = _position;
+      } else if (_lastSeekTarget > Duration.zero &&
+          _lastSeekTargetSongId == song?.id) {
+        reloadSeekTo = _lastSeekTarget;
+      } else {
+        reloadSeekTo = null;
+      }
+      // 装载窗口里记下的 seek 落点是「当时的意图」，已被后来的播放推进越过；
+      // 重载既然以暂停位置为锚，就不能再在 [_setUrlAndPlay] 里把它二次落地。
+      _pendingSeek = null;
+      _pendingSeekSongId = null;
       final result = await _resolveAndPlayCurrentSong(
+        seekTo: reloadSeekTo,
         playbackRequest: playbackRequest,
       );
       if (!_isPlaybackRequestCurrent(playbackRequest) || _isDisposed) return;
       if (!result.succeeded) {
         _isPlaying = false;
-        _resolveError = _resolveErrorText(_currentSong);
+        // 网络/API 类失败同样转自愈会话（恢复播放被中断时静默重试）。
+        _failResolution(_currentSong, _resolveErrorText(_currentSong));
         notifyListeners();
         _updateNotification();
       }
@@ -5280,7 +5806,9 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     final fadeEnabled = await SettingsRepository().getPauseFadeEnabled();
     if (!_isPlaybackRequestCurrent(playbackRequest) || _isDisposed) return;
     if (fadeEnabled && _audioService != null) {
-      final targetVolume = _volume;
+      // 伴唱开启时原曲要让出部分音量给伴奏，淡入目标必须按原曲占比折减，
+      // 否则淡入收尾会把原曲拉回满值、伴唱比例丢失。
+      final targetVolume = _originalTrackVolume;
       final token = ++_fadeToken;
       // 同 pause()：捕获实例，避免循环中途活动播放器被交叉淡化换掉
       final target = _audioService!.player;
@@ -5362,6 +5890,14 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     _rateCheckPos = position;
     _rateCheckTime = DateTime.now();
     _rateCheckSeenPlay = false;
+    // 装载窗口（loading/idle）内 fork 的 just_audio 会静默丢弃 seek，并清掉在途
+    // initialPosition（见铁律 18）。先把落点记账，等本次装载成功后再补一次平台
+    // seek（见 [_setUrlAndPlay]），避免拖动进度条被回弹到恢复位置。
+    if (_processingState == just_audio.ProcessingState.loading ||
+        _processingState == just_audio.ProcessingState.idle) {
+      _pendingSeek = position;
+      _pendingSeekSongId = _currentSong?.id;
+    }
     await _audioService?.seek(position);
     _saveState();
     // 同步进度到 Lyricon（仅 enabled 时推送，避免无意义 IPC；
@@ -5627,11 +6163,13 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
         );
         if (!loaded || !_isPlaybackRequestCurrent(request)) return false;
       } else {
-        _resolveError = _resolveErrorText(_currentSong);
+        // 网络/API 类失败由自愈会话接管（自动重试 / toast）。
+        _failResolution(_currentSong, _resolveErrorText(_currentSong));
         notifyListeners();
         return false;
       }
     } else {
+      // 引擎未就绪属确定性状态错误，维持常驻提示。
       _resolveError = '音频引擎尚未就绪';
       notifyListeners();
       return false;
@@ -5783,7 +6321,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
 
       _currentIndex = nextIndex;
       _currentSong = _playlist[nextIndex];
-      _resolveError = null;
+      _clearResolveError();
       // 诊断日志：next 切歌
       // ignore: avoid_print
       print('[D切歌] next: _currentIndex=$_currentIndex');
@@ -5804,8 +6342,13 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
         notifyListeners();
         return;
       }
-      // 无法获取链接，继续尝试下一首
-      _resolveError = _resolveErrorText(_currentSong);
+      // 无法获取链接，继续尝试下一首。
+      // 网络类失败不在此进会话——链内重试由本循环承担，避免请求风暴。
+      _failResolution(
+        _currentSong,
+        _resolveErrorText(_currentSong),
+        stayOnFailure: false,
+      );
 
       // 非列表循环模式下，到末尾就停止尝试
       if (_currentIndex >= _playlist.length - 1 &&
@@ -5814,7 +6357,10 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       }
     }
 
-    // 所有歌曲都试过仍失败
+    // 所有歌曲都试过仍失败：队尾这首若属网络类，转入静默自愈（只 toast
+    // 一次），不留常驻红色条；确定性失败照旧展示。
+    _failResolution(_currentSong, _resolveErrorText(_currentSong));
+
     _updateNotification();
     notifyListeners();
   }
@@ -5858,7 +6404,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
 
       _currentIndex = prevIndex;
       _currentSong = _playlist[prevIndex];
-      _resolveError = null;
+      _clearResolveError();
       _updatePosition(Duration.zero);
       _recordHistory(_currentSong!);
 
@@ -5873,8 +6419,15 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
         return;
       }
       if (!_isPlaybackRequestCurrent(playbackRequest)) return;
-      _resolveError = _resolveErrorText(_currentSong);
+      // 网络类失败不进会话（链内重试由本循环承担），只登记失败态。
+      _failResolution(
+        _currentSong,
+        _resolveErrorText(_currentSong),
+        stayOnFailure: false,
+      );
     }
+    // 整圈都失败：末曲若属网络类转静默自愈，只 toast 一次。
+    _failResolution(_currentSong, _resolveErrorText(_currentSong));
     _saveState();
     notifyListeners();
   }
@@ -5909,7 +6462,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
 
     _currentIndex = index;
     _currentSong = _playlist[index];
-    _resolveError = null;
+    _clearResolveError();
     // 诊断日志：切歌目标
     // ignore: avoid_print
     print('[D切歌] playSongAt index=$index 实际_currentIndex=$_currentIndex');
@@ -5924,13 +6477,17 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     );
     if (!_isPlaybackRequestCurrent(playbackRequest)) return;
     if (!result.succeeded) {
-      _resolveError = _resolveErrorText(_currentSong);
-      final failedSong = _currentSong!;
-      _showUnplayableSongDialog(failedSong);
-      // 听书付费章节失败不自动跳下一曲：整专辑大概率连续付费，
-      // 自动切会疯狂刷日志且无意义，由用户手动选择。
-      if (_playlist.length > 1 && !failedSong.isLongAudio) {
-        await next(autoPlay: autoPlay);
+      // 网络/API 类失败转后台自愈：不弹「歌曲无法播放」窗、不自动跳下一首。
+      final recovering =
+          _failResolution(_currentSong, _resolveErrorText(_currentSong));
+      if (!recovering) {
+        final failedSong = _currentSong!;
+        _showUnplayableSongDialog(failedSong);
+        // 听书付费章节失败不自动跳下一曲：整专辑大概率连续付费，
+        // 自动切会疯狂刷日志且无意义，由用户手动选择。
+        if (_playlist.length > 1 && !failedSong.isLongAudio) {
+          await next(autoPlay: autoPlay);
+        }
       }
     }
   }
@@ -5953,6 +6510,8 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       reason: PlaybackEndReason.stopped,
     );
     _resetCrossfadePrepared();
+    // 清空播放列表 = 停止播放：伴唱轨也要一起停掉（否则伴奏继续响）。
+    await _exitAccompanySilently();
     // 可选扩展：播放源停止回调（默认关闭）
     if (_currentSong != null && _currentSong!.isOnline) {
       PlayerProvider.onPlaybackSourceStopped?.call(_currentSong!.id);
@@ -5961,12 +6520,14 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     await _audioService?.stop();
     _playlist = [];
     _originalPlaylist = [];
+    // 队列清空 = 停止播放：来源歌单标记一并清除（clearState 同步移除持久化键）。
+    _setPlayingSource(null);
     _currentIndex = -1;
     _currentSong = null;
     _isPlaying = false;
     _updatePosition(Duration.zero);
     _duration = null;
-    _resolveError = null;
+    _clearResolveError();
     _observeStateWrite(_stateRepo.clearState(), 'clear');
     _updateNotification();
     notifyListeners();
@@ -6156,13 +6717,13 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       _isPlaying = false;
       _updatePosition(Duration.zero);
       _duration = null;
-      _resolveError = null;
+      _clearResolveError();
     } else if (wasCurrent) {
       // 删除的就是当前播放歌曲：跳到（原 index 处的）新歌
       // index 可能在删除后越界，需要 clamp
       _currentIndex = index.clamp(0, _playlist.length - 1);
       _currentSong = _playlist[_currentIndex];
-      _resolveError = null;
+      _clearResolveError();
     } else if (index < _currentIndex) {
       // 删除的在当前歌曲之前：索引前移
       _currentIndex--;
@@ -6591,6 +7152,178 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     _applyQualityToCurrent();
   }
 
+  // ==== 伴唱（伴奏轨）====
+
+  /// 原曲当前应有的音量（用户音量 × 原曲占比）。
+  ///
+  /// 伴唱开启时原曲要让出一部分听感音量给伴奏（比例见 [AccompanyMix]），
+  /// 因此上层直写播放器音量的地方（暂停淡出收尾、恢复淡入目标）必须用这个值，
+  /// 否则会把原曲音量拉回满值、伴唱比例就丢了。
+  double get _originalTrackVolume =>
+      _volume * (_audioService?.originalVolumeScale ?? 1.0);
+
+  /// 切换伴唱模式：开启（按当前伴奏来源）或关闭。
+  ///
+  /// 两种来源：
+  /// - [AccompanySource.online]：酷狗匹配另一条伴奏曲目并行播放。要求当前是
+  ///   在线歌曲且带 `albumAudioId`（匹配接口的必需入参）。
+  /// - [AccompanySource.onDevice]：本机实时分离。**不触网、不要求 albumAudioId**，
+  ///   本地歌/匹配不到的在线歌都能用；前提是安装包带模型（`available`）。
+  Future<void> toggleAccompany() async {
+    // 功能总开关关闭时不响应（按钮已隐藏，这里是防止其它入口/旧状态误触发）。
+    if (!SettingsRepository.accompanyFeatureEnabled.value) return;
+    if (_accompanyBusy) return;
+    if (accompanyActive) {
+      await stopAccompany();
+      return;
+    }
+    // 与硬件解码播放互斥：offload 时 PCM 不经过应用进程，分离拿不到样本。
+    if (AudioOffloadService.instance.effective) {
+      showToast('请先关闭「硬件解码播放」再使用伴唱');
+      return;
+    }
+    // lite 包无端侧分离：来源只可能是在线伴奏，走下面的在线分支。
+    if (kStemSeparationAvailable &&
+        SettingsRepository.accompanySource.value == AccompanySource.onDevice) {
+      await _startOnDeviceAccompany();
+      return;
+    }
+    final song = _currentSong;
+    if (song == null || !song.isOnline) {
+      showToast('当前歌曲暂不支持伴唱');
+      return;
+    }
+    final mixId = song.albumAudioId;
+    if (mixId == null || mixId.isEmpty) {
+      showToast('该歌曲暂无伴奏数据');
+      return;
+    }
+    _accompanyBusy = true;
+    accompanyLoadingNotifier.value = true;
+    try {
+      final accompany = await KugouApiClient().getAudioAccompany(
+        hash: song.id,
+        mixId: mixId,
+        // 酷狗 fileName 口径为 "歌手 - 歌名"（无扩展名），作匹配提示
+        fileName: '${song.artist} - ${song.displayName}',
+      );
+      if (accompany == null || !accompany.hasMatch) {
+        showToast('未找到匹配的伴奏');
+        return;
+      }
+      final url = await KugouApiClient().getSongUrlWithFallback(
+        accompany.hash!,
+        quality: _audioQuality.value,
+      );
+      if (url == null || url.url.isEmpty) {
+        showToast('伴奏加载失败');
+        return;
+      }
+      // 伴唱固定为纯伴奏（mix 恒 1.0）：两路同时出声时各自 AudioTrack 的
+      // 排队深度不同，媒体位置对齐到 0 也消不掉这层物理延迟差，混音比例
+      // 一旦小于 1 就必然听到错位。因此不再提供比例调节。
+      final started = await _audioService?.startAccompany(
+        url.url,
+        mix: AccompanyMix.accompanyOnly,
+        position: _position,
+        speed: _speed,
+      );
+      if (started != true) {
+        showToast('伴奏加载失败');
+        return;
+      }
+      _accompanyMix = AccompanyMix.accompanyOnly;
+      _accompanySongId = song.id;
+      accompanyActiveNotifier.value = true;
+      notifyListeners();
+    } catch (e) {
+      // ignore: avoid_print
+      print('[Accompany] 开启失败: $e');
+      showToast('伴奏加载失败');
+    } finally {
+      _accompanyBusy = false;
+      accompanyLoadingNotifier.value = false;
+    }
+  }
+
+  /// 开启端侧分离伴唱（第二条途径）。
+  ///
+  /// 不触网、不依赖 `albumAudioId`：分离作用在**当前正在播的那条轨道**上，
+  /// 与原曲来自哪里（在线 / 本地 / 远程）无关。
+  ///
+  /// 失败原因都要说清楚，因为这几条在用户侧看不出区别：
+  /// - 平台不支持（非 Android）；
+  /// - 安装包不带模型（公开树 / tv flavor）；
+  /// - 原生侧拒绝开启。
+  Future<void> _startOnDeviceAccompany() async {
+    if (!StemSeparationService.instance.available) {
+      showToast('端侧分离不可用（安装包不含模型或平台不支持）');
+      return;
+    }
+    if (_currentSong == null) {
+      showToast('当前没有正在播放的歌曲');
+      return;
+    }
+    _accompanyBusy = true;
+    accompanyLoadingNotifier.value = true;
+    try {
+      // 用当前记录的比例（用户上次调过就沿用），而不是硬编码纯伴奏。
+      var started = await _audioService?.startStemSeparation(mix: _stemMix) ?? false;
+      if (!started) {
+        // 首次开启可能赶上模型还在加载：再等一次 init 后重试一遍
+        final ready = await StemSeparationService.instance.init();
+        if (ready) {
+          started = await _audioService?.startStemSeparation(mix: _stemMix) ?? false;
+        }
+      }
+      if (!started) {
+        showToast('端侧分离开启失败');
+        return;
+      }
+      _accompanyStem = true;
+      _accompanySongId = _currentSong?.id;
+      accompanyActiveNotifier.value = true;
+      notifyListeners();
+      // 让 offload 立刻让路（它是「分离拿不到 PCM」的另一半保证）
+      unawaited(AudioOffloadService.instance.refresh(immediate: true));
+    } catch (e) {
+      // ignore: avoid_print
+      print('[Accompany] 端侧分离开启失败: $e');
+      showToast('端侧分离开启失败');
+    } finally {
+      _accompanyBusy = false;
+      accompanyLoadingNotifier.value = false;
+    }
+  }
+
+  /// 关闭伴唱：停掉伴奏轨 / 关掉端侧分离，原曲音量恢复满值。
+  Future<void> stopAccompany() async {
+    if (!accompanyActive) return;
+    _accompanyMix = null;
+    _accompanyStem = false;
+    _accompanySongId = null;
+    await _audioService?.stopAccompany();
+    await _audioService?.stopStemSeparation();
+    if (_isDisposed) return;
+    accompanyActiveNotifier.value = false;
+    notifyListeners();
+    unawaited(AudioOffloadService.instance.refresh());
+  }
+
+  /// 内部：切歌等场景下静默退出伴唱（不 toast）。
+  Future<void> _exitAccompanySilently() async {
+    if (!accompanyActive) return;
+    _accompanyMix = null;
+    _accompanyStem = false;
+    _accompanySongId = null;
+    await _audioService?.stopAccompany();
+    await _audioService?.stopStemSeparation();
+    if (_isDisposed) return;
+    accompanyActiveNotifier.value = false;
+    notifyListeners();
+    unawaited(AudioOffloadService.instance.refresh());
+  }
+
   /// 设置 / 取消睡眠定时。
   /// [duration] 为 null 表示取消；非 null 表示 duration 后自动暂停播放。
   void setSleepTimer(Duration? duration) {
@@ -6764,24 +7497,40 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
 
   void _updateNotificationPosition() {
     if (_isDisposed) return;
-    // P0: 暂停时位置不再变化，直接跳过。
-    // 此前暂停时 positionStream 仍每 200ms 回调、这里每 1 秒无条件
-    // updateNotification → Kotlin 每 1 秒 showNotification（封面提取、
-    // startForeground、MediaSession 重建）→ 主线程/raster/binder 持续
-    // 空转（暂停功耗降不下来、GPU raster 占用最高）。暂停瞬间已由
-    // playingStream(false) 触发过最终状态通知，之后无需再更新。
-    if (!_isPlaying) return;
+    // 拦截条件与平台间隔都收在纯策略里（platform 差异是本节最贵的一条教训）：
+    //
+    // - **Android**：暂停时不推 + 播放中 30s 一次。原因见下方原注释——系统会
+    //   按 elapsed 自己推进通知进度，勤推只会让 SystemUI 高频重建卡片。
+    // - **Windows**：1s 一次。SMTC **不会**自己推进时间轴，30s 一次会让播控中心、
+    //   任务栏进度条与第三方歌词工具（TaskbarLyrics / AF Media Bar）看到
+    //   「冻结 30 秒、然后猛跳一下」，按 Position 取歌词行的工具会一直停在同一句。
+    //
+    // 判据与间隔统一由 [shouldPushNotificationPosition] / [notificationPositionInterval]
+    // 给出，单元测试在 test/core/services/notification_position_gate_test.dart。
     final now = DateTime.now();
-    // P0: 播放中通知刷新降到 30s 一次（原 1s/次）。
-    // 原因：PlaybackStateCompat 传入 STATE_PLAYING + position 后，系统会基于
-    // elapsed 时间自动推进通知进度条，无需每秒上报。原每秒 enqueue 重建通知
-    // 会触发 SystemUI 高频刷新媒体卡片（魅族等 ROM 实测极度卡顿）。
-    // 30s 一次仅作基线校正；切歌/暂停/seek 时由对应事件单独触发更新。
-    if (_lastNotificationUpdate != null &&
-        now.difference(_lastNotificationUpdate!).inSeconds < 30) {
+    if (!shouldPushNotificationPosition(
+      isPlaying: _isPlaying,
+      lastPush: _lastNotificationUpdate,
+      now: now,
+    )) {
       return;
     }
     _lastNotificationUpdate = now;
+    // Windows 每秒只走轻量时间轴推送：全量 updateNotification 会触发原生
+    // `DisplayUpdater.Update()` 重建媒体卡片，播控中心封面随之每秒闪烁。
+    // 其它平台维持全量推送（30s 一次基线校正，系统自己外推进度）。
+    // 平台口径用 defaultTargetPlatform，与 notification_position_gate 一致，
+    // 避免 Platform.isWindows 在 flutter test 宿主上恒真。
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows) {
+      final song = _currentSong;
+      if (song == null) return;
+      MediaNotificationService.updateNotificationPosition(
+        position: _position,
+        duration: _duration ?? song.duration,
+        isPlaying: _isPlaying,
+      );
+      return;
+    }
     _updateNotification();
   }
 
@@ -6828,8 +7577,11 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
               },
               child: const Text('看成绩单'),
             ),
-          // 伴奏匹配同样依赖 album_audio_id（与看成绩单同门控）
-          if (song.albumAudioId != null && song.albumAudioId!.isNotEmpty)
+          // 伴奏匹配同样依赖 album_audio_id（与看成绩单同门控）；
+          // 伴唱功能总开关关闭时连入口一起隐藏。
+          if (song.albumAudioId != null &&
+              song.albumAudioId!.isNotEmpty &&
+              SettingsRepository.accompanyFeatureEnabled.value)
             TextButton(
               onPressed: () {
                 Navigator.pop(dialogCtx);
@@ -6901,7 +7653,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     );
   }
 
-  /// 在线歌曲封面优先使用本地缓存路径（已由私有构建的流缓存能力缓存）。
+  /// 在线歌曲封面优先使用本地缓存路径（由宿主注入的封面读取实现负责缓存）。
   /// 命中后原生端按 file:// 图片直接解码，不依赖网络；未缓存/失败时静默，
   /// 沿用原 artUrl。缓存封面解析是异步 IO，fire-and-forget 不阻塞播放主流程。
   void _pushNotificationWithCachedArtwork(Song song, bool isFavorited) {
@@ -6956,11 +7708,24 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       fallbackFilePath: song.localPath,
       isPlaying: _isPlaying,
       position: _position,
-      duration: _duration ?? Duration.zero,
+      // 时长优先级：平台回报的 _duration（最准，含变码率）> Song.duration
+      // （曲目元数据自带的总时长）。
+      //
+      // 为什么必须兜底：切歌瞬间 durationStream 还没给出新值，_duration 是 null；
+      // 若向 SMTC 发 0，Windows 侧时间轴要么被跳过、要么 EndTime 停上一首。
+      // 第三方任务栏歌词工具从 EndTime 取曲长做歌词候选打分与进度换算，
+      // 拿到 0 就取不到词。Song.duration 在在线/本地两侧都有值，是可靠的兜底。
+      duration: _duration ?? song.duration,
       desktopLyricEnabled: DesktopLyricService.instance.enabled,
       isFavorited: isFavorited,
       loopMode: _loopMode.name,
       shuffleEnabled: _shuffleEnabled,
+      // 专辑/专辑歌手：Windows 侧发布到 SMTC，供第三方任务栏歌词工具做
+      // 歌曲身份与歌词匹配（Android 现有实现忽略这两个字段）。
+      album: song.album,
+      albumArtist: song.artist,
+      // 实际倍速：不发时外部工具一律按 1.0x 外推时间轴，倍速播放歌词会漂移。
+      playbackRate: _speed,
     );
   }
 
@@ -7301,13 +8066,14 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       List<LyricLine> lines = const [];
       if (song != null) {
         // 这首歌自己的匹配记录：hash 精确检索 + 单曲偏好「使用在线歌词」
+        // 云盘歌曲同样可持有匹配记忆（云盘 hash 非官方 hash）
         await SongMatchRepository().ensureLoaded();
-        final matchInfo =
-            song.isOnline ? null : SongMatchRepository().get(song.id);
+        final matchInfo = matchInfoForSong(song);
         final preferOnlineLyrics = matchInfo?.preferOnlineLyrics == true;
 
-        // 本地歌曲优先读取内嵌歌词；单曲偏好开启时跳过，直接走在线
-        if (!song.isOnline && !preferOnlineLyrics) {
+        // 本地歌曲优先读取内嵌歌词；单曲偏好开启时跳过，直接走在线。
+        // 云盘歌曲无本地文件，跳过内嵌读取。
+        if (!song.isOnline && !song.isCloud && !preferOnlineLyrics) {
           final localPath = song.localPath;
           if (localPath != null && localPath.isNotEmpty) {
             String filePath = localPath;
@@ -7329,7 +8095,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
           if (ctx != null && ctx.mounted) {
             try {
               final kugou = ctx.read<KugouProvider>();
-              // 本地歌曲：命中匹配记忆时用在线 hash 精确检索；未命中传空 hash +
+              // 本地/云盘歌曲：命中匹配记忆时用在线 hash 精确检索；未命中传空 hash +
               // "歌名 艺术家" 关键词搜索。搜索词与播放器页面 full_player 保持一致，
               // 确保 Lyricon 推送与播放器页面命中同一版本歌词。
               final matchedHash = (matchInfo != null && matchInfo.isMatched)
@@ -7533,6 +8299,8 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     sleepTimerRemainingNotifier.dispose();
     positionNotifier.dispose();
     crossfadeActiveNotifier.dispose();
+    accompanyActiveNotifier.dispose();
+    accompanyLoadingNotifier.dispose();
     super.dispose();
   }
 }

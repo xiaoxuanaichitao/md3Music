@@ -5,8 +5,10 @@ import 'package:m3e_core/m3e_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/build_flags.dart';
+import '../../core/glass/glass_mode.dart';
 import '../../core/layout/adaptive_navigator.dart';
 import '../../core/layout/responsive_layout.dart';
+import '../../core/services/song_download_service.dart';
 import '../../core/theme/app_dimens.dart';
 import '../../core/utils/app_toast.dart';
 import '../../core/utils/entry_transition_gate.dart';
@@ -18,13 +20,20 @@ import '../../data/models/song.dart';
 import '../../data/repositories/collected_playlist_store.dart';
 import '../../data/repositories/favorite_lists_cache.dart';
 import '../../data/repositories/history_repository.dart';
+import '../../data/repositories/settings_repository.dart';
 import '../../providers/favorites_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../providers/playlist_collection_notifier.dart';
 import '../../providers/theme_provider.dart';
 import '../../services/kugou_api/kugou_api_client.dart';
 import '../../services/kugou_api/kugou_models.dart';
+import '../../widgets/alphabet_index_bar.dart';
+import '../../widgets/glass/glass_controls.dart';
+import '../../widgets/glass/glass_dialog.dart';
+import '../../widgets/glass/glass_sheet.dart';
+import '../../widgets/scroll_aware_app_bar.dart';
 import '../../widgets/song_list_item.dart';
+import '../../widgets/playlist_track_order_list.dart';
 import '../../utils/playlist_song_sort.dart';
 import '../../utils/playlist_write_payload.dart' show buildTrackAddBatches;
 import '../../widgets/m3e_sort_sheet.dart';
@@ -33,20 +42,21 @@ import '../../widgets/playlist_cover_hero.dart';
 import '../../widgets/keyboard_expand_sheet.dart';
 import '../player/secondary_mini_player.dart';
 import 'playlist_songs_loader.dart';
+import '../../services/kugou_api/playlist_track_order.dart';
 
 class PlaylistPage extends StatefulWidget {
-  /// 可选扩展：对显示列表应用变换（默认关闭，由私有构建注入，用于筛选等）。
-  /// [pageKey] 为页面标识（'playlist'），供私有状态按页隔离。
+  /// 可选扩展：对显示列表应用变换（默认关闭，由宿主注入，用于筛选等）。
+  /// [pageKey] 为页面标识（'playlist'），供扩展状态按页隔离。
   static List<Song> Function(String pageKey, List<Song> songs)? songFilterHook;
 
-  /// 可选扩展：筛选状态变更的监听信号（默认关闭，由私有构建注入，
+  /// 可选扩展：筛选状态变更的监听信号（默认关闭，由宿主注入，
   /// 用于筛选按钮切换后触发本页重建）。
   static Listenable? songFilterListenable;
 
-  /// 可选扩展：顶栏额外操作按钮（默认关闭，由私有构建注入）。
+  /// 可选扩展：顶栏额外操作按钮（默认关闭，由宿主注入）。
   static List<Widget> Function(BuildContext context)? extraAppBarActionsBuilder;
 
-  /// 可选扩展：多选栏的额外操作按钮（默认关闭，由私有构建注入，用于批量下载等）。
+  /// 可选扩展：多选栏的额外操作按钮（默认关闭，由宿主注入，用于多选批量操作）。
   static List<Widget> Function(
     BuildContext context,
     ColorScheme colorScheme,
@@ -83,9 +93,13 @@ class PlaylistPage extends StatefulWidget {
 }
 
 class _PlaylistPageState extends State<PlaylistPage> {
+  /// A-Z 字母索引条开关（设置页控制，默认关闭）。
+  bool _alphabetIndexBarEnabled = false;
   bool _isLoading = true;
   List<Song> _songs = [];
   String? _error;
+  /// 分页中途失败导致列表不完整（部分数据已展示，提示可重试）。
+  bool _songsIncomplete = false;
   // 普通歌单（发现/热门/排行榜）的红心收藏状态
   bool _isCollected = false;
   String? _collectedListId;
@@ -93,6 +107,62 @@ class _PlaylistPageState extends State<PlaylistPage> {
   // 排序
   PlaylistSongSort _sortBy = PlaylistSongSort.time;
   bool _sortAscending = false; // 默认降序（最新在前 / Z→A / 长→短）
+  PlaylistTrackOrder? _trackOrder;
+  List<Song> _orderSongs = [];
+  bool _orderSaving = false;
+
+  void _editTrackOrder() {
+    if (_sortBy != PlaylistSongSort.time) return;
+    final listId = widget.playlist.subscribedListId ?? widget.playlist.listCreateListid;
+    if (listId == null || listId.isEmpty) return;
+    if (_undoRequest.value != null) {
+      showToast('请等待删除操作完成后再调整顺序');
+      return;
+    }
+    try {
+      final songs = sortSongsByPlaylistPosition(List<Song>.of(_songs));
+      // 本地检查条目标识，进入排序不发请求；完整性及云端变化在保存时核对。
+      validatePlaylistTrackIds(songs);
+      setState(() {
+        _trackOrder = PlaylistTrackOrder(
+          listId, null, songs, accountId: KugouApiClient().userid,
+        );
+        _orderSongs = _sortAscending ? [...songs] : songs.reversed.toList();
+      });
+    } catch (error) {
+      showToast(error is StateError ? error.message : '加载失败，请稍后重新打开排序', long: true);
+    }
+  }
+
+  void _cancelTrackOrder() {
+    if (!_orderSaving) setState(() => _trackOrder = null);
+  }
+
+  Future<void> _finishTrackOrder() async {
+    final original = _trackOrder!;
+    // 云端保存正序位置；倒序展示的拖动结果先还原为正序。
+    final reordered = _sortAscending ? _orderSongs : _orderSongs.reversed.toList();
+    if (samePlaylistTrackOrder(original.songs, reordered)) {
+      _cancelTrackOrder();
+      return;
+    }
+    setState(() => _orderSaving = true);
+    try {
+      final order = await KugouApiClient().savePlaylistTrackOrder(original, reordered);
+      if (!mounted) return;
+      setState(() {
+        _songs = order.songs;
+        _trackOrder = null;
+        _invalidateDisplaySongs();
+      });
+      final key = _cacheKey();
+      if (key != null) await FavoriteListsCache.savePlaylistSongs(key, order.songs);
+    } catch (error) {
+      showToast(error is StateError ? error.message : '保存未确认成功，请刷新后重试', long: true);
+    } finally {
+      if (mounted) setState(() => _orderSaving = false);
+    }
+  }
 
   /// 切到新维度时的默认方向表：其余维度默认升序。
   static const Set<PlaylistSongSort> _descendingByDefault = {
@@ -139,22 +209,28 @@ class _PlaylistPageState extends State<PlaylistPage> {
   /// 用于 SliverAppBar pinned 后 fade-in 显示歌单名称
   final ScrollController _scrollController = ScrollController();
 
-  /// 顶栏折叠阈值：原渐变区间 offset ∈ [224, 284]（224 = 280 - kToolbarHeight，
-  /// +60 为渐变完成点）。改为阈值切换 + 动画过渡后，SliverAppBar 只在跨越
-  /// 该阈值时重建一次（而非每帧），滚动中主线程不再承担 SliverAppBar 重建。
-  double get _appBarFoldThreshold =>
-      DetailPaneContent.headerHeight(context, 280 ) - kToolbarHeight + 60;
+  /// 顶栏渐变起点/窗口：与主页 [ScrollAwareAppBar] 同口径的 alpha 渐变，
+  /// 仅在 offset 越过 header 折叠点时渐变，窗口 60px（与原版一致）。
+  double get _appBarFadeStart =>
+      DetailPaneContent.headerHeight(context, 280 ) - kToolbarHeight;
+  static const double _appBarFadeRange = 60;
 
-  /// 折叠状态（offset 越过 [_appBarFoldThreshold] 后为 true）：
-  /// ValueNotifier 只在该状态翻转时通知，SliverAppBar 仅重建 1-2 次/滚屏。
-  final ValueNotifier<bool> _appBarCollapsed = ValueNotifier<bool>(false);
+  /// 连续渐变进度（0→1），量化到 60 档：滚动时只在跨档时重建顶栏，
+  /// 避免每帧重建 SliverAppBar（与性能口径一致），同时得到平滑 alpha 过渡。
+  final ValueNotifier<double> _appBarFade = ValueNotifier<double>(0);
+
+  /// 把 offset 映射成量化后的渐变进度（1/60 步长，控制重建频率）。
+  double _appBarFadeOf(double offset) {
+    final t = ((offset - _appBarFadeStart) / _appBarFadeRange).clamp(0.0, 1.0);
+    return (t * _appBarFadeRange).round() / _appBarFadeRange;
+  }
 
   @override
   void dispose() {
     PlaylistPage.songFilterListenable?.removeListener(_onFilterChanged);
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
-    _appBarCollapsed.dispose();
+    _appBarFade.dispose();
     _headerCoverReady.dispose();
     _searchController.dispose();
     _searchFocusNode.dispose();
@@ -166,13 +242,14 @@ class _PlaylistPageState extends State<PlaylistPage> {
   @override
   void initState() {
     super.initState();
-    _sortAscending = widget.isDefaultFavorite;
+    _sortAscending = widget.isAlbum || widget.isDefaultFavorite;
     // ignore: avoid_print
     print('[FlashTrace] PlaylistPage initState id=${widget.playlist.id} '
         'name=${widget.playlist.name} hash=$hashCode');
     // 筛选缓存的失效挂在监听上：放在 build 里会让每次页面重建都重排整个歌单
     PlaylistPage.songFilterListenable?.addListener(_onFilterChanged);
     _scrollController.addListener(_onScroll);
+    _loadAlphabetIndexBarPreference();
     _loadSortPreference();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
@@ -181,8 +258,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
       _checkCollected();
       // 页面恢复滚动位置（如返回上一页）时校正顶栏折叠状态
       if (_scrollController.hasClients) {
-        _appBarCollapsed.value =
-            _scrollController.offset >= _appBarFoldThreshold;
+        _appBarFade.value = _appBarFadeOf(_scrollController.offset);
       }
       await _startLoadingAfterEntry();
     });
@@ -255,13 +331,13 @@ class _PlaylistPageState extends State<PlaylistPage> {
         widget.playlist.id;
   }
 
-  /// 滚动监听：仅在折叠状态跨越阈值翻转时更新 notifier——
-  /// SliverAppBar 只重建 1-2 次/滚屏，滚动中绝大多数帧零顶栏重建。
+  /// 滚动监听：只更新量化后的渐变进度，跨档才通知（60 档/滚屏），
+  /// SliverAppBar 仅在跨档时重建；flexibleSpace 有实例缓存不参与重建。
   void _onScroll() {
     if (!mounted) return;
-    final collapsed = _scrollController.offset >= _appBarFoldThreshold;
-    if (collapsed != _appBarCollapsed.value) {
-      _appBarCollapsed.value = collapsed;
+    final fade = _appBarFadeOf(_scrollController.offset);
+    if (fade != _appBarFade.value) {
+      _appBarFade.value = fade;
     }
   }
 
@@ -334,6 +410,31 @@ class _PlaylistPageState extends State<PlaylistPage> {
     _cachedFilteredSongs = null;
   }
 
+  // ==================== A-Z 字母索引（仅标题排序时） ====================
+
+  /// 计算当前显示列表中**实际出现的首字母集合**，保持排序方向。
+  ///
+  /// 使用 [pinyinSortKey] 取拼音首字母，确保中文歌名也归入正确的 A-Z 段。
+  /// 非字母字符（数字、标点）归入 `#`。降序排列时列表由父级反转传入 letters。
+  List<String> _computeActiveLetters() {
+    final songs = _displaySongs;
+    if (songs.isEmpty) return const [];
+    final seen = <String>{};
+    for (final song in songs) {
+      final key = pinyinSortKey(song.displayName);
+      if (key.isEmpty) continue;
+      var first = key.substring(0, 1).toUpperCase();
+      // 非字母开头 → 归入 #
+      if (!first.contains(RegExp(r'[A-Z]'))) first = '#';
+      seen.add(first);
+    }
+    var sorted = seen.toList()..sort();
+    if (!_sortAscending) sorted = sorted.reversed.toList();
+    return sorted;
+  }
+
+
+
   /// 播放次数/最近播放数据只在首次选中对应维度时加载一次；
   /// 加载完成后使缓存失效重排。并发调用由 _sortDataLoading 去重。
   bool _sortDataLoading = false;
@@ -376,9 +477,16 @@ class _PlaylistPageState extends State<PlaylistPage> {
   static const String _kFavoriteSortAscKey = 'favorite_song_sort_asc';
 
   String get _sortByKey =>
+      widget.isAlbum ? 'album_song_sort_by' :
       widget.isDefaultFavorite ? _kFavoriteSortByKey : _kSortByKey;
   String get _sortAscKey =>
+      widget.isAlbum ? 'album_song_sort_asc' :
       widget.isDefaultFavorite ? _kFavoriteSortAscKey : _kSortAscKey;
+
+  Future<void> _loadAlphabetIndexBarPreference() async {
+    final enabled = await SettingsRepository().getPlaylistAlphabetIndexBarEnabled();
+    if (mounted) setState(() => _alphabetIndexBarEnabled = enabled);
+  }
 
   Future<void> _loadSortPreference() async {
     final prefs = await SharedPreferences.getInstance();
@@ -389,7 +497,8 @@ class _PlaylistPageState extends State<PlaylistPage> {
     );
     setState(() {
       _sortBy = restored;
-      _sortAscending = prefs.getBool(_sortAscKey) ?? widget.isDefaultFavorite;
+      _sortAscending = prefs.getBool(_sortAscKey) ??
+          (widget.isAlbum || widget.isDefaultFavorite);
       _invalidateDisplaySongs();
     });
     // 恢复的维度若依赖播放数据，立即补加载
@@ -450,8 +559,6 @@ class _PlaylistPageState extends State<PlaylistPage> {
     });
   }
 
-  // ==================== 批量下载（未移植：公开库不包含下载功能） ====================
-
   // tv: TV 构建下歌曲行的 OK 键激活（播放 / 多选切换选中）。与触屏
   // SliverM3ESegmentedList.onTap 完全同一逻辑，供 TV SliverList 分支复用。
   void _activateSongRow(int index) {
@@ -460,7 +567,12 @@ class _PlaylistPageState extends State<PlaylistPage> {
     if (_isMultiSelectMode) {
       _toggleSongSelection(song.id);
     } else {
-      context.read<PlayerProvider>().playOnlinePlaylist(_displaySongs, index);
+      // 整单播放入口：标记队列来源歌单（歌单内切歌/上下首不变更该标记）。
+      context.read<PlayerProvider>().playOnlinePlaylist(
+        _displaySongs,
+        index,
+        playingSourcePlaylistId: widget.playlist.id,
+      );
     }
   }
 
@@ -508,22 +620,11 @@ class _PlaylistPageState extends State<PlaylistPage> {
     if (listid == null || listid.isEmpty) return;
 
     final count = _selectedSongIds.length;
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showGlassConfirmDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('删除歌曲'),
-        content: Text('确定从歌单中删除选中的 $count 首歌曲吗？'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('删除'),
-          ),
-        ],
-      ),
+      title: '删除歌曲',
+      content: '确定从歌单中删除选中的 $count 首歌曲吗？',
+      confirmText: '删除',
     );
     if (confirmed != true || !mounted) return;
 
@@ -727,7 +828,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
     );
     const minChildSize = 0.3;
     const maxChildSize = 1.0;
-    showModalBottomSheet<void>(
+    showGlassModalSheet<void>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
@@ -741,77 +842,49 @@ class _PlaylistPageState extends State<PlaylistPage> {
         maxChildSize: maxChildSize,
         builderWithController: (context, scrollController, sheetController) {
           final colorScheme = Theme.of(context).colorScheme;
-          return Container(
-            decoration: BoxDecoration(
-              color: colorScheme.surface,
-              borderRadius: const BorderRadius.vertical(
-                top: Radius.circular(16),
-              ),
-            ),
-            child: Column(
-              children: [
-                DraggableSheetHeader(
-                  controller: sheetController,
-                  minChildSize: minChildSize,
-                  maxChildSize: maxChildSize,
-                  child: Column(
+          return Column(
+            children: [
+              DraggableSheetHeader(
+                controller: sheetController,
+                minChildSize: minChildSize,
+                maxChildSize: maxChildSize,
+                // 把手由玻璃 pane 提供，这里只保留标题行（可拖拽调高）。
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.lg,
+                    vertical: AppSpacing.md,
+                  ),
+                  child: Row(
                     children: [
-                      // 拖动手柄
-                      Container(
-                        margin: const EdgeInsets.only(top: AppSpacing.md),
-                        width: 40,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: colorScheme.onSurfaceVariant.withValues(
-                            alpha: 0.4,
-                          ),
-                          borderRadius: BorderRadius.circular(2),
-                        ),
+                      Icon(
+                        Icons.comment_outlined,
+                        size: 20,
+                        color: colorScheme.onSurfaceVariant,
                       ),
-                      // 标题栏
-                      Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: AppSpacing.lg,
-                          vertical: AppSpacing.md,
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              Icons.comment_outlined,
-                              size: 20,
-                              color: colorScheme.onSurfaceVariant,
-                            ),
-                            const Gap(AppSpacing.sm),
-                            Text(
-                              '评论',
-                              style: Theme.of(context).textTheme.titleMedium
-                                  ?.copyWith(fontWeight: FontWeight.w600),
-                            ),
-                            const Spacer(),
-                            IconButton(
-                              icon: const Icon(Icons.close, size: 20),
-                              onPressed: () => Navigator.pop(context),
-                            ),
-                          ],
-                        ),
+                      const Gap(AppSpacing.sm),
+                      Text(
+                        '评论',
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(fontWeight: FontWeight.w600),
+                      ),
+                      const Spacer(),
+                      IconButton(
+                        icon: const Icon(Icons.close, size: 20),
+                        onPressed: () => Navigator.pop(context),
                       ),
                     ],
                   ),
                 ),
-                Divider(
-                  height: 1,
-                  color: colorScheme.outlineVariant.withValues(alpha: 0.3),
+              ),
+              // 评论列表（使用 DraggableScrollableSheet 的 controller 实现拖拽扩展）
+              Expanded(
+                child: PlaylistCommentsView(
+                  specialId: commentId,
+                  commentType: commentType,
+                  scrollController: scrollController,
                 ),
-                // 评论列表（使用 DraggableScrollableSheet 的 controller 实现拖拽扩展）
-                Expanded(
-                  child: PlaylistCommentsView(
-                    specialId: commentId,
-                    commentType: commentType,
-                    scrollController: scrollController,
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
           );
         },
       ),
@@ -823,7 +896,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
   void _showSimilarPlaylists(BuildContext context) {
     final gid = widget.playlist.listCreateGid ?? widget.playlist.id;
     if (gid.isEmpty) return;
-    showModalBottomSheet<void>(
+    showGlassModalSheet<void>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
@@ -834,18 +907,12 @@ class _PlaylistPageState extends State<PlaylistPage> {
         expand: false,
         builder: (context, scrollController) {
           final colorScheme = Theme.of(context).colorScheme;
-          return Container(
-            decoration: BoxDecoration(
-              color: colorScheme.surface,
-              borderRadius: const BorderRadius.vertical(
-                top: Radius.circular(16),
-              ),
-            ),
-            child: _SimilarPlaylistsView(
-              gid: gid,
-              scrollController: scrollController,
-              colorScheme: colorScheme,
-            ),
+          // 实色 surface Container 已删：内容直接坐在玻璃 pane 上
+          //（顶角由 pane 的 28dp 圆角提供）。
+          return _SimilarPlaylistsView(
+            gid: gid,
+            scrollController: scrollController,
+            colorScheme: colorScheme,
           );
         },
       ),
@@ -1107,6 +1174,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
       if (!mounted) return;
       final all = result.songs;
       setState(() {
+        _songsIncomplete = !result.isComplete;
         // 网络拿到数据时正常覆盖；网络空但本地已有 cache 时保留 cache，
         // 避免断网重进歌单时被空响应覆盖掉本地缓存的歌曲
         if (all.isNotEmpty || _songs.isEmpty) {
@@ -1196,9 +1264,10 @@ class _PlaylistPageState extends State<PlaylistPage> {
         // 本 builder 只负责「筛选切换时重建」；缓存失效在 _onFilterChanged
         // （initState 注册）。在此处失效会让每次页面重建都重排整个歌单。
         return PopScope(
-          canPop: !_isMultiSelectMode,
+          canPop: !_isMultiSelectMode && _trackOrder == null && !_orderSaving,
           onPopInvokedWithResult: (didPop, _) {
             if (!didPop && _isMultiSelectMode) _exitMultiSelectMode();
+            if (!didPop && _trackOrder != null) _cancelTrackOrder();
           },
           child: Scaffold(
             body: Stack(
@@ -1210,24 +1279,30 @@ class _PlaylistPageState extends State<PlaylistPage> {
                 // 歌单的元数据/封面/描述仍可见）
                 if (_error != null)
                   _buildErrorBanner(context, colorScheme, textTheme),
+                // 分页中途失败、列表不完整：次级提示条（区别于整页加载失败）
+                if (_error == null && _songsIncomplete)
+                  _buildIncompleteBanner(colorScheme, textTheme),
                 if (_isMultiSelectMode)
                   _buildMultiSelectBar(colorScheme, textTheme),
+                if (_orderSaving) const LinearProgressIndicator(),
                 Expanded(
-                  child: CustomScrollView(
+                  child: Stack(
+                    children: [
+                      CustomScrollView(
                       controller: _scrollController,
                       slivers: [
                         if (!_isMultiSelectMode)
-                          // 顶栏只在折叠状态翻转（跨越阈值）时重建，
-                          // 滚动中不再每帧重建（背景/标题用动画过渡）
-                          ValueListenableBuilder<bool>(
-                            valueListenable: _appBarCollapsed,
-                            builder: (context, collapsed, _) => _buildAppBar(
+                          // 顶栏只在渐变进度跨档时重建（60 档），
+                          // 背景/标题用连续 alpha 过渡，与主页顶栏一致。
+                          ValueListenableBuilder<double>(
+                            valueListenable: _appBarFade,
+                            builder: (context, fade, _) => _buildAppBar(
                               context,
                               colorScheme,
                               textTheme,
                               displayPlaylist,
                               useBackgroundImage,
-                              collapsed,
+                              fade,
                             ),
                           ),
                         // 歌单介绍（默认折叠，最多显示2行，带动画）
@@ -1269,7 +1344,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
                                             size: 16,
                                             color: colorScheme.onSurfaceVariant,
                                           ),
-                                          const SizedBox(width: 6),
+                                          const Gap(AppSpacing.sm),
                                           Text(
                                             '歌单介绍',
                                             style: textTheme.labelLarge
@@ -1324,7 +1399,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
                             ),
                           ),
                         // 歌单内搜索栏（点击搜索图标后展开）
-                        if (!_isMultiSelectMode && _isSearching)
+                        if (!_isMultiSelectMode && _isSearching && _trackOrder == null)
                           SliverToBoxAdapter(
                             child: Padding(
                               padding: const EdgeInsets.fromLTRB(
@@ -1395,12 +1470,18 @@ class _PlaylistPageState extends State<PlaylistPage> {
                                 children: [
                                   Expanded(
                                     child: FilledButton.icon(
-                                      onPressed: () {
+                                      onPressed: _trackOrder != null ? null : () {
                                         final songs = _displaySongs;
                                         if (songs.isNotEmpty) {
                                           context
                                               .read<PlayerProvider>()
-                                              .playOnlinePlaylist(songs, 0);
+                                              .playOnlinePlaylist(
+                                                songs,
+                                                0,
+                                                // 整单播放入口：标记队列来源歌单
+                                                playingSourcePlaylistId:
+                                                    widget.playlist.id,
+                                              );
                                         }
                                       },
                                       icon: const Icon(Icons.play_arrow),
@@ -1412,7 +1493,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
                                   const Gap(AppSpacing.md),
                                   Expanded(
                                     child: OutlinedButton.icon(
-                                      onPressed: () {
+                                      onPressed: _trackOrder != null ? null : () {
                                         final songs = _displaySongs;
                                         if (songs.isNotEmpty) {
                                           final shuffled = List<Song>.from(
@@ -1420,13 +1501,32 @@ class _PlaylistPageState extends State<PlaylistPage> {
                                           )..shuffle();
                                           context
                                               .read<PlayerProvider>()
-                                              .playOnlinePlaylist(shuffled, 0,
-                                                );
+                                              .playOnlinePlaylist(
+                                                shuffled,
+                                                0,
+                                                // 随机整单播放：同样标记队列来源歌单
+                                                playingSourcePlaylistId:
+                                                    widget.playlist.id,
+                                              );
                                         }
                                       },
                                       icon: const Icon(Icons.shuffle),
                                       label: const Text('随机播放'),
                                     ),
+                                  ),
+                                  const Gap(AppSpacing.sm),
+                                  IconButton.filledTonal(
+                                    tooltip: '批量下载歌曲',
+                                    onPressed: _trackOrder != null
+                                        ? null
+                                        : () => SongDownloadService
+                                              .showBatchDownloadDialog(
+                                                context,
+                                                _displaySongs,
+                                                playlistTitle:
+                                                    widget.playlist.name,
+                                              ),
+                                    icon: const Icon(Icons.download_rounded),
                                   ),
                                   // 红心收藏按钮：搜索/发现页需要收藏功能，保留显示；
                                   // 「我收藏」和「我创建的歌单」可通过长按删除，隐藏红心。
@@ -1456,7 +1556,15 @@ class _PlaylistPageState extends State<PlaylistPage> {
                         // SongListItem 的整行 DpadFocusable 形成双重停点；
                         // 退回后单停点由 SongListItem 承担（OK=播放/切换选中，
                         // OK 长按=进多选），触屏路径不变。
-                        if (kTvBuild)
+                        if (_trackOrder != null)
+                          PlaylistTrackOrderList(
+                            songs: _orderSongs,
+                            enabled: !_orderSaving,
+                            onReorder: (from, to) => setState(() {
+                              _orderSongs.insert(to, _orderSongs.removeAt(from));
+                            }),
+                          )
+                        else if (kTvBuild)
                           SliverList(
                             delegate: SliverChildBuilderDelegate(
                               _buildSongRow,
@@ -1515,6 +1623,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
                         ),
                         // 搜索无结果提示
                         if (!_isLoading &&
+                            _trackOrder == null &&
                             !_isMultiSelectMode &&
                             _isSearching &&
                             _displaySongs.isEmpty &&
@@ -1551,7 +1660,29 @@ class _PlaylistPageState extends State<PlaylistPage> {
                           ),
                       ],
                     ),
+
+                    // ── A-Z 字母索引条（仅标题排序、非搜索/编辑/拖拽排序）──
+                    if (_sortBy == PlaylistSongSort.title &&
+                        _alphabetIndexBarEnabled &&
+                        !_isSearching &&
+                        !_isMultiSelectMode &&
+                        _trackOrder == null &&
+                        !kTvBuild)
+                      Positioned(
+                        right: 1,
+                        top: kToolbarHeight + 8,
+                        bottom: 0,
+                        width: 20,
+                        child: AlphabetIndexBar(
+                          scrollController: _scrollController,
+                          letters: _computeActiveLetters(),
+                          bubbleBgColor: colorScheme.primaryContainer,
+                          bubbleFgColor: colorScheme.onPrimaryContainer,
+                        ),
+                      ),
+                    ],
                   ),
+                ),
               ],
             ),
               ),
@@ -1565,66 +1696,100 @@ class _PlaylistPageState extends State<PlaylistPage> {
     );
   }
 
-  /// 顶栏 SliverAppBar：背景/标题只依赖折叠状态 [collapsed]（阈值切换），
-  /// 由 `ValueListenableBuilder<bool>` 在状态翻转时局部重建——滚动中绝大多数
-  /// 帧零重建（此前渐变 lerp 让 SliverAppBar 每帧重建、主线程每帧承担
-  /// actions/title/背景更新）；标题用 AnimatedOpacity 200ms 过渡保持平滑。
+  /// 顶栏 SliverAppBar：背景/标题依赖连续渐变进度 [fade]（量化 60 档），
+  /// 由 `ValueListenableBuilder<double>` 在跨档时局部重建——滚动中绝大多数
+  /// 帧零重建；背景用主页同款 alpha 渐变（surface.withValues(alpha: t)），
+  /// 玻璃模式顶栏透明，让滚动内容从栏下透出供玻璃按钮折射。
   Widget _buildAppBar(
     BuildContext context,
     ColorScheme colorScheme,
     TextTheme textTheme,
     Playlist displayPlaylist,
     bool useBackgroundImage,
-    bool collapsed,
+    double fade,
   ) {
+    final showTrackOrder = !widget.isAlbum &&
+        (widget.isUserCreated || widget.isDefaultFavorite) &&
+        KugouApiClient().isLoggedIn && _songs.isNotEmpty;
+    final bool glass = kLiquidGlassSupported && kLiquidGlassEnabled.value;
     return SliverAppBar(
       expandedHeight: DetailPaneContent.headerHeight(context, 280),
       pinned: true,
-      // 背景图模式：顶栏恒透明，透出页面底层的同一张壁纸；
-      // 非背景图：折叠后一次性切到 surface（原渐变 lerp 改为阈值切换，
-      // 避免 SliverAppBar 每帧重建；跨阈值时由 AnimatedOpacity 过渡）
-      backgroundColor: useBackgroundImage
+      // 玻璃模式：顶栏透明，滚动内容从栏下透出供玻璃按钮折射；
+      // 背景图模式恒透明透出壁纸；其余走主页同款 surface alpha 渐变
+      // （不再 Color.lerp 中点发灰）。
+      backgroundColor: glass || useBackgroundImage
           ? Colors.transparent
-          : (collapsed ? colorScheme.surface : Colors.transparent),
+          : colorScheme.surface.withValues(alpha: fade),
       surfaceTintColor: Colors.transparent,
       scrolledUnderElevation: 0,
+      // 保留完整头部（封面/渐变）：玻璃模式下它本身就是被折射的内容，
+      // 不能被顶栏遮罩替换掉。
+      flexibleSpace: _buildCachedFlexibleSpace(
+        context,
+        colorScheme,
+        textTheme,
+        displayPlaylist,
+        useBackgroundImage,
+      ),
+      leading: glassBackLeading(context),
       actions: [
-        // 可选扩展：私有构建注入的额外操作按钮（默认无）
+        // 可选扩展：宿主注入的额外操作按钮（默认无）
         ...?PlaylistPage.extraAppBarActionsBuilder?.call(context),
-        if (_songs.isNotEmpty)
-          IconButton(
+        if (showTrackOrder)
+          AppIconButton(
+            tooltip: _sortBy != PlaylistSongSort.time
+                ? '请先切换为歌单顺序'
+                : _trackOrder == null ? '自由排序' : '完成排序',
+            icon: Icon(
+              _trackOrder == null ? Icons.sort : Icons.check,
+              size: 20,
+              color: _trackOrder == null ? null : colorScheme.primary,
+            ),
+            onPressed: _isLoading || _isMultiSelectMode || _orderSaving ||
+                _sortBy != PlaylistSongSort.time
+                ? null : _trackOrder == null ? _editTrackOrder : _finishTrackOrder,
+          ),
+        if (_songs.isNotEmpty && _trackOrder == null)
+          AppIconButton(
             icon: Icon(_isSearching ? Icons.close : Icons.search),
             onPressed: _toggleSearch,
           ),
-        if (_songs.isNotEmpty)
-          IconButton(
+        if (_songs.isNotEmpty && _trackOrder == null)
+          AppIconButton(
             icon: const Icon(Icons.comment_outlined),
             onPressed: () => _showCommentsSheet(context),
             tooltip: '评论',
           ),
-        if (_songs.isNotEmpty)
-          IconButton(
+        if (_songs.isNotEmpty && _trackOrder == null)
+          AppIconButton(
             icon: const Icon(Icons.my_location),
             onPressed: _scrollToPlayingSong,
             tooltip: '定位正在播放',
           ),
-        // 专辑详情（isAlbum）不展示相似歌单
-        if (_songs.isNotEmpty && !widget.isAlbum)
-          IconButton(
+        // 专辑详情（isAlbum）与用户自建歌单（isUserCreated）不展示相似歌单
+        if (_songs.isNotEmpty &&
+            !widget.isAlbum &&
+            !widget.isUserCreated &&
+            _trackOrder == null)
+          AppIconButton(
             icon: const Icon(Icons.auto_awesome),
             onPressed: () => _showSimilarPlaylists(context),
             tooltip: '相似歌单',
           ),
-        if (_songs.isNotEmpty)
+        if (_songs.isNotEmpty && _trackOrder == null)
           M3ESortButton<PlaylistSongSort>(
+            glass: glass,
             tooltip: '排序',
+            // 新增自由排序时，高亮范围向左扩展一个按钮位。
+            panelWidth: showTrackOrder ? 268 : 220,
             // 图标随升/降序切换（与本地音乐页一致）
             icon: _sortAscending
                 ? Icons.arrow_upward_rounded
                 : Icons.arrow_downward_rounded,
             current: _sortBy,
-            options: const [
-              (value: PlaylistSongSort.time, label: '添加时间'),
+            options: [
+              (value: PlaylistSongSort.time, label: widget.isAlbum ? '专辑顺序' : '歌单顺序'),
               (value: PlaylistSongSort.title, label: '歌曲名称'),
               (value: PlaylistSongSort.artist, label: '歌手名'),
               (value: PlaylistSongSort.duration, label: '时长'),
@@ -1634,7 +1799,8 @@ class _PlaylistPageState extends State<PlaylistPage> {
             onPicked: (value) {
               setState(() {
                 _sortBy = value;
-                _sortAscending = !_descendingByDefault.contains(value);
+                _sortAscending = (widget.isAlbum && value == PlaylistSongSort.time) ||
+                    !_descendingByDefault.contains(value);
                 _invalidateDisplaySongs();
               });
               _saveSortPreference();
@@ -1650,24 +1816,15 @@ class _PlaylistPageState extends State<PlaylistPage> {
             },
           ),
       ],
-      // pinned 后顶栏标题：折叠后 fade-in（AnimatedOpacity 200ms 过渡）
-      title: AnimatedOpacity(
-        duration: const Duration(milliseconds: 200),
-        opacity: collapsed ? 1.0 : 0.0,
+      // pinned 后顶栏标题：与背景同一渐变进度连续淡入（主页同款口径）。
+      title: Opacity(
+        opacity: fade,
         child: Text(
           displayPlaylist.name,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600),
         ),
-      ),
-      // 不用 FlexibleSpaceBar：折叠时封面与文字按可用高度缩放。
-      flexibleSpace: _buildCachedFlexibleSpace(
-        context,
-        colorScheme,
-        textTheme,
-        displayPlaylist,
-        useBackgroundImage,
       ),
     );
   }
@@ -1832,7 +1989,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
                                     ),
                             ),
                           ),
-                          const SizedBox(width: 20),
+                          const Gap(AppSpacing.xl),
                           Expanded(
                             // 文字区可视高度随 availH 收缩：超出部分由 ClipRect
                             // 裁掉并配合淡出（opacity），封面缩小时不会残留文字
@@ -1966,6 +2123,44 @@ class _PlaylistPageState extends State<PlaylistPage> {
     );
   }
 
+  /// 列表不完整提示条：分页中途失败，当前展示的是部分歌曲，
+  /// 排序结果也只覆盖已载部分；提供重新加载入口。
+  Widget _buildIncompleteBanner(
+    ColorScheme colorScheme,
+    TextTheme textTheme,
+  ) {
+    return Material(
+      color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.9),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg, vertical: 8),
+        child: Row(
+          children: [
+            Icon(
+              Icons.warning_amber_outlined,
+              size: 16,
+              color: colorScheme.onSurfaceVariant,
+            ),
+            const Gap(AppSpacing.sm),
+            Expanded(
+              child: Text(
+                '歌单未加载完整，当前排序仅覆盖已载歌曲',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: textTheme.bodySmall?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+            TextButton(
+              onPressed: _fetchSongs,
+              child: const Text('重新加载'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   /// 多选模式顶栏：关闭 / 已选 N 首 / 全选 / 删除
   Widget _buildMultiSelectBar(ColorScheme colorScheme, TextTheme textTheme) {
     final selectedCount = _selectedSongIds.length;
@@ -2006,7 +2201,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
                 onPressed: _toggleSelectAll,
                 tooltip: allSelected ? '取消全选' : '全选',
               ),
-              // 可选扩展：私有构建注入的额外操作按钮（默认无）
+              // 可选扩展：宿主注入的额外操作按钮（默认无）
               ...?PlaylistPage.extraMultiSelectActions?.call(
                 context,
                 colorScheme,
