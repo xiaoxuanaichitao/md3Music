@@ -18,7 +18,7 @@ void main() {
     test('sanitizeFileName removes illegal filesystem characters', () {
       expect(
         SongDownloadService.sanitizeFileName('Artist / Title: *?<>|"'),
-        'Artist _ Title_ _____',
+        'Artist _ Title_ ______',
       );
       expect(
         SongDownloadService.sanitizeFileName('  周杰伦  -  晴天  '),
