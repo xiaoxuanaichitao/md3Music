@@ -43,17 +43,30 @@ void main() {
       expect(dark.cardTheme.shape, isA<BeveledRectangleBorder>());
 
       expect(oled.colorScheme.surface, Colors.black);
+
+      // 支持自定义/动态主题色换色，同时保留雪花石膏底与切角几何
+      final sapphire = AppTheme.lightThemeFromSeed(
+        AppTheme.defaultSeedColor,
+        crystalUi: true,
+        crystalAccentSeed: const Color(0xFF0061A4),
+      );
+      expect(sapphire.colorScheme.surface, CrystalPalette.lightCanvas);
+      expect(sapphire.colorScheme.primary, isNot(CrystalPalette.lightCrimson));
+      expect(
+        HSLColor.fromColor(sapphire.colorScheme.primary).hue,
+        closeTo(HSLColor.fromColor(const Color(0xFF0061A4)).hue, 2.0),
+      );
     });
 
-    test('SettingsRepository 持久化绯晶雅韵 UI 开关', () async {
+    test('SettingsRepository 持久化绯晶雅韵 UI 开关（新用户默认开启）', () async {
       SharedPreferences.setMockInitialValues({});
       final repo = SettingsRepository();
 
-      expect(await repo.getCrystalUiEnabled(), isFalse);
-      await repo.setCrystalUiEnabled(true);
       expect(await repo.getCrystalUiEnabled(), isTrue);
       await repo.setCrystalUiEnabled(false);
       expect(await repo.getCrystalUiEnabled(), isFalse);
+      await repo.setCrystalUiEnabled(true);
+      expect(await repo.getCrystalUiEnabled(), isTrue);
     });
 
     testWidgets('CrystalUiPreviewCard 与 CrystalAmbientBackground 可正常渲染并响应切换', (

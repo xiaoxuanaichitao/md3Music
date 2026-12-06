@@ -265,14 +265,16 @@ Future<(bool, bool, bool, ThemeMode?)> runBootstrap() async {
     });
   }
 
-  // 检测是否需要显示首次启动引导页（仅新安装/未完成教程时弹出）
-  bool needsOnboarding = false;
+  // 新用户无需新手引导教程，首次启动直接跳过引导页
+  const bool needsOnboarding = false;
   var initialUseBackgroundImage = false;
   // 主题模式播种值：null = 未持久化过，保持 ThemeProvider 初值 ThemeMode.system
   ThemeMode? initialThemeMode;
   try {
     final prefs = await prefsFuture;
-    needsOnboarding = !(prefs.getBool(kOnboardingCompletedKey) ?? false);
+    if (!(prefs.getBool(kOnboardingCompletedKey) ?? false)) {
+      unawaited(prefs.setBool(kOnboardingCompletedKey, true));
+    }
     initialUseBackgroundImage =
         prefs.getBool(ThemeProvider.backgroundImageEnabledPreferenceKey) ??
             false;
@@ -574,9 +576,7 @@ Future<void> requestPermissions() async {
 /// 也不能因一次 prefs 异常让用户永久丢掉通知权限（= 丢掉锁屏播控）。
 Future<bool> _isFirstLaunchFlowFinished() async {
   try {
-    final prefs = await SharedPreferences.getInstance();
-    final onboardingDone = prefs.getBool(kOnboardingCompletedKey) ?? false;
-    return onboardingDone && await isUserAgreementAccepted();
+    return await isUserAgreementAccepted();
   } catch (_) {
     return true;
   }

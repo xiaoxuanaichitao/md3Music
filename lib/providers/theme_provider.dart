@@ -87,7 +87,7 @@ class ThemeProvider extends ChangeNotifier {
   // 开启且提取成功时优先级高于系统壁纸色（见 effectiveSeedColor）。
   bool _useCoverSeedColor = false;
   Color? _coverSeedColor;
-  bool _useAmStylePlayer = false;
+  bool _useAmStylePlayer = true;
   late final Future<void> amStylePlayerReady;
   late final Future<void> windowsSettingsReady;
   Color? _manualSeedColor;
@@ -130,8 +130,8 @@ class ThemeProvider extends ChangeNotifier {
   bool _emphasizedTypography = true;
   // MD3E 表现力组件样式（胶囊按钮/新版弹层/开关主题）：默认关闭，保留经典风格
   bool _md3eComponentTheme = false;
-  // 绯晶雅韵 UI（雪花石膏/曜石晶簇画布 + 绯红切面菱形 + 细线星轨）：默认关闭
-  bool _crystalUiEnabled = false;
+  // 绯晶雅韵 UI（雪花石膏/曜石晶簇画布 + 切面菱形底栏 + 细线星轨）：新用户默认开启
+  bool _crystalUiEnabled = true;
 
   ThemeMode get themeMode => _themeMode;
   bool get useDynamicColor => _useDynamicColor;
@@ -214,6 +214,22 @@ class ThemeProvider extends ChangeNotifier {
       return _systemSeedColor!;
     }
     return _manualSeedColor ?? AppTheme.defaultSeedColor;
+  }
+
+  /// 绯晶雅韵模式生效的主色种子：
+  /// 优先遵循封面取色 / 背景莫奈取色 / 系统主题色 / 用户手动选色；
+  /// 均未开启/未手选时返回 null，使用绯晶默认宝石绯红。
+  Color? get crystalAccentSeedColor {
+    if (_useCoverSeedColor && _coverSeedColor != null) {
+      return _coverSeedColor;
+    }
+    if (_useBackgroundImage && _useBackgroundMonet && _backgroundSeedColor != null) {
+      return _backgroundSeedColor;
+    }
+    if (_useDynamicColor && _systemSeedColor != null) {
+      return _systemSeedColor;
+    }
+    return _manualSeedColor;
   }
 
   /// 当前生效的 fontFamily（传给 AppTheme）：
@@ -426,10 +442,10 @@ class ThemeProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 加载「Apple Music 风格播放页」开关持久化值，默认关闭。
+  /// 加载「Apple Music 风格播放页」开关持久化值，新用户默认开启。
   Future<void> _loadAmStylePlayer() async {
     final prefs = await SharedPreferences.getInstance();
-    _useAmStylePlayer = prefs.getBool(_amStylePlayerKey) ?? false;
+    _useAmStylePlayer = prefs.getBool(_amStylePlayerKey) ?? true;
     notifyListeners();
   }
 

@@ -263,10 +263,9 @@ class CrystalFacetedButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool isLight = Theme.of(context).brightness == Brightness.light;
-    final Color primary = isLight
-        ? CrystalPalette.lightCrimson
-        : CrystalPalette.darkCrimson;
+    final theme = Theme.of(context);
+    final bool isLight = theme.brightness == Brightness.light;
+    final Color primary = theme.colorScheme.primary;
     final Color gold = isLight
         ? CrystalPalette.lightGold
         : CrystalPalette.darkGold;
@@ -322,27 +321,34 @@ class CrystalClusterEmblem extends StatelessWidget {
     super.key,
     required this.isLight,
     this.size = 112,
+    this.accentColor,
   });
 
   final bool isLight;
   final double size;
+  final Color? accentColor;
 
   @override
   Widget build(BuildContext context) {
+    final Color core = accentColor ?? Theme.of(context).colorScheme.primary;
     return SizedBox(
       width: size,
       height: size,
       child: CustomPaint(
-        painter: _CrystalClusterPainter(isLight: isLight),
+        painter: _CrystalClusterPainter(isLight: isLight, accent: core),
       ),
     );
   }
 }
 
 class _CrystalClusterPainter extends CustomPainter {
-  const _CrystalClusterPainter({required this.isLight});
+  const _CrystalClusterPainter({
+    required this.isLight,
+    required this.accent,
+  });
 
   final bool isLight;
+  final Color accent;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -353,12 +359,8 @@ class _CrystalClusterPainter extends CustomPainter {
 
     final Color ink = isLight ? CrystalPalette.lightInk : CrystalPalette.darkInk;
     final Color gold = isLight ? CrystalPalette.lightGold : CrystalPalette.darkGold;
-    final Color crimson = isLight
-        ? CrystalPalette.lightCrimson
-        : CrystalPalette.darkCrimson;
-    final Color crimsonDeep = isLight
-        ? CrystalPalette.lightCrimsonDeep
-        : CrystalPalette.darkCrimsonDeep;
+    final Color crimson = accent;
+    final Color crimsonDeep = Color.lerp(accent, Colors.black, 0.34)!;
 
     // 1. 外圈星轨细线与微小节点
     final Paint orbitPaint = Paint()
@@ -504,7 +506,7 @@ class _CrystalClusterPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _CrystalClusterPainter oldDelegate) =>
-      oldDelegate.isLight != isLight;
+      oldDelegate.isLight != isLight || oldDelegate.accent != accent;
 }
 
 /// 设置页「绯晶雅韵 UI」实时预览卡：
@@ -523,7 +525,8 @@ class CrystalUiPreviewCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool isLight = Theme.of(context).brightness == Brightness.light;
+    final theme = Theme.of(context);
+    final bool isLight = theme.brightness == Brightness.light;
     final Color canvasColor = isLight
         ? CrystalPalette.lightCanvas
         : CrystalPalette.darkCanvas;
@@ -531,9 +534,9 @@ class CrystalUiPreviewCard extends StatelessWidget {
     final Color inkMuted = isLight
         ? CrystalPalette.lightInkMuted
         : CrystalPalette.darkInkMuted;
-    final Color primary = isLight
-        ? CrystalPalette.lightCrimson
-        : CrystalPalette.darkCrimson;
+    final Color primary = enabled
+        ? theme.colorScheme.primary
+        : (isLight ? CrystalPalette.lightCrimson : CrystalPalette.darkCrimson);
     final Color gold = isLight
         ? CrystalPalette.lightGold
         : CrystalPalette.darkGold;
@@ -632,7 +635,11 @@ class CrystalUiPreviewCard extends StatelessWidget {
                         Row(
                           crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
-                            CrystalClusterEmblem(isLight: isLight, size: 104),
+                            CrystalClusterEmblem(
+                              isLight: isLight,
+                              size: 104,
+                              accentColor: primary,
+                            ),
                             const SizedBox(width: 10),
                             Expanded(
                               child: Column(

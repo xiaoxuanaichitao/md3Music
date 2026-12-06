@@ -540,12 +540,12 @@ class SettingsRepository {
     await prefs.setBool(_keyMd3eComponentTheme, value);
   }
 
-  /// 「绯晶雅韵 UI」开关（默认关闭）：高雅切面晶石 + 绯红宝石 + 细线星轨外观风格。
+  /// 「绯晶雅韵 UI」开关（新用户默认开启）：高雅切面晶石 + 细线星轨外观风格，支持自定义换色。
   static const String _keyCrystalUiEnabled = 'settings_crystal_ui_enabled';
 
   Future<bool> getCrystalUiEnabled() async {
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getBool(_keyCrystalUiEnabled) ?? false;
+    return prefs.getBool(_keyCrystalUiEnabled) ?? true;
   }
 
   Future<void> setCrystalUiEnabled(bool value) async {

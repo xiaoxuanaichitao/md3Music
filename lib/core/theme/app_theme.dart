@@ -214,10 +214,12 @@ class AppTheme {
     DynamicSchemeVariant schemeVariant = defaultSchemeVariant,
     bool md3eComponents = false,
     bool crystalUi = false,
+    Color? crystalAccentSeed,
   }) {
     if (crystalUi) {
       final crystalScheme = CrystalUiTheme.buildColorScheme(
         brightness: Brightness.light,
+        accentSeed: crystalAccentSeed,
         textColor: textColor,
       );
       final base = _buildTheme(
@@ -277,10 +279,12 @@ class AppTheme {
     DynamicSchemeVariant schemeVariant = defaultSchemeVariant,
     bool md3eComponents = false,
     bool crystalUi = false,
+    Color? crystalAccentSeed,
   }) {
     if (crystalUi) {
       final crystalScheme = CrystalUiTheme.buildColorScheme(
         brightness: Brightness.dark,
+        accentSeed: crystalAccentSeed,
         useOledBlack: useOledBlack,
         textColor: textColor,
       );

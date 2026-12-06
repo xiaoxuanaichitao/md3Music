@@ -59,32 +59,57 @@ class CrystalPalette {
 class CrystalUiTheme {
   const CrystalUiTheme._();
 
-  /// 构建「绯晶雅韵」专属 [ColorScheme]。
+  /// 将任意种子色调校为高雅晶石宝石主色（保留用户色相，保证浅/深底色上的清晰对比度）。
+  static Color _resolveAccent(Color? accentSeed, {required bool isLight}) {
+    if (accentSeed == null) {
+      return isLight ? CrystalPalette.lightCrimson : CrystalPalette.darkCrimson;
+    }
+    final hsl = HSLColor.fromColor(accentSeed);
+    final double sat = hsl.saturation < 0.08
+        ? hsl.saturation
+        : hsl.saturation.clamp(isLight ? 0.42 : 0.48, isLight ? 0.80 : 0.86);
+    final double light = isLight
+        ? hsl.lightness.clamp(0.30, 0.44)
+        : hsl.lightness.clamp(0.54, 0.68);
+    return hsl.withSaturation(sat).withLightness(light).toColor();
+  }
+
+  /// 构建「绯晶雅韵」专属 [ColorScheme]（支持跟随自定义/封面/动态主题色换色）。
   static ColorScheme buildColorScheme({
     required Brightness brightness,
+    Color? accentSeed,
     bool useOledBlack = false,
     Color? textColor,
   }) {
     final bool isLight = brightness == Brightness.light;
+    final Color primary = _resolveAccent(accentSeed, isLight: isLight);
+    final Color primaryContainer = isLight
+        ? Color.lerp(primary, CrystalPalette.lightCanvas, 0.86)!
+        : Color.lerp(primary, CrystalPalette.darkCanvas, 0.76)!;
+    final Color onPrimaryContainer = isLight
+        ? Color.lerp(primary, Colors.black, 0.32)!
+        : Color.lerp(primary, Colors.white, 0.78)!;
+    final Color inversePrimary = _resolveAccent(accentSeed, isLight: !isLight);
+
     ColorScheme scheme = isLight
-        ? const ColorScheme(
+        ? ColorScheme(
             brightness: Brightness.light,
-            primary: CrystalPalette.lightCrimson,
+            primary: primary,
             onPrimary: Colors.white,
-            primaryContainer: CrystalPalette.lightCrimsonSoft,
-            onPrimaryContainer: CrystalPalette.lightCrimsonDeep,
+            primaryContainer: primaryContainer,
+            onPrimaryContainer: onPrimaryContainer,
             secondary: CrystalPalette.lightGold,
             onSecondary: Colors.white,
-            secondaryContainer: CrystalPalette.lightCrimsonSoft,
-            onSecondaryContainer: CrystalPalette.lightCrimson,
+            secondaryContainer: primaryContainer,
+            onSecondaryContainer: primary,
             tertiary: CrystalPalette.lightQuartz,
             onTertiary: Colors.white,
             tertiaryContainer: CrystalPalette.lightQuartzSoft,
-            onTertiaryContainer: Color(0xFF29384D),
-            error: Color(0xFFB3261E),
+            onTertiaryContainer: const Color(0xFF29384D),
+            error: const Color(0xFFB3261E),
             onError: Colors.white,
-            errorContainer: Color(0xFFF9DEDC),
-            onErrorContainer: Color(0xFF410E0B),
+            errorContainer: const Color(0xFFF9DEDC),
+            onErrorContainer: const Color(0xFF410E0B),
             surface: CrystalPalette.lightCanvas,
             onSurface: CrystalPalette.lightInk,
             surfaceContainerLowest: CrystalPalette.lightCanvasCenter,
@@ -95,23 +120,23 @@ class CrystalUiTheme {
             onSurfaceVariant: CrystalPalette.lightInkMuted,
             outline: CrystalPalette.lightOutline,
             outlineVariant: CrystalPalette.lightHairline,
-            shadow: Color(0x14000000),
-            scrim: Color(0x66000000),
+            shadow: const Color(0x14000000),
+            scrim: const Color(0x66000000),
             inverseSurface: CrystalPalette.darkSurfaceContainer,
             onInverseSurface: CrystalPalette.darkInk,
-            inversePrimary: CrystalPalette.darkCrimson,
+            inversePrimary: inversePrimary,
             surfaceTint: Colors.transparent,
           )
         : ColorScheme(
             brightness: Brightness.dark,
-            primary: CrystalPalette.darkCrimson,
+            primary: primary,
             onPrimary: Colors.white,
-            primaryContainer: CrystalPalette.darkCrimsonSoft,
-            onPrimaryContainer: const Color(0xFFFFD8DF),
+            primaryContainer: primaryContainer,
+            onPrimaryContainer: onPrimaryContainer,
             secondary: CrystalPalette.darkGold,
             onSecondary: const Color(0xFF231A0B),
-            secondaryContainer: CrystalPalette.darkCrimsonSoft,
-            onSecondaryContainer: const Color(0xFFFFD8DF),
+            secondaryContainer: primaryContainer,
+            onSecondaryContainer: onPrimaryContainer,
             tertiary: CrystalPalette.darkQuartz,
             onTertiary: const Color(0xFF101D2D),
             tertiaryContainer: CrystalPalette.darkQuartzSoft,
@@ -144,7 +169,7 @@ class CrystalUiTheme {
             scrim: const Color(0x99000000),
             inverseSurface: CrystalPalette.lightCanvas,
             onInverseSurface: CrystalPalette.lightInk,
-            inversePrimary: CrystalPalette.lightCrimson,
+            inversePrimary: inversePrimary,
             surfaceTint: Colors.transparent,
           );
 

@@ -66,6 +66,7 @@ import '../../widgets/player_seek_bar.dart';
 import '../../widgets/tv_dropdown_menu.dart';
 import '../../core/theme/app_dimens.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/theme/crystal_ui_theme.dart';
 import '../../core/widgets/crystal_ui_elements.dart';
 import '../../core/theme/motion_constants.dart';
 import '../../data/repositories/settings_repository.dart';
@@ -3567,14 +3568,33 @@ class _SettingsPageState extends State<SettingsPage>
                               ? '跟随系统壁纸取色'
                               : '手动选择种子色')),
             ),
-            trailing: Container(
-              width: 24,
-              height: 24,
-              decoration: BoxDecoration(
-                color: themeProvider.effectiveSeedColor,
-                shape: BoxShape.circle,
-                border: Border.all(color: colorScheme.outline, width: 1.5),
-              ),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (themeProvider.crystalUiEnabled &&
+                    themeProvider.manualSeedColor != null &&
+                    !themeProvider.useDynamicColor &&
+                    !themeProvider.useCoverSeedColor &&
+                    !(themeProvider.isBackgroundImageEffective &&
+                        themeProvider.useBackgroundMonet))
+                  AppIconButton(
+                    tooltip: '恢复默认绯红',
+                    icon: const Icon(Icons.restart_alt, size: 18),
+                    onPressed: () => themeProvider.setManualSeedColor(null),
+                  ),
+                Container(
+                  width: 24,
+                  height: 24,
+                  decoration: BoxDecoration(
+                    color: themeProvider.crystalUiEnabled
+                        ? (themeProvider.crystalAccentSeedColor ??
+                              CrystalPalette.lightCrimson)
+                        : themeProvider.effectiveSeedColor,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: colorScheme.outline, width: 1.5),
+                  ),
+                ),
+              ],
             ),
             onTap: () => _showSeedColorPicker(themeProvider),
           ),
@@ -5993,8 +6013,9 @@ class _SettingsPageState extends State<SettingsPage>
       context: context,
       showDragHandle: true,
       builder: (ctx) => SeedColorPicker(
-        currentColor:
-            themeProvider.manualSeedColor ?? AppTheme.defaultSeedColor,
+        currentColor: themeProvider.crystalUiEnabled
+            ? (themeProvider.manualSeedColor ?? CrystalPalette.lightCrimson)
+            : (themeProvider.manualSeedColor ?? AppTheme.defaultSeedColor),
         onSelected: (color) {
           themeProvider.setManualSeedColor(color);
           Navigator.pop(ctx);
