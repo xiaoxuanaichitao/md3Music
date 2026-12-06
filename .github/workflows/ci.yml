@@ -67,25 +67,38 @@ jobs:
       - name: Flutter analyze
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
-      - name: Download release keystore
+      - name: Run TianLe core unit tests
+        run: |
+          flutter test \
+            test/core/services/song_download_service_test.dart \
+            test/core/services/song_cover_saver_test.dart \
+            test/core/services/image_gallery_saver_test.dart \
+            test/modules/update/github_release_client_test.dart \
+            test/modules/update/release_version_test.dart \
+            test/modules/update/update_check_service_test.dart
+
+      - name: Prepare release keystore
         id: keystore
         continue-on-error: true
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
           set -e
-          echo "Downloading release.keystore..."
-          if ! curl -fL --retry 3 -o /tmp/release.keystore \
-              "https://github.com/${GITHUB_REPOSITORY}/releases/download/keystore/release.keystore"; then
-            echo "当前仓库未找到 keystore release，回退拉取固定签名 release.keystore..."
-            if ! curl -fL --retry 3 -o /tmp/release.keystore \
-                "https://github.com/zzyoxml/md3Music/releases/download/keystore/release.keystore"; then
-              echo "keystore 不存在，使用 debug keystore"
-              echo "keystore_available=false" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
+          if [ -n "${KEYSTORE_BASE64}" ]; then
+            echo "Decoding release.keystore from ANDROID_KEYSTORE_BASE64 secret..."
+            printf '%s' "${KEYSTORE_BASE64}" | base64 --decode > android/app/release.keystore
+            echo "keystore_available=true" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
-          cp /tmp/release.keystore android/app/release.keystore
-          rm /tmp/release.keystore
-          echo "keystore_available=true" >> "$GITHUB_OUTPUT"
+          echo "Downloading release.keystore from current repository release..."
+          if curl -fL --retry 3 -o /tmp/release.keystore \
+              "https://github.com/${GITHUB_REPOSITORY}/releases/download/keystore/release.keystore"; then
+            mv /tmp/release.keystore android/app/release.keystore
+            echo "keystore_available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::未配置 ANDROID_KEYSTORE_BASE64 且当前仓库未找到 keystore release，回退使用 debug 签名（不会拉取上游签名，避免覆盖安装冲突）"
+            echo "keystore_available=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Generate keystore.properties (for CI)
         if: steps.keystore.outputs.keystore_available == 'true'
@@ -102,11 +115,15 @@ jobs:
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
 
-      # 仅构建标准版 Release APK（lite flavor, arm64-v8a, Skia），自动递增 build-number 防止覆盖安装版本冲突
+      # 仅构建标准版 Release APK（lite flavor, arm64-v8a, Skia），基于 pubspec build-number 递增防止覆盖安装版本倒挂
       - name: Flutter build APK (lite, release, arm64-v8a, Skia)
         run: |
-          ver="$(grep -m1 '^version:' pubspec.yaml | sed 's/^version:[[:space:]]*//' | cut -d+ -f1)"
-          build_num=$((120 + GITHUB_RUN_NUMBER))
+          raw_ver="$(grep -m1 '^version:' pubspec.yaml | sed 's/^version:[[:space:]]*//')"
+          ver="${raw_ver%%+*}"
+          base_build="$(printf '%s' "$raw_ver" | sed -n 's/^[^+]*+\([0-9][0-9]*\).*/\1/p')"
+          base_build="${base_build:-130}"
+          build_num=$((base_build + GITHUB_RUN_NUMBER))
+          echo "Building TianLe ${ver} (build-number=${build_num})"
           flutter build apk --release --flavor lite --split-per-abi --target-platform android-arm64 \
             --build-name="${ver}" \
             --build-number="${build_num}" \
@@ -130,12 +147,12 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      - name: Create TianLe Release
+      - name: Create or update TianLe Release
         if: github.event_name == 'push' ||
           github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ env.VER }}-b${{ github.run_number }}
+          tag_name: v${{ env.VER }}
           name: 天乐 v${{ env.VER }}
           body: |
             ## 天乐 v${{ env.VER }}（个人专版）
@@ -144,9 +161,9 @@ jobs:
             - **TianLe-${{ env.VER }}.apk** — 标准版 64位（Android arm64-v8a，Skia 渲染引擎，支持覆盖安装更新）
 
             ### ✨ 核心亮点
-            - **同步上游最新内核（至 2026-12-05）**：液态玻璃 UI、MD3E 主题、新版高性能歌词引擎、登录后自动签到、ALAC 软解、音频焦点无声与后台划掉停播修复、本地指定文件夹扫描与去重
-            - **天乐专属更新检测**：启动自动检查及「设置 → 关于」手动检测咱们自己仓库的新版并一键下载 APK
-            - **下载体验全面升级**：五档音质选择 + 实时下载进度条（支持后台/取消）+ 可选同时保存同名 `.lrc` 歌词与封面 + 下载完自动刷新本地曲库 + 歌单/专辑一键批量下载
+            - **同步上游最新内核**：液态玻璃 UI、MD3E 主题、新版高性能歌词引擎、登录后自动签到、ALAC 软解、音频焦点无声与后台划掉停播修复、本地指定文件夹扫描与去重
+            - **天乐专属更新检测**：启动自动检查及「设置 → 关于」手动检测新版，支持直连或镜像加速下载 APK
+            - **下载体验全面升级**：五档音质选择（记住偏好）+ 实时下载进度条（支持后台/取消）+ 跳过已下载防重 + 可选同时保存同名 `.lrc` 歌词与封面 + 批量并发下载与失败一键重试 + 自动刷新本地曲库
             - **封面保存**：支持保存 1000px 高清静态封面及动态封面（MP4 视频）至系统相册
           prerelease: false
           make_latest: true

@@ -1,0 +1,49 @@
+# Flutter / Dart
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+.pub-cache/
+.pub/
+build/
+*.iml
+*.ipr
+*.iws
+.idea/
+.vscode/
+
+# Signing keys & local secrets (NEVER commit!)
+*.keystore
+*.jks
+keystore.properties
+local.properties
+google-services.json
+
+# Build artifacts & release packages
+*.apk
+*.aab
+*.idsig
+/天乐-Windows电脑版/
+/天乐-Windows电脑版.zip
+/TianLe-*.zip
+/md3music-*.zip
+
+# Android / Gradle
+android/.gradle/
+android/app/build/
+android/captures/
+android/local.properties
+android/key.properties
+
+# Windows / CMake
+windows/flutter/ephemeral/
+
+# Rust build outputs
+kugou_api_server/rust/target/
+
+# Misc / temporary / git import scratch
+.import.fastimport
+tmp/
+.DS_Store
+Thumbs.db
+*.log

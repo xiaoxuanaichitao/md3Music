@@ -51,4 +51,16 @@ class ImageSaverPluginTest {
     fun `不同名原样返回`() {
         assertEquals("b.jpg", ImageSaverPlugin.dedupeFileName("b.jpg") { false })
     }
+
+    @Test
+    fun `音频文件名保留空格并截断时保留扩展名`() {
+        assertEquals(
+            "周杰伦 - 晴天.flac",
+            ImageSaverPlugin.sanitizeMediaFileName("周杰伦 - 晴天.flac", "audio.mp3"),
+        )
+        val longAudio = "歌".repeat(120) + ".flac"
+        val out = ImageSaverPlugin.sanitizeMediaFileName(longAudio, "audio.mp3")
+        assertEquals(90, out.length)
+        assertEquals(".flac", out.substring(out.lastIndexOf('.')))
+    }
 }

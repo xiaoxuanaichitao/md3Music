@@ -6,6 +6,16 @@ import 'github_release_client.dart';
 const updateProjectUrl =
     'https://github.com/${GithubReleaseClient.owner}/${GithubReleaseClient.repo}';
 const updateOfficialWebsiteUrl = 'https://md3music.ccwu.cc/';
+const updateGithubMirrorPrefix = 'https://gh-proxy.org/';
+
+/// 为 GitHub Release 直链构造国内镜像加速链接；非 GitHub 链接原样返回。
+String buildMirrorUpdateUrl(String rawUrl) {
+  final trimmed = rawUrl.trim();
+  if (trimmed.startsWith('https://github.com/')) {
+    return '$updateGithubMirrorPrefix$trimmed';
+  }
+  return trimmed;
+}
 
 /// 网页下载是应用内更新之外的备用入口，交给系统默认浏览器处理。
 Future<void> openUpdateWebPage(String url) async {

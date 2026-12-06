@@ -1,18 +1,32 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:md3music/modules/update/github_release_client.dart';
 import 'package:md3music/modules/update/release_info.dart';
+import 'package:md3music/modules/update/update_web_links.dart';
 
 void main() {
   test('仓库地址为唯一来源常量', () {
     expect(
       GithubReleaseClient.apiLatestUri.toString(),
-      'https://api.github.com/repos/zzyoxml/md3Music/releases/latest',
+      'https://api.github.com/repos/xiaoxuanaichitao/md3Music/releases/latest',
     );
     expect(
       GithubReleaseClient.htmlLatestUri.toString(),
-      'https://github.com/zzyoxml/md3Music/releases/latest',
+      'https://github.com/xiaoxuanaichitao/md3Music/releases/latest',
     );
     expect(GithubReleaseClient.userAgent, isNotEmpty);
+  });
+
+  test('buildMirrorUpdateUrl 为 GitHub 直链附加镜像前缀，非 GitHub 链接原样返回', () {
+    expect(
+      buildMirrorUpdateUrl(
+        'https://github.com/xiaoxuanaichitao/md3Music/releases/download/v6.5.1/TianLe-6.5.1.apk',
+      ),
+      '${updateGithubMirrorPrefix}https://github.com/xiaoxuanaichitao/md3Music/releases/download/v6.5.1/TianLe-6.5.1.apk',
+    );
+    expect(
+      buildMirrorUpdateUrl('https://example.com/app.apk'),
+      'https://example.com/app.apk',
+    );
   });
 
   group('parseTagFromRedirectLocation', () {

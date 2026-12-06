@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../data/models/song.dart';
 import '../../providers/library_provider.dart';
@@ -35,11 +36,28 @@ class DownloadChoice {
   final String quality;
   final bool saveLyric;
   final bool saveCover;
+  final bool skipExisting;
 
   const DownloadChoice({
     required this.quality,
     required this.saveLyric,
     required this.saveCover,
+    this.skipExisting = true,
+  });
+}
+
+/// 内部单曲下载结果（区分成功、跳过已存在、取消与具体错误）
+class _SingleDownloadResult {
+  final bool ok;
+  final bool skipped;
+  final String? errorMessage;
+  final String? qualityBadge;
+
+  const _SingleDownloadResult({
+    required this.ok,
+    this.skipped = false,
+    this.errorMessage,
+    this.qualityBadge,
   });
 }
 
@@ -55,6 +73,8 @@ class DownloadProgressState {
   final int totalCount;
   final int successCount;
   final int failedCount;
+  final int skippedCount;
+  final List<Song> failedSongs;
   final bool isCompleted;
   final bool isCancelled;
 
@@ -69,6 +89,8 @@ class DownloadProgressState {
     this.totalCount = 1,
     this.successCount = 0,
     this.failedCount = 0,
+    this.skippedCount = 0,
+    this.failedSongs = const [],
     this.isCompleted = false,
     this.isCancelled = false,
   });
@@ -76,8 +98,12 @@ class DownloadProgressState {
   double? get fileProgress =>
       totalBytes > 0 ? (receivedBytes / totalBytes).clamp(0.0, 1.0) : null;
 
-  double get batchProgress =>
-      totalCount > 0 ? ((successCount + failedCount) / totalCount).clamp(0.0, 1.0) : 0.0;
+  double get batchProgress => totalCount > 0
+      ? ((successCount + failedCount + skippedCount) / totalCount).clamp(
+          0.0,
+          1.0,
+        )
+      : 0.0;
 
   DownloadProgressState copyWith({
     String? title,
@@ -90,6 +116,8 @@ class DownloadProgressState {
     int? totalCount,
     int? successCount,
     int? failedCount,
+    int? skippedCount,
+    List<Song>? failedSongs,
     bool? isCompleted,
     bool? isCancelled,
   }) {
@@ -104,18 +132,43 @@ class DownloadProgressState {
       totalCount: totalCount ?? this.totalCount,
       successCount: successCount ?? this.successCount,
       failedCount: failedCount ?? this.failedCount,
+      skippedCount: skippedCount ?? this.skippedCount,
+      failedSongs: failedSongs ?? this.failedSongs,
       isCompleted: isCompleted ?? this.isCompleted,
       isCancelled: isCancelled ?? this.isCancelled,
     );
   }
 }
 
-/// 歌曲音频下载与保存服务（支持五档音质、实时进度、自动刷新曲库、附带歌词/封面、歌单批量下载）
+/// 歌曲音频下载与保存服务（支持五档音质、偏好持久化、去重跳过、并发批量下载、失败重试、实时进度与自动刷新曲库）
 class SongDownloadService {
   const SongDownloadService._();
 
   static const MethodChannel _channel =
       MethodChannel('com.md3music.md3music/image_saver');
+
+  /// 复用单一 Dio 连接池，避免批量下载每首歌泄漏连接与丢失 Keep-Alive
+  static final Dio _downloadDio = Dio(
+    BaseOptions(
+      connectTimeout: const Duration(seconds: 20),
+      sendTimeout: const Duration(seconds: 30),
+      receiveTimeout: const Duration(minutes: 6),
+    ),
+  );
+
+  /// 批量下载最大并发数（2 路兼顾速度与服务端限流安全）
+  static const int batchConcurrency = 2;
+
+  /// 进度条 UI 刷新最小节流间隔，避免高速下载时每个 TCP 分片都触发重绘
+  static const Duration _progressThrottle = Duration(milliseconds: 80);
+
+  /// 本地持久化偏好键
+  static const String _prefQualityKey = 'tianle_download_quality';
+  static const String _prefSaveLyricKey = 'tianle_download_save_lyric';
+  static const String _prefSaveCoverKey = 'tianle_download_save_cover';
+  static const String _prefSkipExistingKey = 'tianle_download_skip_existing';
+
+  static bool _prefsLoaded = false;
 
   /// 正在下载中的歌曲 ID 集合，避免重复点击多次下载
   static final Set<String> _downloadingIds = <String>{};
@@ -128,6 +181,62 @@ class SongDownloadService {
 
   /// 记录用户是否希望下载时同时保存高清封面到相册（默认关闭）
   static bool _lastSaveCover = false;
+
+  /// 记录用户是否跳过已存在的同名歌曲（默认开启，避免重复生成 (1).flac）
+  static bool _lastSkipExisting = true;
+
+  static String get lastSelectedQuality => _lastSelectedQuality;
+  static bool get lastSaveLyric => _lastSaveLyric;
+  static bool get lastSaveCover => _lastSaveCover;
+  static bool get lastSkipExisting => _lastSkipExisting;
+
+  /// 从 SharedPreferences 加载持久化的下载偏好（仅首次加载）
+  static Future<void> loadPreferences() async {
+    if (_prefsLoaded) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final savedQuality = prefs.getString(_prefQualityKey);
+      if (savedQuality != null &&
+          qualityOptions.any((o) => o.quality == savedQuality)) {
+        _lastSelectedQuality = savedQuality;
+      }
+      _lastSaveLyric = prefs.getBool(_prefSaveLyricKey) ?? _lastSaveLyric;
+      _lastSaveCover = prefs.getBool(_prefSaveCoverKey) ?? _lastSaveCover;
+      _lastSkipExisting =
+          prefs.getBool(_prefSkipExistingKey) ?? _lastSkipExisting;
+      _prefsLoaded = true;
+    } catch (e) {
+      debugPrint('[SongDownloadService] 加载下载偏好失败: $e');
+    }
+  }
+
+  /// 持久化用户的下载音质与附带选项偏好
+  static Future<void> savePreferences(DownloadChoice choice) async {
+    _lastSelectedQuality = choice.quality;
+    _lastSaveLyric = choice.saveLyric;
+    _lastSaveCover = choice.saveCover;
+    _lastSkipExisting = choice.skipExisting;
+    _prefsLoaded = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_prefQualityKey, choice.quality);
+      await prefs.setBool(_prefSaveLyricKey, choice.saveLyric);
+      await prefs.setBool(_prefSaveCoverKey, choice.saveCover);
+      await prefs.setBool(_prefSkipExistingKey, choice.skipExisting);
+    } catch (e) {
+      debugPrint('[SongDownloadService] 保存下载偏好失败: $e');
+    }
+  }
+
+  /// 测试辅助：重置内存中的下载偏好缓存
+  @visibleForTesting
+  static void resetPreferencesForTest() {
+    _prefsLoaded = false;
+    _lastSelectedQuality = KugouQuality.lossless;
+    _lastSaveLyric = true;
+    _lastSaveCover = false;
+    _lastSkipExisting = true;
+  }
 
   /// 可选下载音质档位列表（从高到低排列）
   static const List<DownloadQualityOption> qualityOptions = [
@@ -169,6 +278,44 @@ class SongDownloadService {
         .replaceAll(RegExp(r'[\\/:*?"<>|]'), '_')
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
+  }
+
+  /// 生成音频与同名歌词共用的文件主名（不含扩展名）
+  static String buildFileStem(Song song) {
+    final cleanArtist = sanitizeFileName(song.artist);
+    final cleanTitle = sanitizeFileName(song.title);
+    if (cleanArtist.isNotEmpty) {
+      return '$cleanArtist - $cleanTitle';
+    }
+    return cleanTitle.isNotEmpty ? cleanTitle : sanitizeFileName(song.id);
+  }
+
+  /// 检查 Music/天乐 目录下是否已存在同名音频（mp3/flac/m4a/wav/ogg）
+  static Future<bool> isSongAlreadyDownloaded(Song song) async {
+    final stem = buildFileStem(song);
+    if (stem.isEmpty) return false;
+    try {
+      if (defaultTargetPlatform == TargetPlatform.android) {
+        final exists = await _channel.invokeMethod<bool>('audioExists', {
+          'stem': stem,
+        });
+        return exists == true;
+      }
+      if (defaultTargetPlatform == TargetPlatform.windows) {
+        final userProfile = Platform.environment['USERPROFILE'] ?? '';
+        if (userProfile.isEmpty) return false;
+        final musicDir = Directory('$userProfile\\Music\\天乐');
+        if (!await musicDir.exists()) return false;
+        for (final ext in const ['flac', 'mp3', 'm4a', 'wav', 'ogg']) {
+          if (await File('${musicDir.path}\\$stem.$ext').exists()) {
+            return true;
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint('[SongDownloadService] 检查已下载文件失败: $e');
+    }
+    return false;
   }
 
   /// 格式化文件大小展示
@@ -250,14 +397,18 @@ class SongDownloadService {
     );
   }
 
-  /// 弹出音质与附带选项（歌词/封面）选择弹窗
+  /// 弹出音质与附带选项（歌词/封面/去重）选择弹窗
   static Future<DownloadChoice?> _pickDownloadChoice(
     BuildContext context, {
     String headerTitle = '选择下载音质',
     required String headerSubtitle,
   }) async {
+    await loadPreferences();
+    if (!context.mounted) return null;
+
     bool saveLyric = _lastSaveLyric;
     bool saveCover = _lastSaveCover;
+    bool skipExisting = _lastSkipExisting;
 
     final result = await showDialog<DownloadChoice>(
       context: context,
@@ -323,6 +474,7 @@ class SongDownloadService {
                               quality: option.quality,
                               saveLyric: saveLyric,
                               saveCover: saveCover,
+                              skipExisting: skipExisting,
                             ),
                           ),
                         ),
@@ -339,6 +491,21 @@ class SongDownloadService {
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
+                            CheckboxListTile(
+                              dense: true,
+                              controlAffinity: ListTileControlAffinity.leading,
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                              ),
+                              title: Text(
+                                '跳过已下载的同名歌曲',
+                                style: textTheme.bodySmall,
+                              ),
+                              value: skipExisting,
+                              onChanged: (v) {
+                                setDialogState(() => skipExisting = v ?? true);
+                              },
+                            ),
                             CheckboxListTile(
                               dense: true,
                               controlAffinity: ListTileControlAffinity.leading,
@@ -395,14 +562,12 @@ class SongDownloadService {
     );
 
     if (result != null) {
-      _lastSelectedQuality = result.quality;
-      _lastSaveLyric = result.saveLyric;
-      _lastSaveCover = result.saveCover;
+      await savePreferences(result);
     }
     return result;
   }
 
-  /// 启动实时进度弹窗并执行单曲或批量下载任务
+  /// 启动实时进度弹窗并执行单曲或批量（支持 2 路并发与失败一键重试）下载任务
   static Future<void> _runWithProgressDialog(
     BuildContext context, {
     required List<Song> songs,
@@ -413,24 +578,31 @@ class SongDownloadService {
       libraryProvider = Provider.of<LibraryProvider>(context, listen: false);
     } catch (_) {}
 
-    final first = songs.first;
+    var currentBatch = List<Song>.of(songs);
+    final first = currentBatch.first;
     final progressNotifier = ValueNotifier<DownloadProgressState>(
       DownloadProgressState(
         title: first.displayName,
         artist: first.artist.isEmpty ? '未知歌手' : first.artist,
         statusText: '准备下载…',
         currentIndex: 1,
-        totalCount: songs.length,
+        totalCount: currentBatch.length,
       ),
     );
 
     var cancelled = false;
     var dialogOpen = true;
-    CancelToken? activeCancelToken;
+    BuildContext? activeDialogContext;
+    final activeCancelTokens = <CancelToken>{};
+    Completer<bool>? retryCompleter;
 
     void requestCancel() {
       cancelled = true;
-      activeCancelToken?.cancel('用户取消下载');
+      for (final token in List<CancelToken>.of(activeCancelTokens)) {
+        if (!token.isCancelled) {
+          token.cancel('用户取消下载');
+        }
+      }
       progressNotifier.value = progressNotifier.value.copyWith(
         isCancelled: true,
         statusText: '正在取消…',
@@ -441,125 +613,243 @@ class SongDownloadService {
     final dialogFuture = showDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (dialogContext) => _DownloadProgressDialog(
-        progress: progressNotifier,
-        onBackground: () {
-          dialogOpen = false;
-          Navigator.of(dialogContext).pop();
-          showToast('已切换至后台下载，完成后将提示');
-        },
-        onCancel: () {
-          requestCancel();
-          dialogOpen = false;
-          Navigator.of(dialogContext).pop();
-        },
-      ),
+      builder: (dialogContext) {
+        activeDialogContext = dialogContext;
+        return _DownloadProgressDialog(
+          progress: progressNotifier,
+          onBackground: () {
+            dialogOpen = false;
+            Navigator.of(dialogContext).pop();
+            showToast('已切换至后台下载，完成后将提示');
+          },
+          onCancel: () {
+            requestCancel();
+            dialogOpen = false;
+            Navigator.of(dialogContext).pop();
+          },
+          onRetryFailed: () {
+            if (retryCompleter != null && !retryCompleter!.isCompleted) {
+              retryCompleter!.complete(true);
+            }
+          },
+          onClose: () {
+            if (retryCompleter != null && !retryCompleter!.isCompleted) {
+              retryCompleter!.complete(false);
+            }
+            dialogOpen = false;
+            Navigator.of(dialogContext).pop();
+          },
+        );
+      },
     ).whenComplete(() {
       dialogOpen = false;
+      activeDialogContext = null;
+      if (retryCompleter != null && !retryCompleter!.isCompleted) {
+        retryCompleter!.complete(false);
+      }
     });
 
-    int successCount = 0;
-    int failedCount = 0;
+    while (true) {
+      cancelled = false;
+      int successCount = 0;
+      int failedCount = 0;
+      int skippedCount = 0;
+      int startedCount = 0;
+      String? lastErrorMessage;
+      String lastSuccessBadge = '';
+      final failedSongs = <Song>[];
+      var lastProgressEmit = DateTime.fromMillisecondsSinceEpoch(0);
+      var lastStatusText = '';
 
-    for (var i = 0; i < songs.length; i++) {
-      if (cancelled) break;
-      final song = songs[i];
-      final token = CancelToken();
-      activeCancelToken = token;
-
-      progressNotifier.value = progressNotifier.value.copyWith(
-        title: song.displayName,
-        artist: song.artist.isEmpty ? '未知歌手' : song.artist,
-        statusText: '正在获取下载地址…',
-        qualityBadge: '',
-        receivedBytes: 0,
-        totalBytes: 0,
-        currentIndex: i + 1,
-        totalCount: songs.length,
-        successCount: successCount,
-        failedCount: failedCount,
+      final batchFirst = currentBatch.first;
+      progressNotifier.value = DownloadProgressState(
+        title: batchFirst.displayName,
+        artist: batchFirst.artist.isEmpty ? '未知歌手' : batchFirst.artist,
+        statusText: '准备下载…',
+        currentIndex: 1,
+        totalCount: currentBatch.length,
       );
 
-      final ok = await downloadSong(
-        song,
-        preferredQuality: choice.quality,
-        saveLyric: choice.saveLyric,
-        saveCover: choice.saveCover,
-        contextForCover: context.mounted ? context : null,
-        cancelToken: token,
-        silentToast: songs.length > 1 || dialogOpen,
-        autoRefreshLibrary: false,
-        onProgress: (received, total, statusText, qualityBadge) {
-          if (cancelled) return;
+      final workerCount = currentBatch.length > 1
+          ? (currentBatch.length < batchConcurrency
+                ? currentBatch.length
+                : batchConcurrency)
+          : 1;
+
+      var cursor = 0;
+
+      Future<void> runWorker() async {
+        while (!cancelled) {
+          final index = cursor++;
+          if (index >= currentBatch.length) break;
+
+          final song = currentBatch[index];
+          final token = CancelToken();
+          activeCancelTokens.add(token);
+          startedCount++;
+          final displayIndex = startedCount > currentBatch.length
+              ? currentBatch.length
+              : startedCount;
+
           progressNotifier.value = progressNotifier.value.copyWith(
-            receivedBytes: received,
-            totalBytes: total,
-            statusText: statusText,
-            qualityBadge: qualityBadge ?? progressNotifier.value.qualityBadge,
+            title: song.displayName,
+            artist: song.artist.isEmpty ? '未知歌手' : song.artist,
+            statusText: '正在获取下载地址…',
+            qualityBadge: '',
+            receivedBytes: 0,
+            totalBytes: 0,
+            currentIndex: displayIndex,
+            totalCount: currentBatch.length,
+            successCount: successCount,
+            failedCount: failedCount,
+            skippedCount: skippedCount,
           );
-        },
-      );
 
-      if (cancelled) break;
-      if (ok) {
-        successCount++;
-      } else {
-        failedCount++;
-      }
-      progressNotifier.value = progressNotifier.value.copyWith(
-        successCount: successCount,
-        failedCount: failedCount,
-      );
-    }
+          final result = await _downloadSongInternal(
+            song,
+            preferredQuality: choice.quality,
+            saveLyric: choice.saveLyric,
+            saveCover: choice.saveCover,
+            skipExisting: choice.skipExisting,
+            contextForCover: context.mounted ? context : null,
+            cancelToken: token,
+            silentToast: true,
+            autoRefreshLibrary: false,
+            onProgress: (received, total, statusText, qualityBadge) {
+              if (cancelled) return;
+              final now = DateTime.now();
+              final statusChanged = statusText != lastStatusText;
+              final isFinishedBytes = total > 0 && received >= total;
+              if (!statusChanged &&
+                  !isFinishedBytes &&
+                  now.difference(lastProgressEmit) < _progressThrottle) {
+                return;
+              }
+              lastProgressEmit = now;
+              lastStatusText = statusText;
+              progressNotifier.value = progressNotifier.value.copyWith(
+                title: song.displayName,
+                artist: song.artist.isEmpty ? '未知歌手' : song.artist,
+                receivedBytes: received,
+                totalBytes: total,
+                statusText: statusText,
+                qualityBadge:
+                    qualityBadge ?? progressNotifier.value.qualityBadge,
+              );
+            },
+          );
 
-    activeCancelToken = null;
-    progressNotifier.value = progressNotifier.value.copyWith(
-      isCompleted: true,
-      isCancelled: cancelled,
-      statusText: cancelled
-          ? '已取消下载（已完成 $successCount 首）'
-          : (songs.length == 1
-                ? (successCount == 1 ? '下载完成' : '下载失败')
-                : '批量下载完成：成功 $successCount 首，失败 $failedCount 首'),
-    );
+          activeCancelTokens.remove(token);
+          if (cancelled) break;
 
-    // 至少成功下载 1 首时自动刷新本地曲库，让歌曲立即可见
-    if (successCount > 0 && libraryProvider != null) {
-      unawaited(
-        Future<void>.delayed(const Duration(milliseconds: 600), () async {
-          try {
-            await libraryProvider?.loadLocalMusic();
-          } catch (e) {
-            debugPrint('[SongDownloadService] 自动刷新本地曲库失败: $e');
+          if (result.skipped) {
+            skippedCount++;
+          } else if (result.ok) {
+            successCount++;
+            if (result.qualityBadge != null &&
+                result.qualityBadge!.isNotEmpty) {
+              lastSuccessBadge = result.qualityBadge!;
+            }
+          } else {
+            failedCount++;
+            failedSongs.add(song);
+            if (result.errorMessage != null &&
+                result.errorMessage!.isNotEmpty) {
+              lastErrorMessage = result.errorMessage;
+            }
           }
-        }),
-      );
-    }
 
-    if (cancelled) {
-      showToast('已取消下载${successCount > 0 ? '，已保存 $successCount 首' : ''}');
-    } else if (songs.length > 1) {
-      showToast(
-        '批量下载完成：成功 $successCount 首${failedCount > 0 ? '，失败 $failedCount 首' : ''}（Music/天乐）',
-        long: true,
-      );
-    } else if (successCount == 1) {
-      final badge = progressNotifier.value.qualityBadge;
-      final qPart = badge.isNotEmpty ? '[$badge]' : '';
-      showToast(
-        defaultTargetPlatform == TargetPlatform.windows
-            ? '《${first.title}》$qPart已保存至 Music\\天乐'
-            : '《${first.title}》$qPart已保存至系统音乐库 (Music/天乐)',
-        long: true,
-      );
-    }
-
-    // 如果弹窗仍在打开，短暂延迟后自动关闭
-    if (dialogOpen && context.mounted) {
-      await Future<void>.delayed(const Duration(milliseconds: 650));
-      if (dialogOpen && context.mounted) {
-        Navigator.of(context, rootNavigator: false).maybePop();
+          progressNotifier.value = progressNotifier.value.copyWith(
+            successCount: successCount,
+            failedCount: failedCount,
+            skippedCount: skippedCount,
+          );
+        }
       }
+
+      await Future.wait(List.generate(workerCount, (_) => runWorker()));
+      activeCancelTokens.clear();
+
+      final summaryText = cancelled
+          ? '已取消下载（已完成 $successCount 首）'
+          : (currentBatch.length == 1
+                ? (skippedCount == 1
+                      ? '本地已存在同名歌曲，已跳过'
+                      : (successCount == 1
+                            ? '下载完成'
+                            : (lastErrorMessage ?? '下载失败')))
+                : '批量下载完成：成功 $successCount 首'
+                      '${skippedCount > 0 ? '，跳过 $skippedCount 首' : ''}'
+                      '${failedCount > 0 ? '，失败 $failedCount 首' : ''}');
+
+      progressNotifier.value = progressNotifier.value.copyWith(
+        isCompleted: true,
+        isCancelled: cancelled,
+        failedSongs: List<Song>.unmodifiable(failedSongs),
+        statusText: summaryText,
+      );
+
+      // 至少成功下载 1 首时自动刷新本地曲库，让歌曲立即可见
+      if (successCount > 0 && libraryProvider != null) {
+        unawaited(
+          Future<void>.delayed(const Duration(milliseconds: 600), () async {
+            try {
+              await libraryProvider?.loadLocalMusic();
+            } catch (e) {
+              debugPrint('[SongDownloadService] 自动刷新本地曲库失败: $e');
+            }
+          }),
+        );
+      }
+
+      if (cancelled) {
+        showToast('已取消下载${successCount > 0 ? '，已保存 $successCount 首' : ''}');
+      } else if (currentBatch.length > 1) {
+        showToast(
+          '批量下载完成：成功 $successCount 首'
+          '${skippedCount > 0 ? '，跳过 $skippedCount 首' : ''}'
+          '${failedCount > 0 ? '，失败 $failedCount 首' : ''}（Music/天乐）',
+          long: true,
+        );
+      } else if (skippedCount == 1) {
+        showToast('《${batchFirst.title}》本地已存在，已跳过下载');
+      } else if (successCount == 1) {
+        final badge = lastSuccessBadge.isNotEmpty
+            ? lastSuccessBadge
+            : progressNotifier.value.qualityBadge;
+        final qPart = badge.isNotEmpty ? '[$badge]' : '';
+        showToast(
+          defaultTargetPlatform == TargetPlatform.windows
+              ? '《${batchFirst.title}》$qPart已保存至 Music\\天乐'
+              : '《${batchFirst.title}》$qPart已保存至系统音乐库 (Music/天乐)',
+          long: true,
+        );
+      } else {
+        // 单曲下载失败时弹出具体原因，避免闪关后不知原因
+        showToast(
+          lastErrorMessage ?? '下载《${batchFirst.title}》失败',
+          long: true,
+        );
+      }
+
+      // 存在失败歌曲且弹窗仍开着时，停留供用户一键重试；否则延迟自动关闭
+      if (!cancelled && failedSongs.isNotEmpty && dialogOpen) {
+        final completer = Completer<bool>();
+        retryCompleter = completer;
+        final shouldRetry = await completer.future;
+        retryCompleter = null;
+        if (shouldRetry && dialogOpen) {
+          currentBatch = List<Song>.of(failedSongs);
+          continue;
+        }
+      } else if (dialogOpen) {
+        await Future<void>.delayed(const Duration(milliseconds: 650));
+        final ctxToClose = activeDialogContext;
+        if (dialogOpen && ctxToClose != null && ctxToClose.mounted) {
+          Navigator.of(ctxToClose).pop();
+        }
+      }
+      break;
     }
 
     await dialogFuture;
@@ -572,6 +862,41 @@ class SongDownloadService {
     String? preferredQuality,
     bool saveLyric = false,
     bool saveCover = false,
+    bool skipExisting = false,
+    BuildContext? contextForCover,
+    CancelToken? cancelToken,
+    bool silentToast = false,
+    bool autoRefreshLibrary = true,
+    void Function(
+      int received,
+      int total,
+      String statusText,
+      String? qualityBadge,
+    )?
+    onProgress,
+  }) async {
+    final result = await _downloadSongInternal(
+      song,
+      preferredQuality: preferredQuality,
+      saveLyric: saveLyric,
+      saveCover: saveCover,
+      skipExisting: skipExisting,
+      contextForCover: contextForCover,
+      cancelToken: cancelToken,
+      silentToast: silentToast,
+      autoRefreshLibrary: autoRefreshLibrary,
+      onProgress: onProgress,
+    );
+    return result.ok || result.skipped;
+  }
+
+  /// 内部单曲下载核心实现，返回结构化结果以便批量进度与失败重试展示具体原因
+  static Future<_SingleDownloadResult> _downloadSongInternal(
+    Song song, {
+    String? preferredQuality,
+    bool saveLyric = false,
+    bool saveCover = false,
+    bool skipExisting = false,
     BuildContext? contextForCover,
     CancelToken? cancelToken,
     bool silentToast = false,
@@ -585,19 +910,33 @@ class SongDownloadService {
     onProgress,
   }) async {
     if (!isDownloadable(song)) {
-      if (!silentToast) showToast('该歌曲已是本地歌曲，无需下载');
-      return false;
+      const msg = '该歌曲已是本地歌曲，无需下载';
+      if (!silentToast) showToast(msg);
+      return const _SingleDownloadResult(ok: false, errorMessage: msg);
     }
 
     if (_downloadingIds.contains(song.id)) {
-      if (!silentToast) showToast('《${song.title}》正在下载中，请勿重复操作');
-      return false;
+      final msg = '《${song.title}》正在下载中，请勿重复操作';
+      if (!silentToast) showToast(msg);
+      return _SingleDownloadResult(ok: false, errorMessage: msg);
     }
 
     _downloadingIds.add(song.id);
     File? tempFile;
 
     try {
+      await loadPreferences();
+
+      if (skipExisting && await isSongAlreadyDownloaded(song)) {
+        onProgress?.call(1, 1, '本地已存在，已跳过', null);
+        if (!silentToast) showToast('《${song.title}》已存在于本地音乐库，跳过下载');
+        return const _SingleDownloadResult(ok: true, skipped: true);
+      }
+
+      if (cancelToken?.isCancelled == true) {
+        return const _SingleDownloadResult(ok: false);
+      }
+
       final targetQuality = preferredQuality ?? _lastSelectedQuality;
       final targetLabel = KugouQuality.labelOf(targetQuality);
       onProgress?.call(0, 0, '正在获取 [$targetLabel] 下载地址…', targetLabel);
@@ -610,14 +949,15 @@ class SongDownloadService {
         albumAudioId: song.albumAudioId,
       );
 
-      if (cancelToken?.isCancelled == true) return false;
+      if (cancelToken?.isCancelled == true) {
+        return const _SingleDownloadResult(ok: false);
+      }
 
       if (playUrl == null || playUrl.url.isEmpty) {
+        final msg = '获取《${song.title}》下载链接失败（可能需要 VIP 或暂无版权）';
         onProgress?.call(0, 0, '获取下载链接失败（可能需要 VIP 或暂无版权）', null);
-        if (!silentToast) {
-          showToast('获取《${song.title}》下载链接失败，该歌曲可能需要 VIP 或暂无版权');
-        }
-        return false;
+        if (!silentToast) showToast(msg);
+        return _SingleDownloadResult(ok: false, errorMessage: msg);
       }
 
       // 根据实际获取到的音质或 URL 决定文件扩展名
@@ -632,11 +972,7 @@ class SongDownloadService {
         ext = 'm4a';
       }
 
-      final cleanArtist = sanitizeFileName(song.artist);
-      final cleanTitle = sanitizeFileName(song.title);
-      final stem = cleanArtist.isNotEmpty
-          ? '$cleanArtist - $cleanTitle'
-          : cleanTitle;
+      final stem = buildFileStem(song);
       final fileName = '$stem.$ext';
 
       final actualLabel = KugouQuality.labelOf(playUrl.quality);
@@ -658,14 +994,13 @@ class SongDownloadService {
         }
       }
 
-      // 下载到临时文件（带实时进度回调和取消令牌）
+      // 下载到临时文件（复用全局 Dio 连接池，带实时进度回调和取消令牌）
       final tempDir = await getTemporaryDirectory();
       tempFile = File(
-        '${tempDir.path}${Platform.pathSeparator}dl_${song.id}_$fileName',
+        '${tempDir.path}${Platform.pathSeparator}dl_${song.id}_${DateTime.now().microsecondsSinceEpoch}_$fileName',
       );
 
-      final dio = Dio();
-      await dio.download(
+      await _downloadDio.download(
         playUrl.url,
         tempFile.path,
         cancelToken: cancelToken,
@@ -678,22 +1013,22 @@ class SongDownloadService {
             actualLabel,
           );
         },
-        options: Options(
-          sendTimeout: const Duration(seconds: 30),
-          receiveTimeout: const Duration(minutes: 6),
-        ),
       );
 
-      if (cancelToken?.isCancelled == true) return false;
-
-      if (!await tempFile.exists() || (await tempFile.length()) == 0) {
-        if (!silentToast) showToast('下载《${song.title}》失败：写入文件为空');
-        return false;
+      if (cancelToken?.isCancelled == true) {
+        return const _SingleDownloadResult(ok: false);
       }
 
+      if (!await tempFile.exists() || (await tempFile.length()) == 0) {
+        final msg = '下载《${song.title}》失败：写入文件为空';
+        if (!silentToast) showToast(msg);
+        return _SingleDownloadResult(ok: false, errorMessage: msg);
+      }
+
+      final downloadedLength = await tempFile.length();
       onProgress?.call(
-        await tempFile.length(),
-        await tempFile.length(),
+        downloadedLength,
+        downloadedLength,
         '正在写入系统音乐库…',
         actualLabel,
       );
@@ -779,19 +1114,21 @@ class SongDownloadService {
         } catch (_) {}
       }
 
-      return true;
+      return _SingleDownloadResult(ok: true, qualityBadge: actualLabel);
     } on DioException catch (e) {
       if (CancelToken.isCancel(e)) {
         debugPrint('[SongDownloadService] download cancelled: ${song.title}');
-        return false;
+        return const _SingleDownloadResult(ok: false);
       }
       debugPrint('[SongDownloadService] download error: $e');
-      if (!silentToast) showToast('下载《${song.title}》失败：${e.message ?? e}');
-      return false;
+      final msg = '下载《${song.title}》失败：${e.message ?? e.type.name}';
+      if (!silentToast) showToast(msg);
+      return _SingleDownloadResult(ok: false, errorMessage: msg);
     } catch (e) {
       debugPrint('[SongDownloadService] download error: $e');
-      if (!silentToast) showToast('下载《${song.title}》失败：$e');
-      return false;
+      final msg = '下载《${song.title}》失败：$e';
+      if (!silentToast) showToast(msg);
+      return _SingleDownloadResult(ok: false, errorMessage: msg);
     } finally {
       _downloadingIds.remove(song.id);
       if (tempFile != null) {
@@ -932,11 +1269,15 @@ class _DownloadProgressDialog extends StatelessWidget {
   final ValueListenable<DownloadProgressState> progress;
   final VoidCallback onBackground;
   final VoidCallback onCancel;
+  final VoidCallback onRetryFailed;
+  final VoidCallback onClose;
 
   const _DownloadProgressDialog({
     required this.progress,
     required this.onBackground,
     required this.onCancel,
+    required this.onRetryFailed,
+    required this.onClose,
   });
 
   @override
@@ -976,9 +1317,16 @@ class _DownloadProgressDialog extends StatelessWidget {
                     children: [
                       Icon(
                         state.isCompleted
-                            ? Icons.check_circle_rounded
+                            ? (state.failedCount > 0 && state.successCount == 0
+                                  ? Icons.error_outline_rounded
+                                  : Icons.check_circle_rounded)
                             : Icons.downloading_rounded,
-                        color: colorScheme.primary,
+                        color:
+                            state.isCompleted &&
+                                state.failedCount > 0 &&
+                                state.successCount == 0
+                            ? colorScheme.error
+                            : colorScheme.primary,
                       ),
                       const SizedBox(width: 10),
                       Expanded(
@@ -1075,7 +1423,9 @@ class _DownloadProgressDialog extends StatelessWidget {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      '总进度：成功 ${state.successCount} 首${state.failedCount > 0 ? ' · 失败 ${state.failedCount} 首' : ''} / 共 ${state.totalCount} 首',
+                      '总进度：成功 ${state.successCount} 首'
+                      '${state.skippedCount > 0 ? ' · 跳过 ${state.skippedCount} 首' : ''}'
+                      '${state.failedCount > 0 ? ' · 失败 ${state.failedCount} 首' : ''} / 共 ${state.totalCount} 首',
                       style: textTheme.labelSmall?.copyWith(
                         color: colorScheme.onSurfaceVariant,
                       ),
@@ -1095,11 +1445,19 @@ class _DownloadProgressDialog extends StatelessWidget {
                           onPressed: onBackground,
                           child: const Text('后台下载'),
                         ),
-                      ] else
+                      ] else ...[
+                        if (!state.isCancelled && state.failedSongs.isNotEmpty) ...[
+                          FilledButton.tonal(
+                            onPressed: onRetryFailed,
+                            child: Text('重试失败 (${state.failedSongs.length})'),
+                          ),
+                          const SizedBox(width: 8),
+                        ],
                         FilledButton(
-                          onPressed: () => Navigator.of(context).pop(),
+                          onPressed: onClose,
                           child: const Text('完成'),
                         ),
+                      ],
                     ],
                   ),
                 ],

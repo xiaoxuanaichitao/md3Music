@@ -107,7 +107,18 @@ void main() {
   });
 
   group('saveImageToGallery', () {
-    test('下载 → 写临时文件 → 调 saveImage，返回 content uri', () async {
+    test('下载 → 写临时文件 → 调 saveImage → 返回后清理临时文件', () async {
+      List<int>? capturedBytesDuringNativeCopy;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        final args = Map<Object?, Object?>.from(call.arguments as Map);
+        final tmpDuringCall = File(args['path'] as String);
+        expect(tmpDuringCall.existsSync(), isTrue);
+        capturedBytesDuringNativeCopy = tmpDuringCall.readAsBytesSync();
+        return 'content://media/external/images/media/42';
+      });
+
       final saved = await ImageGallerySaver.saveImageToGallery(
         'https://a/1.jpg',
         now: DateTime(2026, 9, 30, 14, 25, 30),
@@ -120,10 +131,9 @@ void main() {
       expect(calls.single.method, 'saveImage');
       final args = Map<Object?, Object?>.from(calls.single.arguments as Map);
       expect((args['fileName'] as String).endsWith('.jpg'), isTrue);
-      // 传给原生的临时文件必须真实存在且内容一致
-      final tmp = File(args['path'] as String);
-      expect(tmp.existsSync(), isTrue);
-      expect(tmp.readAsBytesSync(), [9, 9, 9]);
+      // 原生拷贝期间文件完整可读，调用完成后临时文件已被清理
+      expect(capturedBytesDuringNativeCopy, [9, 9, 9]);
+      expect(File(args['path'] as String).existsSync(), isFalse);
     });
 
     test('原生抛 PlatformException → 包装成 ImageSaveException', () {

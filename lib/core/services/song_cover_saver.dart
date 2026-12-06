@@ -39,7 +39,7 @@ class SongCoverSaver {
     final salt = (DateTime.now().millisecondsSinceEpoch % 10000)
         .toString()
         .padLeft(4, '0');
-    return 'MD3Music_${name}_$salt.$extension';
+    return 'TianLe_${name}_$salt.$extension';
   }
 
   /// 解析歌曲对应的 albumAudioId（优先自身字段，其次匹配缓存，最后在线查询详情）。
@@ -93,9 +93,9 @@ class SongCoverSaver {
       final success = await saveSongCover(context, song);
       if (success) {
         if (defaultTargetPlatform == TargetPlatform.windows) {
-          showToast('封面已保存到相册 (Pictures/MD3Music)');
+          showToast('封面已保存到相册 (Pictures/天乐)');
         } else {
-          showToast('封面已保存到系统相册');
+          showToast('封面已保存到系统相册 (Pictures/天乐)');
         }
         return true;
       } else {
@@ -122,9 +122,9 @@ class SongCoverSaver {
       final success = await saveDynamicCover(context, song);
       if (success) {
         if (defaultTargetPlatform == TargetPlatform.windows) {
-          showToast('动态封面已保存到相册 (Pictures/MD3Music)');
+          showToast('动态封面已保存到相册 (Pictures/天乐)');
         } else {
-          showToast('动态封面已保存到系统相册 (Movies/MD3Music)');
+          showToast('动态封面已保存到系统相册 (Movies/天乐)');
         }
         return true;
       } else {
@@ -330,11 +330,13 @@ class _SongCoverPreviewDialogState extends State<SongCoverPreviewDialog> {
   @override
   void initState() {
     super.initState();
-    _probeDynamicCover();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _probeDynamicCover();
+    });
   }
 
   Future<void> _probeDynamicCover() async {
-    final hasDy = await SongCoverSaver.hasDynamicCover(null, widget.song);
+    final hasDy = await SongCoverSaver.hasDynamicCover(context, widget.song);
     if (mounted && hasDy != _hasDynamicCover) {
       setState(() => _hasDynamicCover = hasDy);
     }

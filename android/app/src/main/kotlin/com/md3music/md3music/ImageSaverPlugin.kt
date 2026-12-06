@@ -16,6 +16,9 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.FileInputStream
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * 媒体文件保存插件：MethodChannel "com.md3music.md3music/image_saver"
@@ -27,11 +30,20 @@ class ImageSaverPlugin(private val context: Context) {
 
     companion object {
         private const val CHANNEL_NAME = "com.md3music.md3music/image_saver"
-        private const val ALBUM_NAME = "MD3Music"
+        private const val ALBUM_NAME = "天乐"
         private const val MUSIC_DIR_NAME = "天乐"
         private const val FALLBACK_NAME = "image.jpg"
         private const val MAX_NAME_LENGTH = 60
         private const val MAX_MEDIA_NAME_LENGTH = 90
+        private val AUDIO_EXTENSIONS = arrayOf("flac", "mp3", "m4a", "wav", "ogg")
+
+        /** 共享有限线程池：避免批量下载与封面/歌词保存瞬间裸起大量 OS 线程。 */
+        private val threadCounter = AtomicInteger(1)
+        private val ioExecutor: ExecutorService = Executors.newFixedThreadPool(2) { runnable ->
+            Thread(runnable, "ImageSaverIO-${threadCounter.getAndIncrement()}").apply {
+                isDaemon = true
+            }
+        }
 
         /** 净化图片文件名：只保留字母数字与 . - _，裁掉首尾杂字符，过长截断且保留扩展名。 */
         internal fun sanitizeFileName(raw: String): String {
@@ -109,6 +121,7 @@ class ImageSaverPlugin(private val context: Context) {
                     "saveVideo" -> handleSaveVideo(call, result)
                     "saveAudio" -> handleSaveAudio(call, result)
                     "saveLyric" -> handleSaveLyric(call, result)
+                    "audioExists" -> handleAudioExists(call, result)
                     else -> result.notImplemented()
                 }
             }
@@ -126,7 +139,7 @@ class ImageSaverPlugin(private val context: Context) {
             return
         }
         val fileName = sanitizeFileName(call.argument<String>("fileName") ?: src.name)
-        Thread {
+        ioExecutor.execute {
             try {
                 val saved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     saveViaMediaStore(src, fileName)
@@ -150,7 +163,7 @@ class ImageSaverPlugin(private val context: Context) {
                     )
                 }
             }
-        }.start()
+        }
     }
 
     /** API 29+：MediaStore 分区存储，免权限。 */
@@ -220,7 +233,7 @@ class ImageSaverPlugin(private val context: Context) {
         val artist = call.argument<String>("artist") ?: MUSIC_DIR_NAME
         val album = call.argument<String>("album") ?: ""
 
-        Thread {
+        ioExecutor.execute {
             try {
                 val saved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     saveAudioViaMediaStore(src, fileName, title, artist, album)
@@ -244,7 +257,7 @@ class ImageSaverPlugin(private val context: Context) {
                     )
                 }
             }
-        }.start()
+        }
     }
 
     /** API 29+：MediaStore 音频分区存储。写入 Music/天乐 目录并自动通知系统媒体库索引。 */
@@ -286,11 +299,20 @@ class ImageSaverPlugin(private val context: Context) {
         values.clear()
         values.put(MediaStore.Audio.Media.IS_PENDING, 0)
         resolver.update(uri, values, null, null)
-        // 同步触发一次路径扫描兜底，确保第三方/应用内本地扫描器立即可见
+        // 同步触发一次路径扫描兜底（优先取 MediaStore 实际落盘文件名，防止同名被自动加后缀时扫错路径）
         runCatching {
+            val actualName = resolver.query(
+                uri,
+                arrayOf(MediaStore.Audio.Media.DISPLAY_NAME),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            } ?: fileName
             val publicFile = File(
                 Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC),
-                "$MUSIC_DIR_NAME/$fileName",
+                "$MUSIC_DIR_NAME/$actualName",
             )
             if (publicFile.exists()) {
                 MediaScannerConnection.scanFile(
@@ -344,7 +366,7 @@ class ImageSaverPlugin(private val context: Context) {
         } else {
             "$sanitized.lrc"
         }
-        Thread {
+        ioExecutor.execute {
             try {
                 val saved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     saveLyricViaMediaStore(content, fileName)
@@ -363,7 +385,7 @@ class ImageSaverPlugin(private val context: Context) {
                     )
                 }
             }
-        }.start()
+        }
     }
 
     @RequiresApi(Build.VERSION_CODES.Q)
@@ -440,7 +462,7 @@ class ImageSaverPlugin(private val context: Context) {
         } else {
             "$sanitized.mp4"
         }
-        Thread {
+        ioExecutor.execute {
             try {
                 val saved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     saveVideoViaMediaStore(src, fileName)
@@ -464,7 +486,7 @@ class ImageSaverPlugin(private val context: Context) {
                     )
                 }
             }
-        }.start()
+        }
     }
 
     /** API 29+：MediaStore 视频分区存储，写入 Movies/MD3Music 目录。 */
@@ -515,5 +537,63 @@ class ImageSaverPlugin(private val context: Context) {
         FileInputStream(src).use { input -> target.outputStream().use { input.copyTo(it) } }
         MediaScannerConnection.scanFile(context, arrayOf(target.absolutePath), arrayOf("video/mp4"), null)
         return target.absolutePath
+    }
+
+    /** 检查 Music/天乐 目录下是否已存在同名音频（用于下载去重）。 */
+    private fun handleAudioExists(call: MethodCall, result: MethodChannel.Result) {
+        val rawStem = call.argument<String>("stem")
+        if (rawStem.isNullOrBlank()) {
+            result.success(false)
+            return
+        }
+        ioExecutor.execute {
+            val exists = try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    audioExistsInMediaStore(rawStem)
+                } else {
+                    audioExistsInPublicDir(rawStem)
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("ImageSaver", "AUDIO_EXISTS_CHECK_FAILED: ${e.message}")
+                false
+            }
+            mainHandler.post { result.success(exists) }
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun audioExistsInMediaStore(rawStem: String): Boolean {
+        val candidateNames = AUDIO_EXTENSIONS.map { ext ->
+            sanitizeMediaFileName("$rawStem.$ext", "audio.$ext")
+        }
+        val placeholders = candidateNames.joinToString(",") { "?" }
+        val selection =
+            "${MediaStore.Audio.Media.RELATIVE_PATH} LIKE ? AND ${MediaStore.Audio.Media.DISPLAY_NAME} IN ($placeholders)"
+        val args = arrayOf(
+            "${Environment.DIRECTORY_MUSIC}/$MUSIC_DIR_NAME%",
+            *candidateNames.toTypedArray(),
+        )
+        context.contentResolver.query(
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+            arrayOf(MediaStore.Audio.Media._ID),
+            selection,
+            args,
+            null,
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) return true
+        }
+        return false
+    }
+
+    private fun audioExistsInPublicDir(rawStem: String): Boolean {
+        val dir = File(
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC),
+            MUSIC_DIR_NAME,
+        )
+        if (!dir.isDirectory) return false
+        return AUDIO_EXTENSIONS.any { ext ->
+            val fileName = sanitizeMediaFileName("$rawStem.$ext", "audio.$ext")
+            File(dir, fileName).isFile
+        }
     }
 }

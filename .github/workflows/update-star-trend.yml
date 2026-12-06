@@ -1,7 +1,6 @@
 name: Update GitHub Star Trend
+# 已关闭上游每日自动提交 cron，仅保留手动触发
 on:
-  schedule:
-    - cron: "17 3 * * *"
   workflow_dispatch:
 
 permissions:

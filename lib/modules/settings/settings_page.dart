@@ -8095,8 +8095,17 @@ class _SettingsPageState extends State<SettingsPage>
                 Navigator.of(dialogCtx).pop();
                 openUpdateWebPage(release.htmlUrl);
               },
-              child: const Text('查看发布页'),
+              child: const Text('发布页'),
             ),
+            if (release.androidApkUrl != null &&
+                release.androidApkUrl!.startsWith('https://github.com/'))
+              TextButton(
+                onPressed: () {
+                  Navigator.of(dialogCtx).pop();
+                  openUpdateWebPage(buildMirrorUpdateUrl(downloadTarget));
+                },
+                child: const Text('镜像加速'),
+              ),
             FilledButton(
               onPressed: () {
                 Navigator.of(dialogCtx).pop();

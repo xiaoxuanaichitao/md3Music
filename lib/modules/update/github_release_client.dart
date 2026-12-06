@@ -96,7 +96,12 @@ class GithubReleaseClient implements ReleaseSource {
       }
       final htmlUrl = (response.data!['html_url'] as String?)?.trim();
       final body = (response.data!['body'] as String?) ?? '';
-      final bareVersion = tagName.replaceFirst(RegExp(r'^[vV]'), '');
+      final bareVersion = tagName
+          .replaceFirst(RegExp(r'^[vV]'), '')
+          .split('+')
+          .first
+          .split('-')
+          .first;
       final assetName = 'md3music-windows-$bareVersion.zip';
       final assets = response.data!['assets'];
       Map<String, dynamic>? windowsAsset;
@@ -105,12 +110,15 @@ class GithubReleaseClient implements ReleaseSource {
         for (final value in assets) {
           if (value is Map<String, dynamic>) {
             final name = (value['name'] as String?) ?? '';
-            if (name == assetName) {
+            final lower = name.toLowerCase();
+            if (name == assetName ||
+                (windowsAsset == null &&
+                    lower.endsWith('.zip') &&
+                    (lower.contains('windows') || name.contains('电脑版')))) {
               windowsAsset = value;
             }
-            if (name.toLowerCase().endsWith('.apk')) {
-              if (androidApkAsset == null ||
-                  name.toLowerCase().startsWith('tianle')) {
+            if (lower.endsWith('.apk')) {
+              if (androidApkAsset == null || lower.startsWith('tianle')) {
                 androidApkAsset = value;
               }
             }

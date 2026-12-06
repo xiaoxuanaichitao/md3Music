@@ -133,8 +133,8 @@ class ImageGallerySaver {
     final dir = await (tempDir ?? getTemporaryDirectory)();
     final file = File('${dir.path}${Platform.pathSeparator}$name');
 
-    // 不在此处删除临时文件：原生在后台线程复制该文件（见 ImageSaverPlugin），
-    // invokeMethod 返回即删会与复制竞争；留给系统按缓存目录策略清理。
+    // 原生 ImageSaverPlugin 在复制完成后才回调 result.success，Windows 侧亦同步等待 copy 完成，
+    // 因此在 finally 中清理临时文件安全无竞态，避免图片/大视频长期堆积缓存目录。
     try {
       await file.writeAsBytes(bytes, flush: true);
       String? saved;
@@ -155,6 +155,12 @@ class ImageGallerySaver {
       throw ImageSaveException(e.message ?? '保存失败');
     } on FileSystemException catch (e) {
       throw ImageSaveException('写入临时文件失败：${e.message}');
+    } finally {
+      try {
+        if (await file.exists()) {
+          await file.delete();
+        }
+      } catch (_) {}
     }
   }
 
@@ -169,7 +175,7 @@ class ImageGallerySaver {
     if (bytes.length > maxVideoBytes) throw const ImageSaveException('视频文件过大');
 
     final rawName = fileName ??
-        'MD3Music_dycover_${(now ?? DateTime.now()).millisecondsSinceEpoch}.mp4';
+        'TianLe_dycover_${(now ?? DateTime.now()).millisecondsSinceEpoch}.mp4';
     final name =
         rawName.toLowerCase().endsWith('.mp4') ? rawName : '$rawName.mp4';
     final dir = await (tempDir ?? getTemporaryDirectory)();
@@ -195,6 +201,12 @@ class ImageGallerySaver {
       throw ImageSaveException(e.message ?? '保存失败');
     } on FileSystemException catch (e) {
       throw ImageSaveException('写入临时文件失败：${e.message}');
+    } finally {
+      try {
+        if (await file.exists()) {
+          await file.delete();
+        }
+      } catch (_) {}
     }
   }
 
@@ -205,10 +217,10 @@ class ImageGallerySaver {
     final userProfile = Platform.environment['USERPROFILE'];
     Directory saveDir;
     if (userProfile != null && userProfile.isNotEmpty) {
-      saveDir = Directory('$userProfile\\Pictures\\MD3Music');
+      saveDir = Directory('$userProfile\\Pictures\\天乐');
     } else {
       final docDir = await getApplicationDocumentsDirectory();
-      saveDir = Directory('${docDir.path}\\MD3Music');
+      saveDir = Directory('${docDir.path}\\天乐');
     }
     if (!saveDir.existsSync()) {
       await saveDir.create(recursive: true);
@@ -227,7 +239,7 @@ class ImageGallerySaver {
     try {
       await saveImageToGallery(url);
       if (defaultTargetPlatform == TargetPlatform.windows) {
-        showToast('已保存到相册 (Pictures/MD3Music)');
+        showToast('已保存到相册 (Pictures/天乐)');
       } else {
         showToast('已保存到相册');
       }
@@ -252,7 +264,7 @@ class ImageGallerySaver {
     try {
       await saveBytesToGallery(bytes, fileName: fileName);
       if (defaultTargetPlatform == TargetPlatform.windows) {
-        showToast('已保存到相册 (Pictures/MD3Music)');
+        showToast('已保存到相册 (Pictures/天乐)');
       } else {
         showToast('已保存到相册');
       }

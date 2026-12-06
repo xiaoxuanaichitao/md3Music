@@ -13,7 +13,7 @@ void main() {
         duration: Duration.zero,
       );
       final fileName = SongCoverSaver.generateCoverFileName(song);
-      expect(fileName, startsWith('MD3Music_晴天_周杰伦_'));
+      expect(fileName, startsWith('TianLe_晴天_周杰伦_'));
       expect(fileName, endsWith('.jpg'));
     });
 
@@ -45,7 +45,7 @@ void main() {
         duration: Duration.zero,
       );
       final fileName1 = SongCoverSaver.generateCoverFileName(song1);
-      expect(fileName1, startsWith('MD3Music_纯音乐_'));
+      expect(fileName1, startsWith('TianLe_纯音乐_'));
 
       final song2 = Song(
         id: '4',
@@ -55,7 +55,7 @@ void main() {
         duration: Duration.zero,
       );
       final fileName2 = SongCoverSaver.generateCoverFileName(song2);
-      expect(fileName2, startsWith('MD3Music_测试歌曲_'));
+      expect(fileName2, startsWith('TianLe_测试歌曲_'));
     });
 
     test('支持生成动态封面 mp4 扩展名文件名', () {
@@ -68,7 +68,7 @@ void main() {
       );
       final fileName =
           SongCoverSaver.generateCoverFileName(song, extension: 'mp4');
-      expect(fileName, startsWith('MD3Music_花海_周杰伦_'));
+      expect(fileName, startsWith('TianLe_花海_周杰伦_'));
       expect(fileName, endsWith('.mp4'));
     });
   });
