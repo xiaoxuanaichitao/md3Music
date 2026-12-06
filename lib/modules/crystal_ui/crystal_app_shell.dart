@@ -7,7 +7,6 @@ import '../../core/widgets/crystal_ui_elements.dart';
 import '../../data/models/song.dart';
 import '../../providers/player_provider.dart';
 import '../../providers/tab_config_provider.dart';
-import '../../providers/theme_provider.dart';
 import '../../widgets/smart_artwork_image.dart';
 import '../player/full_player_route.dart';
 import '../search/search_page.dart';
@@ -273,8 +272,6 @@ class CrystalAppShellState extends State<CrystalAppShell> {
     );
 
     if (isWide) {
-      final hasPinnedSearch = tabs.any((t) => t.id == 'search');
-      final hasPinnedSettings = tabs.any((t) => t.id == 'settings');
       return Scaffold(
         backgroundColor: Colors.transparent,
         body: SafeArea(
@@ -283,8 +280,6 @@ class CrystalAppShellState extends State<CrystalAppShell> {
               _CrystalSideRail(
                 tabs: navTabs,
                 selectedIndex: currentIndex,
-                showQuickSearch: !hasPinnedSearch,
-                showQuickSettings: !hasPinnedSettings,
                 onSelect: _selectIndex,
                 onOpenSearch: _openSearch,
                 onOpenSettings: _openSettings,
@@ -498,13 +493,15 @@ class _CrystalBottomNavItemState extends State<_CrystalBottomNavItem> {
   }
 }
 
-/// 宽屏 / 平板 / Windows 左侧可滚动 `•─── EN 中文` 引导线导航侧栏。
+/// 宽屏 / 平板 / Windows 左侧均衡对齐 `•─── EN 中文` 引导线导航侧栏：
+///
+/// - 固定左列引导线槽位 + 固定宽英文列 + 对齐中文列，选中与未选中三列严丝合缝；
+/// - 纵向按可用高度均匀舒展分布（不留大片空白），项数超出时自动平滑滚动；
+/// - 移除左下角黑白切换，底部保留清爽的 `SEARCH 检索曲目` + `SETTINGS 系统设置` 入口。
 class _CrystalSideRail extends StatelessWidget {
   const _CrystalSideRail({
     required this.tabs,
     required this.selectedIndex,
-    required this.showQuickSearch,
-    required this.showQuickSettings,
     required this.onSelect,
     required this.onOpenSearch,
     required this.onOpenSettings,
@@ -512,8 +509,6 @@ class _CrystalSideRail extends StatelessWidget {
 
   final List<CrystalNavTab> tabs;
   final int selectedIndex;
-  final bool showQuickSearch;
-  final bool showQuickSettings;
   final ValueChanged<int> onSelect;
   final VoidCallback onOpenSearch;
   final VoidCallback onOpenSettings;
@@ -526,10 +521,9 @@ class _CrystalSideRail extends StatelessWidget {
     final Color gold = isLight
         ? CrystalPalette.lightGold
         : CrystalPalette.darkGold;
-    final themeProvider = context.watch<ThemeProvider>();
 
     return Container(
-      width: 236,
+      width: 244,
       decoration: BoxDecoration(
         color: cs.surface.withValues(alpha: isLight ? 0.90 : 0.88),
         border: Border(
@@ -571,33 +565,60 @@ class _CrystalSideRail extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 16),
           Container(
             height: 0.7,
             margin: const EdgeInsets.symmetric(horizontal: 20),
             color: gold.withValues(alpha: 0.32),
           ),
-          const SizedBox(height: 10),
-          // 动态导航列表：随「主页管理」开关与排序实时增减，项多时平滑滚动
+          // 动态导航列表：项数适配高度时均匀撑开，消除中部大片空白；超出高度时平滑滚动
           Expanded(
-            child: SingleChildScrollView(
-              physics: const BouncingScrollPhysics(),
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (int i = 0; i < tabs.length; i++)
-                    _CrystalRailMenuItem(
-                      enLabel: tabs[i].enLabel,
-                      zhLabel: tabs[i].zhLabel,
-                      selected: i == selectedIndex,
-                      primary: cs.primary,
-                      ink: cs.onSurface,
-                      muted: cs.onSurfaceVariant,
-                      onTap: () => onSelect(i),
+            child: LayoutBuilder(
+              builder: (context, box) {
+                const double minRowHeight = 40.0;
+                final double needed = tabs.length * minRowHeight + 16;
+                final bool fits = needed <= box.maxHeight && tabs.isNotEmpty;
+                if (fits) {
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (int i = 0; i < tabs.length; i++)
+                          _CrystalRailMenuItem(
+                            enLabel: tabs[i].enLabel,
+                            zhLabel: tabs[i].zhLabel,
+                            selected: i == selectedIndex,
+                            primary: cs.primary,
+                            ink: cs.onSurface,
+                            muted: cs.onSurfaceVariant,
+                            onTap: () => onSelect(i),
+                          ),
+                      ],
                     ),
-                ],
-              ),
+                  );
+                }
+                return SingleChildScrollView(
+                  physics: const BouncingScrollPhysics(),
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (int i = 0; i < tabs.length; i++)
+                        _CrystalRailMenuItem(
+                          enLabel: tabs[i].enLabel,
+                          zhLabel: tabs[i].zhLabel,
+                          selected: i == selectedIndex,
+                          primary: cs.primary,
+                          ink: cs.onSurface,
+                          muted: cs.onSurfaceVariant,
+                          onTap: () => onSelect(i),
+                        ),
+                    ],
+                  ),
+                );
+              },
             ),
           ),
           Container(
@@ -605,61 +626,26 @@ class _CrystalSideRail extends StatelessWidget {
             margin: const EdgeInsets.symmetric(horizontal: 20),
             color: gold.withValues(alpha: 0.28),
           ),
-          const SizedBox(height: 6),
-          if (showQuickSearch)
-            _CrystalRailMenuItem(
-              enLabel: 'SEARCH',
-              zhLabel: '检索曲目',
-              selected: false,
-              primary: cs.primary,
-              ink: cs.onSurface,
-              muted: cs.onSurfaceVariant,
-              onTap: onOpenSearch,
-            ),
-          if (showQuickSettings)
-            _CrystalRailMenuItem(
-              enLabel: 'SETTINGS',
-              zhLabel: '系统设置',
-              selected: false,
-              primary: cs.primary,
-              ink: cs.onSurface,
-              muted: cs.onSurfaceVariant,
-              onTap: onOpenSettings,
-            ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 6, 20, 14),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  isLight ? 'ALABASTER' : 'OBSIDIAN',
-                  style: TextStyle(
-                    color: cs.onSurfaceVariant,
-                    fontSize: 9.5,
-                    letterSpacing: 1.5,
-                  ),
-                ),
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () {
-                    themeProvider.setThemeMode(
-                      isLight ? ThemeMode.dark : ThemeMode.light,
-                    );
-                  },
-                  child: Padding(
-                    padding: const EdgeInsets.all(4),
-                    child: Icon(
-                      isLight
-                          ? Icons.dark_mode_outlined
-                          : Icons.light_mode_outlined,
-                      size: 16,
-                      color: gold,
-                    ),
-                  ),
-                ),
-              ],
-            ),
+          const SizedBox(height: 8),
+          _CrystalRailMenuItem(
+            enLabel: 'SEARCH',
+            zhLabel: '检索曲目',
+            selected: false,
+            primary: cs.primary,
+            ink: cs.onSurface,
+            muted: cs.onSurfaceVariant,
+            onTap: onOpenSearch,
           ),
+          _CrystalRailMenuItem(
+            enLabel: 'SETTINGS',
+            zhLabel: '系统设置',
+            selected: false,
+            primary: cs.primary,
+            ink: cs.onSurface,
+            muted: cs.onSurfaceVariant,
+            onTap: onOpenSettings,
+          ),
+          const SizedBox(height: 12),
         ],
       ),
     );
@@ -691,58 +677,65 @@ class _CrystalRailMenuItem extends StatelessWidget {
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 9.5),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 9),
         child: Row(
           children: [
-            AnimatedContainer(
-              duration: const Duration(milliseconds: 220),
-              width: selected ? 5 : 3.5,
-              height: selected ? 5 : 3.5,
-              decoration: BoxDecoration(
-                color: selected ? primary : muted.withValues(alpha: 0.7),
-                shape: BoxShape.circle,
-              ),
-            ),
-            AnimatedContainer(
-              duration: const Duration(milliseconds: 240),
-              curve: Curves.easeOutCubic,
-              width: selected ? 24 : 13,
-              height: selected ? 1.1 : 0.75,
-              margin: const EdgeInsets.symmetric(horizontal: 8),
-              color: (selected ? primary : muted).withValues(
-                alpha: selected ? 0.9 : 0.45,
-              ),
-            ),
-            Expanded(
+            // 固定 28dp 引导线槽位：选中时线加长变红但不挤压右侧文字，确保整列垂直对齐
+            SizedBox(
+              width: 28,
               child: Row(
-                crossAxisAlignment: CrossAxisAlignment.baseline,
-                textBaseline: TextBaseline.alphabetic,
                 children: [
-                  Text(
-                    enLabel,
-                    style: TextStyle(
-                      color: selected ? primary : ink,
-                      fontSize: 11.5,
-                      fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                      letterSpacing: 1.5,
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 200),
+                    width: selected ? 4.8 : 3.2,
+                    height: selected ? 4.8 : 3.2,
+                    decoration: BoxDecoration(
+                      color: selected ? primary : muted.withValues(alpha: 0.65),
+                      shape: BoxShape.circle,
                     ),
                   ),
-                  const SizedBox(width: 7),
-                  Flexible(
-                    child: Text(
-                      zhLabel,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: selected
-                            ? primary.withValues(alpha: 0.85)
-                            : muted,
-                        fontSize: 10.5,
-                        letterSpacing: 0.6,
-                      ),
+                  const SizedBox(width: 5),
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 220),
+                    curve: Curves.easeOutCubic,
+                    width: selected ? 17 : 10,
+                    height: selected ? 1.15 : 0.75,
+                    color: (selected ? primary : muted).withValues(
+                      alpha: selected ? 0.92 : 0.42,
                     ),
                   ),
                 ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            // 固定 84dp 英文标签列，保证中英文两列整齐成线
+            SizedBox(
+              width: 84,
+              child: Text(
+                enLabel,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: selected ? primary : ink,
+                  fontSize: 11.5,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                  letterSpacing: 1.2,
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                zhLabel,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.right,
+                style: TextStyle(
+                  color: selected ? primary.withValues(alpha: 0.90) : muted,
+                  fontSize: 11,
+                  fontWeight: selected ? FontWeight.w500 : FontWeight.w400,
+                  letterSpacing: 0.6,
+                ),
               ),
             ),
           ],

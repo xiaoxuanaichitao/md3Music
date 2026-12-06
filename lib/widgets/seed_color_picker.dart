@@ -36,10 +36,14 @@ class SeedColorPicker extends StatelessWidget {
   /// 选中颜色后的回调。
   final ValueChanged<Color> onSelected;
 
+  /// 可选自定义预设色列表（默认使用 [AppTheme.presetSeedColors]）。
+  final List<Color>? presetColors;
+
   const SeedColorPicker({
     super.key,
     required this.currentColor,
     required this.onSelected,
+    this.presetColors,
   });
 
   /// 当前颜色是否属于预设色之外的"自定义"色（决定自定义槽的高亮）。
@@ -56,7 +60,7 @@ class SeedColorPicker extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     // 前 7 个预设色 + 最后 1 个自定义槽
-    final presets = AppTheme.presetSeedColors.take(7).toList();
+    final presets = (presetColors ?? AppTheme.presetSeedColors).take(7).toList();
     const total = 8;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),

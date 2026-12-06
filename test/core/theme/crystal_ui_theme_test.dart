@@ -29,6 +29,8 @@ void main() {
 
       expect(light.colorScheme.surface, CrystalPalette.lightCanvas);
       expect(light.colorScheme.primary, CrystalPalette.lightCrimson);
+      expect(light.textTheme.titleLarge?.fontWeight, FontWeight.w500);
+      expect(light.listTileTheme.titleTextStyle?.fontWeight, FontWeight.w500);
       expect(light.cardTheme.shape, isA<BeveledRectangleBorder>());
       expect(light.dialogTheme.shape, isA<BeveledRectangleBorder>());
       expect(light.splashColor, Colors.transparent);
@@ -37,6 +39,14 @@ void main() {
         light.navigationBarTheme.overlayColor?.resolve({WidgetState.pressed}),
         Colors.transparent,
       );
+
+      // 显式传入默认绯红时保持原色不漂移
+      final explicitCrimson = AppTheme.lightThemeFromSeed(
+        AppTheme.defaultSeedColor,
+        crystalUi: true,
+        crystalAccentSeed: CrystalPalette.lightCrimson,
+      );
+      expect(explicitCrimson.colorScheme.primary, CrystalPalette.lightCrimson);
 
       expect(dark.colorScheme.surface, CrystalPalette.darkCanvas);
       expect(dark.colorScheme.primary, CrystalPalette.darkCrimson);

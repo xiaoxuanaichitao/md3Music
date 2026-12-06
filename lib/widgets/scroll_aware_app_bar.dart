@@ -276,7 +276,7 @@ class _ScrollAwareAppBarState extends State<ScrollAwareAppBar> {
       // 玻璃模式用正圆玻璃返回键替代 Material 自动 leading 的裸图标。
       leading: widget.leading ?? glassBackLeading(context),
       // 标题始终显示（用户反馈：初始就应可见，不依赖滚动）
-      title: _buildTitle(textTheme),
+      title: _buildTitle(textTheme, crystalUi: crystalUi),
       actions: widget.actions,
       // 统一对齐规则：底部导航栏可直达的一级页面左对齐，二级页面居中
       centerTitle: centerTitle,
@@ -285,10 +285,15 @@ class _ScrollAwareAppBarState extends State<ScrollAwareAppBar> {
     );
   }
 
-  Widget _buildTitle(TextTheme textTheme) {
+  Widget _buildTitle(TextTheme textTheme, {bool crystalUi = false}) {
     final titleText = Text(
       widget.title,
-      style: textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600),
+      style: crystalUi
+          ? textTheme.titleLarge?.copyWith(
+              fontWeight: FontWeight.w500,
+              letterSpacing: 1.5,
+            )
+          : textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600),
     );
     final trailing = widget.titleTrailing;
     if (trailing == null) return titleText;

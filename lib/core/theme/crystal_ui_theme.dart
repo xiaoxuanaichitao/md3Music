@@ -61,7 +61,9 @@ class CrystalUiTheme {
 
   /// 将任意种子色调校为高雅晶石宝石主色（保留用户色相，保证浅/深底色上的清晰对比度）。
   static Color _resolveAccent(Color? accentSeed, {required bool isLight}) {
-    if (accentSeed == null) {
+    if (accentSeed == null ||
+        accentSeed.toARGB32() == CrystalPalette.lightCrimson.toARGB32() ||
+        accentSeed.toARGB32() == CrystalPalette.darkCrimson.toARGB32()) {
       return isLight ? CrystalPalette.lightCrimson : CrystalPalette.darkCrimson;
     }
     final hsl = HSLColor.fromColor(accentSeed);
@@ -182,7 +184,139 @@ class CrystalUiTheme {
     return scheme;
   }
 
-  /// 在基础 [ThemeData] 上叠加「绯晶雅韵」组件几何与细线规范：
+  /// 构建「绯晶雅韵」全局统一字体体系：
+  /// 轻盈克制的字重（w400 / w500）搭配舒展字距，消除设置页、收藏页等内页与绯晶主栏的粗重割裂感。
+  static TextTheme _buildCrystalTextTheme(
+    TextTheme base,
+    ColorScheme cs, {
+    String? fontFamily,
+  }) {
+    TextStyle? refine(
+      TextStyle? s, {
+      double? size,
+      FontWeight? weight,
+      double? letterSpacing,
+      double? height,
+      Color? color,
+    }) {
+      return (s ?? const TextStyle()).copyWith(
+        fontFamily: fontFamily ?? s?.fontFamily,
+        fontSize: size ?? s?.fontSize,
+        fontWeight: weight ?? s?.fontWeight,
+        letterSpacing: letterSpacing ?? s?.letterSpacing,
+        height: height ?? s?.height,
+        color: color ?? s?.color,
+      );
+    }
+
+    return base.copyWith(
+      displayLarge: refine(
+        base.displayLarge,
+        weight: FontWeight.w300,
+        letterSpacing: 1.6,
+        color: cs.onSurface,
+      ),
+      displayMedium: refine(
+        base.displayMedium,
+        weight: FontWeight.w300,
+        letterSpacing: 1.4,
+        color: cs.onSurface,
+      ),
+      displaySmall: refine(
+        base.displaySmall,
+        weight: FontWeight.w400,
+        letterSpacing: 1.2,
+        color: cs.onSurface,
+      ),
+      headlineLarge: refine(
+        base.headlineLarge,
+        weight: FontWeight.w400,
+        letterSpacing: 1.2,
+        color: cs.onSurface,
+      ),
+      headlineMedium: refine(
+        base.headlineMedium,
+        weight: FontWeight.w500,
+        letterSpacing: 1.0,
+        color: cs.onSurface,
+      ),
+      headlineSmall: refine(
+        base.headlineSmall,
+        size: 20,
+        weight: FontWeight.w500,
+        letterSpacing: 1.0,
+        color: cs.onSurface,
+      ),
+      titleLarge: refine(
+        base.titleLarge,
+        size: 19,
+        weight: FontWeight.w500,
+        letterSpacing: 1.2,
+        color: cs.onSurface,
+      ),
+      titleMedium: refine(
+        base.titleMedium,
+        size: 14.5,
+        weight: FontWeight.w500,
+        letterSpacing: 0.7,
+        color: cs.onSurface,
+      ),
+      titleSmall: refine(
+        base.titleSmall,
+        size: 13,
+        weight: FontWeight.w500,
+        letterSpacing: 0.8,
+        color: cs.onSurface,
+      ),
+      bodyLarge: refine(
+        base.bodyLarge,
+        size: 14.5,
+        weight: FontWeight.w400,
+        letterSpacing: 0.45,
+        height: 1.4,
+        color: cs.onSurface,
+      ),
+      bodyMedium: refine(
+        base.bodyMedium,
+        size: 13,
+        weight: FontWeight.w400,
+        letterSpacing: 0.35,
+        height: 1.4,
+        color: cs.onSurface,
+      ),
+      bodySmall: refine(
+        base.bodySmall,
+        size: 11.5,
+        weight: FontWeight.w400,
+        letterSpacing: 0.35,
+        height: 1.35,
+        color: cs.onSurfaceVariant,
+      ),
+      labelLarge: refine(
+        base.labelLarge,
+        size: 12.5,
+        weight: FontWeight.w500,
+        letterSpacing: 1.0,
+        color: cs.onSurface,
+      ),
+      labelMedium: refine(
+        base.labelMedium,
+        size: 11.5,
+        weight: FontWeight.w500,
+        letterSpacing: 0.9,
+        color: cs.onSurfaceVariant,
+      ),
+      labelSmall: refine(
+        base.labelSmall,
+        size: 10.5,
+        weight: FontWeight.w400,
+        letterSpacing: 0.9,
+        color: cs.onSurfaceVariant,
+      ),
+    );
+  }
+
+  /// 在基础 [ThemeData] 上叠加「绯晶雅韵」组件几何、全局字体与细线规范：
   /// 切角（Beveled）容器、0.85px 细线描边、轻盈留白与精致字距。
   static ThemeData applyToTheme(
     ThemeData base, {
@@ -200,6 +334,16 @@ class CrystalUiTheme {
       isLight ? 0.22 : 0.28,
     )!;
     final Color crimsonRim = Color.lerp(cs.primary, goldAccent, 0.25)!;
+    final TextTheme crystalText = _buildCrystalTextTheme(
+      base.textTheme,
+      cs,
+      fontFamily: fontFamily,
+    );
+    final TextTheme crystalPrimaryText = _buildCrystalTextTheme(
+      base.primaryTextTheme,
+      cs,
+      fontFamily: fontFamily,
+    );
 
     const bevelCard = BeveledRectangleBorder(
       borderRadius: BorderRadius.all(Radius.circular(8)),
@@ -218,6 +362,8 @@ class CrystalUiTheme {
       splashColor: Colors.transparent,
       highlightColor: Colors.transparent,
       hoverColor: cs.primary.withValues(alpha: 0.05),
+      textTheme: crystalText,
+      primaryTextTheme: crystalPrimaryText,
       cardTheme: CardThemeData(
         elevation: 0,
         color: cs.surfaceContainerLowest.withValues(alpha: isLight ? 0.92 : 0.88),
@@ -449,6 +595,15 @@ class CrystalUiTheme {
       listTileTheme: base.listTileTheme.copyWith(
         selectedColor: cs.primary,
         selectedTileColor: cs.primaryContainer.withValues(alpha: 0.45),
+        titleTextStyle: crystalText.bodyLarge?.copyWith(
+          fontWeight: FontWeight.w500,
+          letterSpacing: 0.55,
+          color: cs.onSurface,
+        ),
+        subtitleTextStyle: crystalText.bodySmall?.copyWith(
+          letterSpacing: 0.35,
+          color: cs.onSurfaceVariant,
+        ),
       ),
     );
   }

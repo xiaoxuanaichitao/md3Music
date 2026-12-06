@@ -6016,8 +6016,24 @@ class _SettingsPageState extends State<SettingsPage>
         currentColor: themeProvider.crystalUiEnabled
             ? (themeProvider.manualSeedColor ?? CrystalPalette.lightCrimson)
             : (themeProvider.manualSeedColor ?? AppTheme.defaultSeedColor),
+        presetColors: themeProvider.crystalUiEnabled
+            ? const [
+                CrystalPalette.lightCrimson, // 绯红默认
+                Color(0xFF0061A4), // 蓝
+                Color(0xFF6750A4), // 紫
+                Color(0xFF006A6A), // 青绿
+                Color(0xFF386A20), // 绿
+                Color(0xFF7E5700), // 金琥珀
+                Color(0xFF984061), // 蔷薇
+              ]
+            : null,
         onSelected: (color) {
-          themeProvider.setManualSeedColor(color);
+          if (themeProvider.crystalUiEnabled &&
+              color.toARGB32() == CrystalPalette.lightCrimson.toARGB32()) {
+            themeProvider.setManualSeedColor(null);
+          } else {
+            themeProvider.setManualSeedColor(color);
+          }
           Navigator.pop(ctx);
         },
       ),
