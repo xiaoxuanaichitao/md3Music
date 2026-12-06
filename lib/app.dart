@@ -3099,7 +3099,18 @@ class _MainLayoutState extends State<_MainLayout>
             );
           },
           child: context.watch<ThemeProvider>().crystalUiEnabled && !kTvBuild
-              ? CrystalAppShell(key: _crystalShellKey)
+              ? CrystalAppShell(
+                  key: _crystalShellKey,
+                  visibleTabs: visibleTabs,
+                  selectedIndex: _selectedIndex,
+                  pageBuilder: _buildPageForTab,
+                  onDestinationSelected: (index) {
+                    if (isFullPlayerOnTop) return;
+                    setState(() {
+                      _selectedIndex = index;
+                    });
+                  },
+                )
               : isDesktopLayout(context)
               ? DesktopShell(
                   key: _desktopShellKey,

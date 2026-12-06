@@ -6,17 +6,14 @@ import '../../core/utils/app_haptics.dart';
 import '../../core/widgets/crystal_ui_elements.dart';
 import '../../data/models/song.dart';
 import '../../providers/player_provider.dart';
+import '../../providers/tab_config_provider.dart';
 import '../../providers/theme_provider.dart';
 import '../../widgets/smart_artwork_image.dart';
-import '../discover/discover_page.dart';
-import '../library/library_page.dart';
 import '../player/full_player_route.dart';
 import '../search/search_page.dart';
 import '../settings/settings_page.dart';
-import '../user/favorites_page.dart';
-import '../user/user_center_page.dart';
 
-/// 绯晶雅韵主导航项定义（英中双语编辑排版）。
+/// 绯晶雅韵导航项视觉元信息（英中双语编辑排版 + 轮廓/实心图标）。
 class CrystalNavTab {
   final String id;
   final String enLabel;
@@ -33,69 +30,205 @@ class CrystalNavTab {
   });
 }
 
-const List<CrystalNavTab> kCrystalNavTabs = [
-  CrystalNavTab(
-    id: 'discover',
-    enLabel: 'DISCOVER',
-    zhLabel: '发现',
-    icon: Icons.explore_outlined,
-    activeIcon: Icons.explore_rounded,
-  ),
-  CrystalNavTab(
-    id: 'favorites',
-    enLabel: 'ARCHIVE',
-    zhLabel: '收藏',
-    icon: Icons.favorite_border_rounded,
-    activeIcon: Icons.favorite_rounded,
-  ),
-  CrystalNavTab(
-    id: 'library',
-    enLabel: 'LIBRARY',
-    zhLabel: '曲库',
-    icon: Icons.library_music_outlined,
-    activeIcon: Icons.library_music_rounded,
-  ),
-  CrystalNavTab(
-    id: 'user',
-    enLabel: 'PROFILE',
-    zhLabel: '我的',
-    icon: Icons.person_outline_rounded,
-    activeIcon: Icons.person_rounded,
-  ),
-];
+/// 根据 [TabItem] 生成对应的绯晶导航元信息，自动覆盖「主页管理」里的全部官方与可选功能页。
+CrystalNavTab crystalNavTabFor(TabItem item) {
+  return switch (item.id) {
+    'discover' => CrystalNavTab(
+      id: item.id,
+      enLabel: 'DISCOVER',
+      zhLabel: item.label,
+      icon: Icons.explore_outlined,
+      activeIcon: Icons.explore_rounded,
+    ),
+    'favorites' => CrystalNavTab(
+      id: item.id,
+      enLabel: 'ARCHIVE',
+      zhLabel: item.label,
+      icon: Icons.favorite_border_rounded,
+      activeIcon: Icons.favorite_rounded,
+    ),
+    'launchpad' => CrystalNavTab(
+      id: item.id,
+      enLabel: 'LAUNCH',
+      zhLabel: item.label,
+      icon: Icons.grid_view_outlined,
+      activeIcon: Icons.grid_view,
+    ),
+    'library' => CrystalNavTab(
+      id: item.id,
+      enLabel: 'LIBRARY',
+      zhLabel: item.label,
+      icon: Icons.library_music_outlined,
+      activeIcon: Icons.library_music_rounded,
+    ),
+    'user' => CrystalNavTab(
+      id: item.id,
+      enLabel: 'PROFILE',
+      zhLabel: item.label,
+      icon: Icons.person_outline_rounded,
+      activeIcon: Icons.person_rounded,
+    ),
+    'fm' => CrystalNavTab(
+      id: item.id,
+      enLabel: 'FM',
+      zhLabel: item.label,
+      icon: Icons.radio_outlined,
+      activeIcon: Icons.radio,
+    ),
+    'coverflow' => CrystalNavTab(
+      id: item.id,
+      enLabel: 'COVERFLOW',
+      zhLabel: item.label,
+      icon: Icons.album_outlined,
+      activeIcon: Icons.album,
+    ),
+    'search' => CrystalNavTab(
+      id: item.id,
+      enLabel: 'SEARCH',
+      zhLabel: item.label,
+      icon: Icons.search_rounded,
+      activeIcon: Icons.search_rounded,
+    ),
+    'charts' => CrystalNavTab(
+      id: item.id,
+      enLabel: 'CHARTS',
+      zhLabel: item.label,
+      icon: Icons.leaderboard_outlined,
+      activeIcon: Icons.leaderboard,
+    ),
+    'ip' => CrystalNavTab(
+      id: item.id,
+      enLabel: 'CURATED',
+      zhLabel: item.label,
+      icon: Icons.edit_note_outlined,
+      activeIcon: Icons.edit_note,
+    ),
+    'recognition' => CrystalNavTab(
+      id: item.id,
+      enLabel: 'SHAZAM',
+      zhLabel: item.label,
+      icon: Icons.mic_none_rounded,
+      activeIcon: Icons.mic_rounded,
+    ),
+    'audiobook' => CrystalNavTab(
+      id: item.id,
+      enLabel: 'AUDIOBOOK',
+      zhLabel: item.label,
+      icon: Icons.auto_stories_outlined,
+      activeIcon: Icons.auto_stories,
+    ),
+    'scene' => CrystalNavTab(
+      id: item.id,
+      enLabel: 'SCENE',
+      zhLabel: item.label,
+      icon: Icons.landscape_outlined,
+      activeIcon: Icons.landscape,
+    ),
+    'channel' => CrystalNavTab(
+      id: item.id,
+      enLabel: 'CHANNEL',
+      zhLabel: item.label,
+      icon: Icons.podcasts_outlined,
+      activeIcon: Icons.podcasts,
+    ),
+    'sheet' => CrystalNavTab(
+      id: item.id,
+      enLabel: 'SHEET',
+      zhLabel: item.label,
+      icon: Icons.queue_music_outlined,
+      activeIcon: Icons.queue_music,
+    ),
+    'brush' => CrystalNavTab(
+      id: item.id,
+      enLabel: 'FEED',
+      zhLabel: item.label,
+      icon: Icons.swipe_outlined,
+      activeIcon: Icons.swipe,
+    ),
+    'listen_together' => CrystalNavTab(
+      id: item.id,
+      enLabel: 'TOGETHER',
+      zhLabel: item.label,
+      icon: Icons.groups_outlined,
+      activeIcon: Icons.groups,
+    ),
+    'settings' => CrystalNavTab(
+      id: item.id,
+      enLabel: 'SETTINGS',
+      zhLabel: item.label,
+      icon: Icons.settings_outlined,
+      activeIcon: Icons.settings,
+    ),
+    _ => CrystalNavTab(
+      id: item.id,
+      enLabel: item.id.toUpperCase(),
+      zhLabel: item.label,
+      icon: Icons.circle_outlined,
+      activeIcon: Icons.circle,
+    ),
+  };
+}
 
-/// 「绯晶雅韵 UI」完全重构的专属主壳层。
+/// 「绯晶雅韵 UI」专属主壳层（完整同步「主页管理」动态标签开关与排序）：
 ///
-/// 彻底替换默认 Material NavigationBar 与常规底栏结构：
-/// - 竖屏：全幅星轨晶屑画布 + 切角迷你播控条 + 零灰框绯红切面菱形底栏；
-/// - 宽屏 / Windows：左侧 `•───` 引导线高雅导航侧栏 + 右侧沉浸画布 + 底部绯晶播控条。
+/// - 手机竖屏：全幅星轨晶屑画布 + 切角迷你播控条 + 零灰框绯红菱形底栏（超过 5 项自动平滑横滑）；
+/// - 平板 / Windows 宽屏：左侧可滚动 `•─── EN 中文` 引导线侧栏 + 右侧内容画布 + 底部绯晶播控条。
 class CrystalAppShell extends StatefulWidget {
-  const CrystalAppShell({super.key});
+  const CrystalAppShell({
+    super.key,
+    required this.visibleTabs,
+    required this.selectedIndex,
+    required this.pageBuilder,
+    required this.onDestinationSelected,
+  });
+
+  final List<TabItem> visibleTabs;
+  final int selectedIndex;
+  final Widget Function(String tabId) pageBuilder;
+  final ValueChanged<int> onDestinationSelected;
 
   @override
   State<CrystalAppShell> createState() => CrystalAppShellState();
 }
 
 class CrystalAppShellState extends State<CrystalAppShell> {
-  int _selectedIndex = 0;
+  /// 按 tabId 懒加载缓存已访问的页面，避免冷启动一次性挂载全部可选页。
+  final Map<String, Widget> _pageCache = <String, Widget>{};
 
-  /// 供外部或返回键逻辑切回殿堂首页。
+  int get _safeSelectedIndex {
+    if (widget.visibleTabs.isEmpty) return 0;
+    return widget.selectedIndex.clamp(0, widget.visibleTabs.length - 1);
+  }
+
+  /// 返回键优先回到首个标签页。
   bool handleBackPressed() {
-    if (_selectedIndex != 0) {
-      setState(() => _selectedIndex = 0);
+    if (_safeSelectedIndex != 0) {
+      widget.onDestinationSelected(0);
       return true;
     }
     return false;
   }
 
-  void switchToTabIndex(int index) {
-    if (index < 0 || index >= kCrystalNavTabs.length) return;
-    if (_selectedIndex == index) return;
+  @override
+  void didUpdateWidget(covariant CrystalAppShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final activeIds = {for (final t in widget.visibleTabs) t.id};
+    _pageCache.removeWhere((id, _) => !activeIds.contains(id));
+  }
+
+  void _selectIndex(int index) {
+    if (index < 0 || index >= widget.visibleTabs.length) return;
+    if (index == _safeSelectedIndex) return;
     AppHaptics.lightImpact(HapticCategory.navigation);
-    setState(() => _selectedIndex = index);
+    widget.onDestinationSelected(index);
   }
 
   void _openSearch() {
+    final searchIdx = widget.visibleTabs.indexWhere((t) => t.id == 'search');
+    if (searchIdx >= 0) {
+      _selectIndex(searchIdx);
+      return;
+    }
     AppHaptics.lightImpact(HapticCategory.navigation);
     Navigator.of(context).push(
       MaterialPageRoute<void>(builder: (_) => const SearchPage()),
@@ -103,6 +236,13 @@ class CrystalAppShellState extends State<CrystalAppShell> {
   }
 
   void _openSettings() {
+    final settingsIdx = widget.visibleTabs.indexWhere(
+      (t) => t.id == 'settings',
+    );
+    if (settingsIdx >= 0) {
+      _selectIndex(settingsIdx);
+      return;
+    }
     AppHaptics.lightImpact(HapticCategory.navigation);
     Navigator.of(context).push(
       MaterialPageRoute<void>(builder: (_) => const SettingsPage()),
@@ -111,28 +251,41 @@ class CrystalAppShellState extends State<CrystalAppShell> {
 
   @override
   Widget build(BuildContext context) {
-    final bool isWide = MediaQuery.sizeOf(context).width >= 780;
-    const List<Widget> pages = [
-      DiscoverPage(),
-      FavoritesPage(),
-      LibraryPage(),
-      UserCenterPage(),
-    ];
+    final tabs = widget.visibleTabs;
+    if (tabs.isEmpty) return const SizedBox.shrink();
+
+    final int currentIndex = _safeSelectedIndex;
+    final String activeId = tabs[currentIndex].id;
+    _pageCache.putIfAbsent(activeId, () => widget.pageBuilder(activeId));
+
+    final navTabs = [for (final item in tabs) crystalNavTabFor(item)];
+    final bool isWide = MediaQuery.sizeOf(context).width >= 720;
 
     final Widget mainContent = IndexedStack(
-      index: _selectedIndex,
-      children: pages,
+      index: currentIndex,
+      children: [
+        for (final item in tabs)
+          KeyedSubtree(
+            key: ValueKey('crystal_tab_${item.id}'),
+            child: _pageCache[item.id] ?? const SizedBox.shrink(),
+          ),
+      ],
     );
 
     if (isWide) {
+      final hasPinnedSearch = tabs.any((t) => t.id == 'search');
+      final hasPinnedSettings = tabs.any((t) => t.id == 'settings');
       return Scaffold(
         backgroundColor: Colors.transparent,
         body: SafeArea(
           child: Row(
             children: [
               _CrystalSideRail(
-                selectedIndex: _selectedIndex,
-                onSelect: switchToTabIndex,
+                tabs: navTabs,
+                selectedIndex: currentIndex,
+                showQuickSearch: !hasPinnedSearch,
+                showQuickSettings: !hasPinnedSettings,
+                onSelect: _selectIndex,
                 onOpenSearch: _openSearch,
                 onOpenSettings: _openSettings,
               ),
@@ -163,8 +316,9 @@ class CrystalAppShellState extends State<CrystalAppShell> {
             child: CrystalMiniPlayer(),
           ),
           _CrystalBottomNavBar(
-            selectedIndex: _selectedIndex,
-            onSelect: switchToTabIndex,
+            tabs: navTabs,
+            selectedIndex: currentIndex,
+            onSelect: _selectIndex,
           ),
         ],
       ),
@@ -172,13 +326,17 @@ class CrystalAppShellState extends State<CrystalAppShell> {
   }
 }
 
-/// 竖屏零灰框绯晶底栏：完全自绘触摸交互，绝不出现 Material 默认灰色圆角反馈框。
+/// 竖屏零灰框绯晶底栏：
+/// - `<= 5` 项时等宽排布；
+/// - `> 5` 项（用户在主页管理开启更多功能）时自动变为流畅横向滚动栏，标签与菱形永不挤压溢出。
 class _CrystalBottomNavBar extends StatelessWidget {
   const _CrystalBottomNavBar({
+    required this.tabs,
     required this.selectedIndex,
     required this.onSelect,
   });
 
+  final List<CrystalNavTab> tabs;
   final int selectedIndex;
   final ValueChanged<int> onSelect;
 
@@ -191,6 +349,17 @@ class _CrystalBottomNavBar extends StatelessWidget {
         ? CrystalPalette.lightGold
         : CrystalPalette.darkGold;
     final double bottomInset = MediaQuery.paddingOf(context).bottom;
+    final bool scrollable = tabs.length > 5;
+
+    Widget buildItem(int i) => _CrystalBottomNavItem(
+      tab: tabs[i],
+      selected: i == selectedIndex,
+      isLight: isLight,
+      primary: cs.primary,
+      gold: gold,
+      muted: cs.onSurfaceVariant,
+      onTap: () => onSelect(i),
+    );
 
     return Container(
       padding: EdgeInsets.only(bottom: bottomInset),
@@ -205,22 +374,24 @@ class _CrystalBottomNavBar extends StatelessWidget {
       ),
       child: SizedBox(
         height: 60,
-        child: Row(
-          children: [
-            for (int i = 0; i < kCrystalNavTabs.length; i++)
-              Expanded(
-                child: _CrystalBottomNavItem(
-                  tab: kCrystalNavTabs[i],
-                  selected: i == selectedIndex,
-                  isLight: isLight,
-                  primary: cs.primary,
-                  gold: gold,
-                  muted: cs.onSurfaceVariant,
-                  onTap: () => onSelect(i),
+        child: scrollable
+            ? SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                physics: const BouncingScrollPhysics(),
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: Row(
+                  children: [
+                    for (int i = 0; i < tabs.length; i++)
+                      SizedBox(width: 74, child: buildItem(i)),
+                  ],
                 ),
+              )
+            : Row(
+                children: [
+                  for (int i = 0; i < tabs.length; i++)
+                    Expanded(child: buildItem(i)),
+                ],
               ),
-          ],
-        ),
       ),
     );
   }
@@ -270,7 +441,7 @@ class _CrystalBottomNavItemState extends State<_CrystalBottomNavItem> {
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             SizedBox(
-              width: 58,
+              width: 56,
               height: 30,
               child: Stack(
                 alignment: Alignment.center,
@@ -283,7 +454,7 @@ class _CrystalBottomNavItemState extends State<_CrystalBottomNavItem> {
                       opacity: widget.selected ? 1.0 : 0.0,
                       duration: const Duration(milliseconds: 160),
                       child: SizedBox(
-                        width: 58,
+                        width: 56,
                         height: 30,
                         child: CustomPaint(
                           painter: CrystalNavDiamondPainter(
@@ -304,14 +475,20 @@ class _CrystalBottomNavItemState extends State<_CrystalBottomNavItem> {
               ),
             ),
             const SizedBox(height: 2),
-            Text(
-              widget.tab.zhLabel,
-              maxLines: 1,
-              style: TextStyle(
-                fontSize: 10,
-                fontWeight: widget.selected ? FontWeight.w600 : FontWeight.w400,
-                letterSpacing: widget.selected ? 1.4 : 0.6,
-                color: widget.selected ? widget.primary : widget.muted,
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2),
+              child: Text(
+                widget.tab.zhLabel,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: widget.selected
+                      ? FontWeight.w600
+                      : FontWeight.w400,
+                  letterSpacing: widget.selected ? 1.0 : 0.4,
+                  color: widget.selected ? widget.primary : widget.muted,
+                ),
               ),
             ),
           ],
@@ -321,16 +498,22 @@ class _CrystalBottomNavItemState extends State<_CrystalBottomNavItem> {
   }
 }
 
-/// 宽屏 / Windows 左侧 `•───` 引导线导航侧栏（高度致敬参考图右侧菜单美学）。
+/// 宽屏 / 平板 / Windows 左侧可滚动 `•─── EN 中文` 引导线导航侧栏。
 class _CrystalSideRail extends StatelessWidget {
   const _CrystalSideRail({
+    required this.tabs,
     required this.selectedIndex,
+    required this.showQuickSearch,
+    required this.showQuickSettings,
     required this.onSelect,
     required this.onOpenSearch,
     required this.onOpenSettings,
   });
 
+  final List<CrystalNavTab> tabs;
   final int selectedIndex;
+  final bool showQuickSearch;
+  final bool showQuickSettings;
   final ValueChanged<int> onSelect;
   final VoidCallback onOpenSearch;
   final VoidCallback onOpenSettings;
@@ -346,7 +529,7 @@ class _CrystalSideRail extends StatelessWidget {
     final themeProvider = context.watch<ThemeProvider>();
 
     return Container(
-      width: 224,
+      width: 236,
       decoration: BoxDecoration(
         color: cs.surface.withValues(alpha: isLight ? 0.90 : 0.88),
         border: Border(
@@ -356,8 +539,7 @@ class _CrystalSideRail extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const SizedBox(height: 20),
-          // 顶部晶簇徽章 + TIANLE 标识
+          const SizedBox(height: 18),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20),
             child: Row(
@@ -389,50 +571,63 @@ class _CrystalSideRail extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(height: 22),
+          const SizedBox(height: 18),
           Container(
             height: 0.7,
             margin: const EdgeInsets.symmetric(horizontal: 20),
             color: gold.withValues(alpha: 0.32),
           ),
-          const SizedBox(height: 16),
-          for (int i = 0; i < kCrystalNavTabs.length; i++)
-            _CrystalRailMenuItem(
-              enLabel: kCrystalNavTabs[i].enLabel,
-              zhLabel: kCrystalNavTabs[i].zhLabel,
-              selected: i == selectedIndex,
-              primary: cs.primary,
-              ink: cs.onSurface,
-              muted: cs.onSurfaceVariant,
-              onTap: () => onSelect(i),
+          const SizedBox(height: 10),
+          // 动态导航列表：随「主页管理」开关与排序实时增减，项多时平滑滚动
+          Expanded(
+            child: SingleChildScrollView(
+              physics: const BouncingScrollPhysics(),
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (int i = 0; i < tabs.length; i++)
+                    _CrystalRailMenuItem(
+                      enLabel: tabs[i].enLabel,
+                      zhLabel: tabs[i].zhLabel,
+                      selected: i == selectedIndex,
+                      primary: cs.primary,
+                      ink: cs.onSurface,
+                      muted: cs.onSurfaceVariant,
+                      onTap: () => onSelect(i),
+                    ),
+                ],
+              ),
             ),
-          const Spacer(),
+          ),
           Container(
             height: 0.7,
             margin: const EdgeInsets.symmetric(horizontal: 20),
             color: gold.withValues(alpha: 0.28),
           ),
-          const SizedBox(height: 10),
-          _CrystalRailMenuItem(
-            enLabel: 'SEARCH',
-            zhLabel: '检索曲目',
-            selected: false,
-            primary: cs.primary,
-            ink: cs.onSurface,
-            muted: cs.onSurfaceVariant,
-            onTap: onOpenSearch,
-          ),
-          _CrystalRailMenuItem(
-            enLabel: 'SETTINGS',
-            zhLabel: '系统设置',
-            selected: false,
-            primary: cs.primary,
-            ink: cs.onSurface,
-            muted: cs.onSurfaceVariant,
-            onTap: onOpenSettings,
-          ),
+          const SizedBox(height: 6),
+          if (showQuickSearch)
+            _CrystalRailMenuItem(
+              enLabel: 'SEARCH',
+              zhLabel: '检索曲目',
+              selected: false,
+              primary: cs.primary,
+              ink: cs.onSurface,
+              muted: cs.onSurfaceVariant,
+              onTap: onOpenSearch,
+            ),
+          if (showQuickSettings)
+            _CrystalRailMenuItem(
+              enLabel: 'SETTINGS',
+              zhLabel: '系统设置',
+              selected: false,
+              primary: cs.primary,
+              ink: cs.onSurface,
+              muted: cs.onSurfaceVariant,
+              onTap: onOpenSettings,
+            ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+            padding: const EdgeInsets.fromLTRB(20, 6, 20, 14),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
@@ -451,10 +646,15 @@ class _CrystalSideRail extends StatelessWidget {
                       isLight ? ThemeMode.dark : ThemeMode.light,
                     );
                   },
-                  child: Icon(
-                    isLight ? Icons.dark_mode_outlined : Icons.light_mode_outlined,
-                    size: 16,
-                    color: gold,
+                  child: Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: Icon(
+                      isLight
+                          ? Icons.dark_mode_outlined
+                          : Icons.light_mode_outlined,
+                      size: 16,
+                      color: gold,
+                    ),
                   ),
                 ),
               ],
@@ -491,7 +691,7 @@ class _CrystalRailMenuItem extends StatelessWidget {
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 9.5),
         child: Row(
           children: [
             AnimatedContainer(
@@ -506,7 +706,7 @@ class _CrystalRailMenuItem extends StatelessWidget {
             AnimatedContainer(
               duration: const Duration(milliseconds: 240),
               curve: Curves.easeOutCubic,
-              width: selected ? 26 : 14,
+              width: selected ? 24 : 13,
               height: selected ? 1.1 : 0.75,
               margin: const EdgeInsets.symmetric(horizontal: 8),
               color: (selected ? primary : muted).withValues(
@@ -522,9 +722,9 @@ class _CrystalRailMenuItem extends StatelessWidget {
                     enLabel,
                     style: TextStyle(
                       color: selected ? primary : ink,
-                      fontSize: 12,
+                      fontSize: 11.5,
                       fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                      letterSpacing: 1.8,
+                      letterSpacing: 1.5,
                     ),
                   ),
                   const SizedBox(width: 7),
@@ -538,7 +738,7 @@ class _CrystalRailMenuItem extends StatelessWidget {
                             ? primary.withValues(alpha: 0.85)
                             : muted,
                         fontSize: 10.5,
-                        letterSpacing: 0.8,
+                        letterSpacing: 0.6,
                       ),
                     ),
                   ),
@@ -591,7 +791,6 @@ class CrystalMiniPlayer extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              // 顶部 1.8px 绯红细线进度条（仅订阅 positionNotifier，不触发整条重建）
               ValueListenableBuilder<Duration>(
                 valueListenable: player.positionNotifier,
                 builder: (context, pos, _) {
@@ -628,7 +827,6 @@ class CrystalMiniPlayer extends StatelessWidget {
                 padding: const EdgeInsets.fromLTRB(10, 7, 10, 7),
                 child: Row(
                   children: [
-                    // 切角双细线封面框
                     Container(
                       padding: const EdgeInsets.all(1.5),
                       decoration: ShapeDecoration(
@@ -704,7 +902,6 @@ class CrystalMiniPlayer extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    // 切面绯红菱形播放/暂停键（无灰框）
                     GestureDetector(
                       behavior: HitTestBehavior.opaque,
                       onTap: () {

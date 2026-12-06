@@ -7,6 +7,7 @@ import 'package:md3music/data/models/song.dart';
 import 'package:md3music/data/repositories/settings_repository.dart';
 import 'package:md3music/modules/crystal_ui/crystal_app_shell.dart';
 import 'package:md3music/modules/crystal_ui/crystal_discover_widgets.dart';
+import 'package:md3music/providers/tab_config_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -88,12 +89,33 @@ void main() {
       expect(toggled, isTrue);
     });
 
-    testWidgets('绯晶发现页组件与四栏底栏正常渲染', (tester) async {
-      expect(kCrystalNavTabs.map((t) => t.id).toList(), [
-        'discover',
-        'favorites',
-        'library',
-        'user',
+    testWidgets('绯晶发现页组件与动态主页管理标签映射正常渲染', (tester) async {
+      final mapped = [
+        for (final t in const [
+          TabItem(id: 'discover', label: '发现'),
+          TabItem(id: 'launchpad', label: 'LaunchPad'),
+          TabItem(id: 'fm', label: '私人FM'),
+          TabItem(id: 'coverflow', label: '封面流'),
+          TabItem(id: 'charts', label: '排行榜'),
+          TabItem(id: 'search', label: '搜索'),
+        ])
+          crystalNavTabFor(t),
+      ];
+      expect(mapped.map((m) => m.enLabel).toList(), [
+        'DISCOVER',
+        'LAUNCH',
+        'FM',
+        'COVERFLOW',
+        'CHARTS',
+        'SEARCH',
+      ]);
+      expect(mapped.map((m) => m.zhLabel).toList(), [
+        '发现',
+        'LaunchPad',
+        '私人FM',
+        '封面流',
+        '排行榜',
+        '搜索',
       ]);
 
       final song = Song(
