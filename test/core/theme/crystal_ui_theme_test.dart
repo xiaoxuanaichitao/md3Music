@@ -27,6 +27,12 @@ void main() {
       expect(light.colorScheme.primary, CrystalPalette.lightCrimson);
       expect(light.cardTheme.shape, isA<BeveledRectangleBorder>());
       expect(light.dialogTheme.shape, isA<BeveledRectangleBorder>());
+      expect(light.splashColor, Colors.transparent);
+      expect(light.highlightColor, Colors.transparent);
+      expect(
+        light.navigationBarTheme.overlayColor?.resolve({WidgetState.pressed}),
+        Colors.transparent,
+      );
 
       expect(dark.colorScheme.surface, CrystalPalette.darkCanvas);
       expect(dark.colorScheme.primary, CrystalPalette.darkCrimson);

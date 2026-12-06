@@ -70,6 +70,7 @@ import 'main.dart'
         pendingShortcutType,
         shortcutTabRequest;
 import 'modules/discover/discover_page.dart';
+import 'modules/crystal_ui/crystal_app_shell.dart';
 import 'modules/mcp/mcp_app_features.dart';
 import 'modules/mcp/mcp_confirm_dialog.dart';
 import 'modules/mcp/mcp_local_library.dart';
@@ -1370,6 +1371,8 @@ class _MainLayoutState extends State<_MainLayout>
   /// 先回退当前 Tab 的中央内容栈（见横屏平板重设计计划 4.4 / 六）。
   final GlobalKey<DesktopShellState> _desktopShellKey =
       GlobalKey<DesktopShellState>();
+  final GlobalKey<CrystalAppShellState> _crystalShellKey =
+      GlobalKey<CrystalAppShellState>();
 
   /// 注册给 [DesktopInputRouter] 的两个出口（dispose 时按 identical 只清自己那份）。
   Future<bool> Function()? _desktopBackHandler;
@@ -3095,7 +3098,9 @@ class _MainLayoutState extends State<_MainLayout>
               ),
             );
           },
-          child: isDesktopLayout(context)
+          child: context.watch<ThemeProvider>().crystalUiEnabled && !kTvBuild
+              ? CrystalAppShell(key: _crystalShellKey)
+              : isDesktopLayout(context)
               ? DesktopShell(
                   key: _desktopShellKey,
                   visibleTabs: visibleTabs,
@@ -3245,6 +3250,10 @@ class _MainLayoutState extends State<_MainLayout>
     if (rootNav != null && rootNav.canPop()) {
       // ignore: discarded_futures
       await rootNav.maybePop();
+      return true;
+    }
+    // 绯晶雅韵外壳：若不在殿堂首页，返回键先回到绯晶殿堂首页。
+    if (_crystalShellKey.currentState?.handleBackPressed() ?? false) {
       return true;
     }
     // 桌面布局：先回退当前 Tab 的中央内容栈（详情页返回），空栈才继续。

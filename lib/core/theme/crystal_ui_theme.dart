@@ -190,6 +190,9 @@ class CrystalUiTheme {
     );
 
     return base.copyWith(
+      splashColor: Colors.transparent,
+      highlightColor: Colors.transparent,
+      hoverColor: cs.primary.withValues(alpha: 0.05),
       cardTheme: CardThemeData(
         elevation: 0,
         color: cs.surfaceContainerLowest.withValues(alpha: isLight ? 0.92 : 0.88),
@@ -210,6 +213,8 @@ class CrystalUiTheme {
       navigationBarTheme: base.navigationBarTheme.copyWith(
         backgroundColor: cs.surface.withValues(alpha: isLight ? 0.94 : 0.92),
         surfaceTintColor: Colors.transparent,
+        overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+        indicatorColor: Colors.transparent,
         elevation: 0,
         iconTheme: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.selected)) {
