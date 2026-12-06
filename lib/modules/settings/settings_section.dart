@@ -15,6 +15,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/build_flags.dart';
 import '../../core/theme/app_dimens.dart';
 import '../../core/utils/app_haptics.dart';
+import '../crystal_ui/crystal_ui_kit.dart';
 import 'settings_navigation.dart';
 
 class SettingsCollapsibleSection extends StatefulWidget {
@@ -59,44 +60,65 @@ class _SettingsCollapsibleSectionState
         final colorScheme = Theme.of(context).colorScheme;
         // 搜索/关联卡片跳转时强制展开；用户手点 header 则按本地 _expanded。
         final expanded = _expanded || revealAll;
+        final bool crystal = isCrystalUi(context);
         // 自绘 header，不用 ListTile：索引生成器 _followWidgetClass 会跟进本类
         // build 并收录 ListTile（即便标题是动态表达式也会产生 warning）。
         final header = Semantics(
           button: true,
           expanded: expanded,
-          child: InkWell(
-            onTap: () {
-              // 用户手动操作时复位 revealAll，让本组件的记忆态接管。
-              if (revealAll) kSettingsRevealAllSections.value = false;
-              _toggle();
-            },
-            child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.lg,
-                vertical: AppSpacing.md,
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    expanded ? Icons.expand_less : Icons.expand_more,
-                    color: colorScheme.primary,
-                    size: 20,
+          child: crystal
+              ? CrystalSectionHeader(
+                  title: widget.title,
+                  enTag: 'MORE',
+                  count: widget.childCount,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.lg,
+                    vertical: AppSpacing.md,
                   ),
-                  const Gap(AppSpacing.sm),
-                  Expanded(
-                    child: Text(
-                      '${widget.title} (${widget.childCount})',
-                      style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                        color: colorScheme.primary,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: 0.5,
-                      ),
+                  leading: Icon(
+                    expanded ? Icons.expand_less_rounded : Icons.expand_more_rounded,
+                    color: colorScheme.primary,
+                    size: 18,
+                  ),
+                  onTap: () {
+                    if (revealAll) kSettingsRevealAllSections.value = false;
+                    _toggle();
+                  },
+                )
+              : InkWell(
+                  onTap: () {
+                    // 用户手动操作时复位 revealAll，让本组件的记忆态接管。
+                    if (revealAll) kSettingsRevealAllSections.value = false;
+                    _toggle();
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.lg,
+                      vertical: AppSpacing.md,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          expanded ? Icons.expand_less : Icons.expand_more,
+                          color: colorScheme.primary,
+                          size: 20,
+                        ),
+                        const Gap(AppSpacing.sm),
+                        Expanded(
+                          child: Text(
+                            '${widget.title} (${widget.childCount})',
+                            style: Theme.of(context).textTheme.labelLarge
+                                ?.copyWith(
+                                  color: colorScheme.primary,
+                                  fontWeight: FontWeight.w600,
+                                  letterSpacing: 0.5,
+                                ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                ],
-              ),
-            ),
-          ),
+                ),
         );
         final child = expanded
             ? Padding(

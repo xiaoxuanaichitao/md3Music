@@ -553,6 +553,32 @@ class SettingsRepository {
     await prefs.setBool(_keyCrystalUiEnabled, value);
   }
 
+  /// 「我的收藏」双列显示开关（默认关闭，用户可一键在单列 / 双列间切换并持久化）。
+  static const String _keyFavoritesTwoColumn = 'settings_favorites_two_column';
+
+  Future<bool> getFavoritesTwoColumn() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_keyFavoritesTwoColumn) ?? false;
+  }
+
+  Future<void> setFavoritesTwoColumn(bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_keyFavoritesTwoColumn, value);
+  }
+
+  /// 「搜索结果」双列显示开关（默认关闭，用户可一键在单列 / 双列间切换并持久化）。
+  static const String _keySearchTwoColumn = 'settings_search_two_column';
+
+  Future<bool> getSearchTwoColumn() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_keySearchTwoColumn) ?? false;
+  }
+
+  Future<void> setSearchTwoColumn(bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_keySearchTwoColumn, value);
+  }
+
   /// MD3E 配色风格（`dynamicSchemeVariant`），以枚举下标持久化。
   ///
   /// 默认 0 = `tonalSpot`，与 MD3E 改造前的观感逐值一致；变体由用户 opt-in。

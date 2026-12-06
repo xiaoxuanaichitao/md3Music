@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../core/glass/glass_mode.dart';
 import '../core/layout/page_title_alignment.dart';
+import '../core/theme/crystal_ui_theme.dart';
 import '../providers/theme_provider.dart';
 import 'glass/glass_controls.dart';
 import 'glass/glass_top_mask.dart';
@@ -99,6 +100,12 @@ AppBar glassAppBar(
   double? titleSpacing,
 }) {
   final bool glass = glassAppBarFloats();
+  final tp = context.watch<ThemeProvider?>();
+  final bool crystal = tp?.crystalUiEnabled ?? false;
+  final cs = Theme.of(context).colorScheme;
+  final Color gold = Theme.of(context).brightness == Brightness.light
+      ? CrystalPalette.lightGold
+      : CrystalPalette.darkGold;
   return AppBar(
     leading: leading,
     title: title,
@@ -107,11 +114,18 @@ AppBar glassAppBar(
     centerTitle: centerTitle,
     // 与页边距对齐的页面会传自定义 titleSpacing（如本地音乐页的分类行缩进）。
     titleSpacing: titleSpacing,
-    // elevation 与 scrolledUnderElevation 都归零：玻璃态不能有投影边。
-    elevation: glass ? 0 : null,
-    scrolledUnderElevation: glass ? 0 : null,
-    backgroundColor: glass ? Colors.transparent : null,
-    surfaceTintColor: glass ? Colors.transparent : null,
+    // elevation 与 scrolledUnderElevation 都归零：玻璃态与绯晶态不能有投影边。
+    elevation: (glass || crystal) ? 0 : null,
+    scrolledUnderElevation: (glass || crystal) ? 0 : null,
+    backgroundColor: glass
+        ? Colors.transparent
+        : (crystal ? cs.surface.withValues(alpha: 0.90) : null),
+    surfaceTintColor: (glass || crystal) ? Colors.transparent : null,
+    shape: (!glass && crystal && bottom == null)
+        ? Border(
+            bottom: BorderSide(color: gold.withValues(alpha: 0.26), width: 0.65),
+          )
+        : null,
     flexibleSpace: glass ? GlassTopMask(height: maskHeight) : null,
   );
 }
@@ -266,12 +280,24 @@ class _ScrollAwareAppBarState extends State<ScrollAwareAppBar> {
                   : colorScheme.surface))
         : colorScheme.surface.withValues(alpha: t);
 
+    final Color gold = Theme.of(context).brightness == Brightness.light
+        ? CrystalPalette.lightGold
+        : CrystalPalette.darkGold;
+
     return AppBar(
       backgroundColor: backgroundColor,
       elevation: 0,
       scrolledUnderElevation: 0, // 关闭 Material 3 自带突变变色
       surfaceTintColor: Colors.transparent, // 关闭 surfaceTint 着色
       foregroundColor: colorScheme.onSurface,
+      shape: (!glass && crystalUi && !useBackgroundImage)
+          ? Border(
+              bottom: BorderSide(
+                color: gold.withValues(alpha: 0.26),
+                width: 0.65,
+              ),
+            )
+          : null,
       flexibleSpace: glass ? const GlassTopMask() : null,
       // 玻璃模式用正圆玻璃返回键替代 Material 自动 leading 的裸图标。
       leading: widget.leading ?? glassBackLeading(context),

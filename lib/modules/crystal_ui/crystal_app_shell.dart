@@ -7,6 +7,7 @@ import '../../core/widgets/crystal_ui_elements.dart';
 import '../../data/models/song.dart';
 import '../../providers/player_provider.dart';
 import '../../providers/tab_config_provider.dart';
+import '../../providers/theme_provider.dart';
 import '../../widgets/smart_artwork_image.dart';
 import '../player/full_player_route.dart';
 import '../search/search_page.dart';
@@ -497,7 +498,7 @@ class _CrystalBottomNavItemState extends State<_CrystalBottomNavItem> {
 ///
 /// - 固定左列引导线槽位 + 固定宽英文列 + 对齐中文列，选中与未选中三列严丝合缝；
 /// - 纵向按可用高度均匀舒展分布（不留大片空白），项数超出时自动平滑滚动；
-/// - 移除左下角黑白切换，底部保留清爽的 `SEARCH 检索曲目` + `SETTINGS 系统设置` 入口。
+/// - 底部保留 `SEARCH 检索曲目` + `SETTINGS 系统设置` 以及 `ALABASTER / OBSIDIAN` 昼夜切换入口。
 class _CrystalSideRail extends StatelessWidget {
   const _CrystalSideRail({
     required this.tabs,
@@ -521,6 +522,7 @@ class _CrystalSideRail extends StatelessWidget {
     final Color gold = isLight
         ? CrystalPalette.lightGold
         : CrystalPalette.darkGold;
+    final themeProvider = context.watch<ThemeProvider?>();
 
     return Container(
       width: 244,
@@ -645,7 +647,41 @@ class _CrystalSideRail extends StatelessWidget {
             muted: cs.onSurfaceVariant,
             onTap: onOpenSettings,
           ),
-          const SizedBox(height: 12),
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () {
+              AppHaptics.lightImpact(HapticCategory.control);
+              themeProvider?.setThemeMode(
+                isLight ? ThemeMode.dark : ThemeMode.light,
+              );
+            },
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(18, 6, 18, 14),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    isLight ? 'ALABASTER' : 'OBSIDIAN',
+                    style: TextStyle(
+                      color: cs.onSurfaceVariant,
+                      fontSize: 9.5,
+                      letterSpacing: 1.5,
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: Icon(
+                      isLight
+                          ? Icons.dark_mode_outlined
+                          : Icons.light_mode_outlined,
+                      size: 16,
+                      color: gold,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
         ],
       ),
     );

@@ -68,6 +68,7 @@ import '../../core/theme/app_dimens.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/crystal_ui_theme.dart';
 import '../../core/widgets/crystal_ui_elements.dart';
+import '../crystal_ui/crystal_ui_kit.dart';
 import '../../core/theme/motion_constants.dart';
 import '../../data/repositories/settings_repository.dart';
 import '../../data/repositories/song_match_repository.dart';
@@ -2375,6 +2376,7 @@ class _SettingsPageState extends State<SettingsPage>
   /// 清除键全部沿用原 `TextField` 真身。关闭玻璃时逐像素沿用原样式。
   Widget _buildSearchField(ColorScheme colorScheme) {
     final bool glass = kLiquidGlassSupported && kLiquidGlassEnabled.value;
+    final bool crystal = isCrystalUi(context);
     final Widget field = TextField(
       controller: _searchController,
       focusNode: _searchFocusNode,
@@ -2383,7 +2385,14 @@ class _SettingsPageState extends State<SettingsPage>
       textInputAction: TextInputAction.search,
       decoration: InputDecoration(
         hintText: '搜索设置项',
-        prefixIcon: const Icon(Icons.search),
+        hintStyle: crystal
+            ? TextStyle(
+                fontSize: 13.5,
+                letterSpacing: 0.45,
+                color: colorScheme.onSurfaceVariant,
+              )
+            : null,
+        prefixIcon: Icon(Icons.search, size: crystal ? 18 : 20),
         suffixIcon: _searchQuery.isEmpty
             ? null
             : AppIconButton(
@@ -2395,12 +2404,12 @@ class _SettingsPageState extends State<SettingsPage>
               ),
         isDense: true,
         filled: true,
-        // 玻璃模式填充改透明：外层 LiquidGlass 成为可视层。
-        fillColor: glass
+        // 玻璃与绯晶模式填充改透明：交由外层壳层呈现。
+        fillColor: (glass || crystal)
             ? Colors.transparent
             : colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
         border: OutlineInputBorder(
-          borderRadius: AppRadius.xlAll,
+          borderRadius: crystal && !glass ? BorderRadius.zero : AppRadius.xlAll,
           borderSide: BorderSide.none,
         ),
       ),
@@ -2426,6 +2435,12 @@ class _SettingsPageState extends State<SettingsPage>
                   child: field,
                 ),
               ),
+            )
+          : crystal
+          ? CrystalSearchFieldShell(
+              focused: _searchFocusNode.hasFocus,
+              height: 42,
+              child: field,
             )
           : field,
     );

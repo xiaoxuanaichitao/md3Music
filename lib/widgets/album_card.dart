@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/remote/tv_card_focus.dart';
 import '../core/theme/app_dimens.dart';
 import '../data/models/album.dart';
+import '../modules/crystal_ui/crystal_ui_kit.dart';
 import 'playlist_cover_hero.dart';
 import 'smart_artwork_image.dart';
 
@@ -37,39 +38,52 @@ class AlbumCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
+    final bool crystal = isCrystalUi(context);
 
-    final card = ClipRRect(
-      borderRadius: BorderRadius.circular(16),
-      clipBehavior: Clip.antiAlias,
-      child: Material(
-        color: colorScheme.surfaceContainerLow,
-        child: InkWell(
-          onTap: onTap,
-          child: Column(
-            children: [
-              Expanded(
-                child: heroTag == null
-                    ? SmartArtworkImage(
-                        artworkUri: album.artworkUri,
-                        size: double.infinity,
-                        borderRadius: 0,
-                      )
-                    : PlaylistCoverHero(
-                        tag: heroTag!,
-                        radius: heroRadius,
-                        child: SmartArtworkImage(
-                          artworkUri: album.artworkUri,
-                          size: double.infinity,
-                          borderRadius: 0,
-                        ),
-                      ),
+    final Widget cover = heroTag == null
+        ? SmartArtworkImage(
+            artworkUri: album.artworkUri,
+            size: double.infinity,
+            borderRadius: 0,
+          )
+        : PlaylistCoverHero(
+            tag: heroTag!,
+            radius: crystal ? BorderRadius.zero : heroRadius,
+            child: SmartArtworkImage(
+              artworkUri: album.artworkUri,
+              size: double.infinity,
+              borderRadius: 0,
+            ),
+          );
+
+    final Widget card = crystal
+        ? CrystalBeveledCard(
+            onTap: onTap,
+            bevel: 8,
+            child: Column(
+              children: [
+                Expanded(child: cover),
+                const CrystalHairlineDivider(alpha: 0.34),
+                _buildInfo(colorScheme, textTheme, crystal: true),
+              ],
+            ),
+          )
+        : ClipRRect(
+            borderRadius: BorderRadius.circular(16),
+            clipBehavior: Clip.antiAlias,
+            child: Material(
+              color: colorScheme.surfaceContainerLow,
+              child: InkWell(
+                onTap: onTap,
+                child: Column(
+                  children: [
+                    Expanded(child: cover),
+                    _buildInfo(colorScheme, textTheme),
+                  ],
+                ),
               ),
-              _buildInfo(colorScheme, textTheme),
-            ],
-          ),
-        ),
-      ),
-    );
+            ),
+          );
 
     // tv: 卡片单停点（OK = 原 onTap）。本卡被首页/探索/榜单/搜索等多条
     // 横向带复用，在组件内部接一次焦点线，带子调用点无需重复包装。
@@ -81,13 +95,20 @@ class AlbumCard extends StatelessWidget {
     );
   }
 
-  Widget _buildInfo(ColorScheme colorScheme, TextTheme textTheme) {
+  Widget _buildInfo(
+    ColorScheme colorScheme,
+    TextTheme textTheme, {
+    bool crystal = false,
+  }) {
     final hasArtist = album.artist.isNotEmpty;
     return Container(
       // 文字信息块在卡片下方区域内垂直居中（minHeight 兜住单行标题）
       constraints: const BoxConstraints(minHeight: 40),
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      padding: EdgeInsets.symmetric(
+        horizontal: 10,
+        vertical: crystal ? 7 : 6,
+      ),
       child: Align(
         alignment: Alignment.centerLeft,
         child: Column(
@@ -100,6 +121,7 @@ class AlbumCard extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: textTheme.labelMedium?.copyWith(
                 fontWeight: FontWeight.w500,
+                letterSpacing: crystal ? 0.35 : null,
                 color: colorScheme.onSurface,
               ),
             ),
@@ -111,6 +133,7 @@ class AlbumCard extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: textTheme.labelSmall?.copyWith(
+                  letterSpacing: crystal ? 0.25 : null,
                   color: colorScheme.onSurfaceVariant,
                 ),
               ),

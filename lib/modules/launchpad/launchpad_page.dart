@@ -11,6 +11,8 @@ import '../../widgets/glass/glass_controls.dart';
 import '../../widgets/glass/glass_sheet.dart';
 import '../../widgets/scroll_aware_app_bar.dart';
 import '../../widgets/ink/long_press_ripple.dart';
+import '../crystal_ui/crystal_discover_widgets.dart';
+import '../crystal_ui/crystal_ui_kit.dart';
 import '../settings/home_tab_manager.dart';
 import '_launchpad_card.dart';
 
@@ -134,6 +136,9 @@ class _LaunchPadPageState extends State<LaunchPadPage> {
         tabId: 'launchpad',
         opaque: true,
         titleSpacing: sideGutter + AppSpacing.lg,
+        titleTrailing: isCrystalUi(context)
+            ? const CrystalDiscoverStatusPill()
+            : null,
         actions: [
           // 液态玻璃：编辑入口与其它顶栏图标按钮同一套正圆玻璃；外层留出与内容
           // 同宽的边距（对齐主线 sideGutter 约定）。
@@ -185,6 +190,21 @@ class _LaunchPadPageState extends State<LaunchPadPage> {
 
   Widget _buildSectionHeader(String title, int count, {bool first = false}) {
     final cs = Theme.of(context).colorScheme;
+    final bool crystal = isCrystalUi(context);
+    if (crystal) {
+      return SliverToBoxAdapter(
+        child: CrystalSectionHeader(
+          title: title,
+          count: count,
+          padding: EdgeInsets.fromLTRB(
+            AppSpacing.lg,
+            first ? AppSpacing.sm : AppSpacing.xl,
+            AppSpacing.lg,
+            AppSpacing.md,
+          ),
+        ),
+      );
+    }
     return SliverToBoxAdapter(
       child: Padding(
         padding: EdgeInsets.fromLTRB(

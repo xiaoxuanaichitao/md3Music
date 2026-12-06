@@ -17,6 +17,7 @@ import '../../widgets/glass/glass_controls.dart';
 import '../../widgets/glass/glass_dialog.dart';
 import '../../widgets/glass_floating_header.dart';
 import '../../widgets/song_list_item.dart';
+import '../crystal_ui/crystal_ui_kit.dart';
 import '../player/secondary_mini_player.dart';
 import '../../widgets/scroll_aware_app_bar.dart';
 import 'folders_toolbar.dart';
@@ -140,12 +141,120 @@ class _FoldersPageState extends State<FoldersPage> {
             listenable: _toolbar,
             builder: (context, _) {
               final selecting = _toolbar.selecting;
+              final bool crystal = isCrystalUi(context);
+              final bool selected = _toolbar.selected.contains(folder.path);
+              void handleTap() {
+                if (_toolbar.removing) return;
+                if (_toolbar.selecting) {
+                  _toolbar.toggle(folder.path);
+                  return;
+                }
+                FocusManager.instance.primaryFocus?.unfocus();
+                FocusManager.instance.applyFocusChangesIfNeeded();
+                AdaptiveNav.openDetail(
+                  context,
+                  (_) => FolderSongsPage(folder: folder),
+                );
+              }
+
+              void handleLongPress() {
+                if (_toolbar.removing) return;
+                if (_toolbar.selecting) {
+                  _toolbar.toggle(folder.path);
+                } else {
+                  _toolbar.selectOnly(folder.path);
+                }
+              }
+
+              if (crystal) {
+                final cs = Theme.of(context).colorScheme;
+                final gold = crystalGoldColor(context);
+                return CrystalBeveledCard(
+                  onTap: _toolbar.removing ? null : handleTap,
+                  onLongPress: _toolbar.removing ? null : handleLongPress,
+                  active: selecting && selected,
+                  bevel: 7,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                  child: Row(
+                    children: [
+                      if (selecting)
+                        Checkbox(
+                          value: selected,
+                          onChanged: _toolbar.removing
+                              ? null
+                              : (_) => _toolbar.toggle(folder.path),
+                        )
+                      else
+                        Container(
+                          width: 40,
+                          height: 40,
+                          decoration: ShapeDecoration(
+                            color: cs.primaryContainer.withValues(alpha: 0.42),
+                            shape: BeveledRectangleBorder(
+                              borderRadius: const BorderRadius.all(
+                                Radius.circular(6),
+                              ),
+                              side: BorderSide(
+                                color: gold.withValues(alpha: 0.48),
+                                width: 0.8,
+                              ),
+                            ),
+                          ),
+                          child: Icon(
+                            Icons.folder_outlined,
+                            size: 20,
+                            color: cs.primary,
+                          ),
+                        ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Text(
+                              folder.displayName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: cs.onSurface,
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w500,
+                                letterSpacing: 0.3,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '${folder.songCount} 首歌曲',
+                              style: TextStyle(
+                                color: cs.onSurfaceVariant,
+                                fontSize: 11,
+                                letterSpacing: 0.25,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (!selecting)
+                        Icon(
+                          Icons.chevron_right_rounded,
+                          size: 16,
+                          color: cs.onSurfaceVariant.withValues(alpha: 0.6),
+                        ),
+                    ],
+                  ),
+                );
+              }
+
               return ListTile(
                 // tv: 长按进入多选不接 D-pad（TV 多选经顶栏「多选」按钮进入，
                 // ListTile 本身原生可聚焦、OK=打开/切换勾选）
                 leading: selecting
                     ? Checkbox(
-                        value: _toolbar.selected.contains(folder.path),
+                        value: selected,
                         onChanged: _toolbar.removing
                             ? null
                             : (_) => _toolbar.toggle(folder.path),
@@ -158,30 +267,8 @@ class _FoldersPageState extends State<FoldersPage> {
                 ),
                 subtitle: Text('${folder.songCount} 首歌曲'),
                 trailing: selecting ? null : const Icon(Icons.chevron_right),
-                onLongPress: _toolbar.removing
-                    ? null
-                    : () {
-                        if (_toolbar.selecting) {
-                          _toolbar.toggle(folder.path);
-                        } else {
-                          _toolbar.selectOnly(folder.path);
-                        }
-                      },
-                onTap: _toolbar.removing
-                    ? null
-                    : () {
-                        if (_toolbar.selecting) {
-                          _toolbar.toggle(folder.path);
-                          return;
-                        }
-                        // 清除搜索框及其焦点历史，避免详情返回时恢复焦点弹出输入法。
-                        FocusManager.instance.primaryFocus?.unfocus();
-                        FocusManager.instance.applyFocusChangesIfNeeded();
-                        AdaptiveNav.openDetail(
-                          context,
-                          (_) => FolderSongsPage(folder: folder),
-                        );
-                      },
+                onLongPress: _toolbar.removing ? null : handleLongPress,
+                onTap: _toolbar.removing ? null : handleTap,
               );
             },
           );

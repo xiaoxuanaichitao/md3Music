@@ -7,6 +7,7 @@ import '../core/remote/tv_card_focus.dart';
 import '../core/remote/tv_scroll_region.dart';
 import '../core/theme/app_dimens.dart';
 import '../data/models/album.dart';
+import '../modules/crystal_ui/crystal_ui_kit.dart';
 import 'playlist_cover_hero.dart';
 
 /// 2 列小封面网格：每格「小方封面（左）+ 标题/曲数（右）」，与每日推荐的
@@ -99,6 +100,7 @@ class CompactAlbumGrid extends StatelessWidget {
 
   Widget _cell(BuildContext context, int index) {
     final cs = Theme.of(context).colorScheme;
+    final bool crystal = isCrystalUi(context);
     final album = albums[index];
     final heroTag = (heroTags != null && index < heroTags!.length)
         ? heroTags![index]
@@ -108,42 +110,88 @@ class CompactAlbumGrid extends StatelessWidget {
       memCacheWidth: 156,
       memCacheHeight: 156,
       fit: BoxFit.cover,
-      placeholder: (_, _) =>
-          _coverPlaceholder(cs),
-      errorWidget: (_, _, _) =>
-          _coverPlaceholder(cs),
+      placeholder: (_, _) => _coverPlaceholder(cs),
+      errorWidget: (_, _, _) => _coverPlaceholder(cs),
     );
+    final Widget coverBox = crystal
+        ? CrystalArtworkFrame(
+            size: 46,
+            bevel: 5,
+            child: heroTag == null
+                ? image
+                : PlaylistCoverHero(
+                    tag: heroTag,
+                    radius: BorderRadius.zero,
+                    child: image,
+                  ),
+          )
+        : ClipRRect(
+            borderRadius: AppRadius.smAll,
+            child: SizedBox(
+              width: 52,
+              height: 52,
+              child: heroTag == null
+                  ? image
+                  : PlaylistCoverHero(
+                      tag: heroTag,
+                      radius: AppRadius.smAll,
+                      child: image,
+                    ),
+            ),
+          );
+
     final row = InkWell(
       onTap: () => onTap(index),
-      borderRadius: AppRadius.mdAll,
-      child: Padding(
-        padding: const EdgeInsets.all(AppSpacing.xs),
+      borderRadius: crystal ? BorderRadius.zero : AppRadius.mdAll,
+      child: Container(
+        decoration: crystal
+            ? BoxDecoration(
+                border: Border(
+                  bottom: BorderSide(
+                    color: cs.outlineVariant.withValues(alpha: 0.42),
+                    width: 0.6,
+                  ),
+                ),
+              )
+            : null,
+        padding: EdgeInsets.symmetric(
+          horizontal: AppSpacing.xs,
+          vertical: crystal ? 7 : AppSpacing.xs,
+        ),
         child: Row(
           children: [
-            ClipRRect(
-              borderRadius: AppRadius.smAll,
-              child: SizedBox(
-                width: 52,
-                height: 52,
-                child: heroTag == null
-                    ? image
-                    : PlaylistCoverHero(
-                        tag: heroTag,
-                        radius: AppRadius.smAll,
-                        child: image,
-                      ),
-              ),
-            ),
+            coverBox,
             const Gap(AppSpacing.md),
             Expanded(
-              child: Text(
-                album.name,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    album.name,
+                    maxLines: crystal && album.artist.isNotEmpty ? 1 : 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      fontSize: crystal ? 13.5 : null,
                       fontWeight: FontWeight.w500,
+                      letterSpacing: crystal ? 0.25 : null,
                       color: cs.onSurface,
                     ),
+                  ),
+                  if (crystal && album.artist.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      album.artist,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        fontSize: 11,
+                        letterSpacing: 0.25,
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
             ?favoriteBuilder?.call(context, album),

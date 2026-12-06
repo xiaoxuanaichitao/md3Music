@@ -19,6 +19,8 @@ import '../../services/kugou_api/kugou_models.dart';
 import '../../widgets/pinchable_grid_view.dart';
 import '../../widgets/scroll_aware_app_bar.dart';
 import '../../widgets/song_list_item.dart';
+import '../crystal_ui/crystal_discover_widgets.dart';
+import '../crystal_ui/crystal_ui_kit.dart';
 import '../player/secondary_mini_player.dart';
 
 class ChartsPage extends StatefulWidget {
@@ -69,17 +71,30 @@ class _ChartsPageState extends State<ChartsPage> {
       extendBodyBehindAppBar: glassAppBarFloats(),
       appBar: ScrollAwareAppBar(
         title: '排行榜',
+        tabId: 'charts',
         // 有壁纸时顶栏完全透明（与发现页一致），无壁纸时恒不透明 surface
         opaque: true,
         scrollController: _scrollController,
+        titleTrailing: isCrystalUi(context)
+            ? const CrystalDiscoverStatusPill()
+            : null,
         actions: [
-          AppIconButton(
-            icon: Icon(
-              _isListMode ? Icons.grid_view_rounded : Icons.view_list_rounded,
+          if (isCrystalUi(context))
+            Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: CrystalColumnToggleButton(
+                twoColumn: !_isListMode,
+                onToggle: () => setState(() => _isListMode = !_isListMode),
+              ),
+            )
+          else
+            AppIconButton(
+              icon: Icon(
+                _isListMode ? Icons.grid_view_rounded : Icons.view_list_rounded,
+              ),
+              tooltip: _isListMode ? '切换为网格布局' : '切换为列表布局',
+              onPressed: () => setState(() => _isListMode = !_isListMode),
             ),
-            tooltip: _isListMode ? '切换为网格布局' : '切换为列表布局',
-            onPressed: () => setState(() => _isListMode = !_isListMode),
-          ),
         ],
       ),
       body: _isLoading
@@ -135,52 +150,50 @@ class _ChartsPageState extends State<ChartsPage> {
                     rankId: rank.id,
                     rankName: rank.name),
               );
-              final row = Container(
-                margin: const EdgeInsets.only(bottom: AppSpacing.sm),
-                decoration: BoxDecoration(
-                  borderRadius: AppRadius.lgAll,
-                  color: cs.surfaceContainerLow,
-                ),
-                child: Material(
-                  color: Colors.transparent,
-                  child: InkWell(
-                    borderRadius: AppRadius.lgAll,
-                    onTap: openRank,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppSpacing.md,
-                        vertical: AppSpacing.md,
-                      ),
-                      child: Row(
-                        children: [
-                          // 排名徽章
-                          Container(
-                            width: 28,
-                            height: 28,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: i < 3
-                                  ? cs.primary.withValues(alpha: 0.12)
-                                  : cs.surfaceContainerHighest,
-                            ),
-                            alignment: Alignment.center,
-                            child: Text(
-                              '${i + 1}',
-                              style: tt.labelMedium?.copyWith(
-                                fontWeight: FontWeight.w700,
-                                color: i < 3
-                                    ? cs.primary
-                                    : cs.onSurfaceVariant,
+              final bool crystal = isCrystalUi(context);
+              final Widget row = crystal
+                  ? Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: CrystalBeveledCard(
+                        onTap: openRank,
+                        bevel: 8,
+                        active: i < 3,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 11,
+                        ),
+                        child: Row(
+                          children: [
+                            SizedBox(
+                              width: 30,
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (i < 3) ...[
+                                    CrystalDiamond(size: 5, color: cs.primary),
+                                    const SizedBox(height: 3),
+                                  ],
+                                  Text(
+                                    (i + 1).toString().padLeft(2, '0'),
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: i < 3
+                                          ? FontWeight.w600
+                                          : FontWeight.w500,
+                                      letterSpacing: 0.9,
+                                      color: i < 3
+                                          ? cs.primary
+                                          : cs.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
-                          ),
-                          const Gap(AppSpacing.md),
-                          // 封面
-                          ClipRRect(
-                            borderRadius: AppRadius.mdAll,
-                            child: SizedBox(
-                              width: 52,
-                              height: 52,
+                            const Gap(AppSpacing.md),
+                            CrystalArtworkFrame(
+                              size: 48,
+                              bevel: 5,
+                              active: i < 3,
                               child: rank.coverUrl != null
                                   ? CachedNetworkImage(
                                       imageUrl: rank.coverUrl!,
@@ -193,34 +206,136 @@ class _ChartsPageState extends State<ChartsPage> {
                                       child: Icon(
                                         Icons.album,
                                         color: cs.onSurfaceVariant,
-                                        size: 24,
+                                        size: 22,
                                       ),
                                     ),
                             ),
-                          ),
-                          const Gap(AppSpacing.md),
-                          // 标题
-                          Expanded(
-                            child: Text(
-                              rank.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: tt.titleSmall?.copyWith(
-                                fontWeight: FontWeight.w600,
+                            const Gap(AppSpacing.md),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    rank.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: tt.titleSmall?.copyWith(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w500,
+                                      letterSpacing: 0.4,
+                                    ),
+                                  ),
+                                  if (rank.songCount > 0) ...[
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      '${rank.songCount} 首收录',
+                                      style: tt.labelSmall?.copyWith(
+                                        fontSize: 11,
+                                        color: cs.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ],
+                                ],
                               ),
                             ),
-                          ),
-                          Icon(
-                            Icons.chevron_right,
-                            color: cs.onSurfaceVariant.withValues(alpha: 0.5),
-                            size: 22,
-                          ),
-                        ],
+                            Icon(
+                              Icons.chevron_right_rounded,
+                              color: cs.onSurfaceVariant.withValues(alpha: 0.6),
+                              size: 20,
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                  ),
-                ),
-              );
+                    )
+                  : Container(
+                      margin: const EdgeInsets.only(bottom: AppSpacing.sm),
+                      decoration: BoxDecoration(
+                        borderRadius: AppRadius.lgAll,
+                        color: cs.surfaceContainerLow,
+                      ),
+                      child: Material(
+                        color: Colors.transparent,
+                        child: InkWell(
+                          borderRadius: AppRadius.lgAll,
+                          onTap: openRank,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: AppSpacing.md,
+                              vertical: AppSpacing.md,
+                            ),
+                            child: Row(
+                              children: [
+                                // 排名徽章
+                                Container(
+                                  width: 28,
+                                  height: 28,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: i < 3
+                                        ? cs.primary.withValues(alpha: 0.12)
+                                        : cs.surfaceContainerHighest,
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: Text(
+                                    '${i + 1}',
+                                    style: tt.labelMedium?.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                      color: i < 3
+                                          ? cs.primary
+                                          : cs.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ),
+                                const Gap(AppSpacing.md),
+                                // 封面
+                                ClipRRect(
+                                  borderRadius: AppRadius.mdAll,
+                                  child: SizedBox(
+                                    width: 52,
+                                    height: 52,
+                                    child: rank.coverUrl != null
+                                        ? CachedNetworkImage(
+                                            imageUrl: rank.coverUrl!,
+                                            memCacheWidth: 156,
+                                            memCacheHeight: 156,
+                                            fit: BoxFit.cover,
+                                          )
+                                        : Container(
+                                            color: cs.surfaceContainerHighest,
+                                            child: Icon(
+                                              Icons.album,
+                                              color: cs.onSurfaceVariant,
+                                              size: 24,
+                                            ),
+                                          ),
+                                  ),
+                                ),
+                                const Gap(AppSpacing.md),
+                                // 标题
+                                Expanded(
+                                  child: Text(
+                                    rank.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: tt.titleSmall?.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                                Icon(
+                                  Icons.chevron_right,
+                                  color: cs.onSurfaceVariant.withValues(
+                                    alpha: 0.5,
+                                  ),
+                                  size: 22,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
               // tv: 行单停点（OK = 进入榜单页）。裸 InkWell 行遥控无反馈（2026-10-08）。
               return TvCardFocus(
                 onSelect: openRank,
@@ -310,64 +425,85 @@ class _RankGridCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final bool crystal = isCrystalUi(context);
 
-    final card = ClipRRect(
-      borderRadius: AppRadius.mdAll,
-      clipBehavior: Clip.antiAlias,
-      child: Material(
-        color: colorScheme.surfaceContainerLow,
-        child: InkWell(
-          onTap: onTap,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: coverUrl != null
-                    ? CachedNetworkImage(
-                        imageUrl: coverUrl!,
-                        memCacheWidth: 540,
-                        memCacheHeight: 540,
-                        fit: BoxFit.cover,
-                        width: double.infinity,
-                        placeholder: (_, _) => _buildPlaceholder(colorScheme),
-                        errorWidget: (_, _, _) =>
-                            _buildPlaceholder(colorScheme),
-                      )
-                    : _buildPlaceholder(colorScheme),
+    final Widget cover = coverUrl != null
+        ? CachedNetworkImage(
+            imageUrl: coverUrl!,
+            memCacheWidth: 540,
+            memCacheHeight: 540,
+            fit: BoxFit.cover,
+            width: double.infinity,
+            placeholder: (_, _) => _buildPlaceholder(colorScheme),
+            errorWidget: (_, _, _) => _buildPlaceholder(colorScheme),
+          )
+        : _buildPlaceholder(colorScheme);
+
+    final Widget info = Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.md,
+        AppSpacing.sm,
+        AppSpacing.md,
+        AppSpacing.sm,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.titleSmall?.copyWith(
+              fontWeight: crystal ? FontWeight.w500 : FontWeight.w600,
+              letterSpacing: crystal ? 0.35 : null,
+              color: colorScheme.onSurface,
+            ),
+          ),
+          if (songCount > 0) ...[
+            const Gap(AppSpacing.xxs),
+            Text(
+              '$songCount 首',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: colorScheme.onSurfaceVariant,
               ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(AppSpacing.md, AppSpacing.sm, AppSpacing.md, AppSpacing.sm),
+            ),
+          ],
+        ],
+      ),
+    );
+
+    final Widget card = crystal
+        ? CrystalBeveledCard(
+            onTap: onTap,
+            bevel: 8,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: cover),
+                const CrystalHairlineDivider(alpha: 0.34),
+                info,
+              ],
+            ),
+          )
+        : ClipRRect(
+            borderRadius: AppRadius.mdAll,
+            clipBehavior: Clip.antiAlias,
+            child: Material(
+              color: colorScheme.surfaceContainerLow,
+              child: InkWell(
+                onTap: onTap,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w600,
-                        color: colorScheme.onSurface,
-                      ),
-                    ),
-                    if (songCount > 0) ...[
-                      const Gap(AppSpacing.xxs),
-                      Text(
-                        '$songCount 首',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                          color: colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
+                    Expanded(child: cover),
+                    info,
                   ],
                 ),
               ),
-            ],
-          ),
-        ),
-      ),
-    );
+            ),
+          );
 
     // tv: 网格卡片单停点（OK = 原 onTap）。
     return TvCardFocus(
@@ -509,6 +645,7 @@ class _RankSongPageState extends State<_RankSongPage> {
                       final song = songs[i].toSong();
                       return SongListItem(
                         song: song,
+                        trackNumber: i + 1,
                         onTap: () =>
                             context.read<PlayerProvider>().playOnlinePlaylist(
                               songs.map((e) => e.toSong()).toList(),

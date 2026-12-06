@@ -40,6 +40,7 @@ import '../../widgets/m3e_sort_sheet.dart';
 import '../../widgets/playlist_comments_view.dart';
 import '../../widgets/playlist_cover_hero.dart';
 import '../../widgets/keyboard_expand_sheet.dart';
+import '../crystal_ui/crystal_ui_kit.dart';
 import '../player/secondary_mini_player.dart';
 import 'playlist_songs_loader.dart';
 import '../../services/kugou_api/playlist_track_order.dart';
@@ -596,6 +597,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
           : Colors.transparent,
       child: SongListItem(
         song: song,
+        trackNumber: index + 1,
         isSelectMode: _isMultiSelectMode,
         isSelected: isSelected,
         onMoreTap: () {},
@@ -1840,6 +1842,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
   String? _cachedFsCreator;
   int _cachedFsSongCount = -1;
   bool? _cachedFsUseBgImage;
+  bool? _cachedFsCrystalUi;
   ColorScheme? _cachedFsColorScheme;
 
   Widget _buildCachedFlexibleSpace(
@@ -1849,12 +1852,14 @@ class _PlaylistPageState extends State<PlaylistPage> {
     Playlist displayPlaylist,
     bool useBackgroundImage,
   ) {
+    final bool crystal = isCrystalUi(context);
     if (_cachedFlexibleSpace != null &&
         _cachedFsName == displayPlaylist.name &&
         _cachedFsArtwork == displayPlaylist.artworkUri &&
         _cachedFsCreator == displayPlaylist.creator &&
         _cachedFsSongCount == _songs.length &&
         _cachedFsUseBgImage == useBackgroundImage &&
+        _cachedFsCrystalUi == crystal &&
         _cachedFsColorScheme == colorScheme) {
       return _cachedFlexibleSpace!;
     }
@@ -1863,24 +1868,73 @@ class _PlaylistPageState extends State<PlaylistPage> {
     _cachedFsCreator = displayPlaylist.creator;
     _cachedFsSongCount = _songs.length;
     _cachedFsUseBgImage = useBackgroundImage;
+    _cachedFsCrystalUi = crystal;
     _cachedFsColorScheme = colorScheme;
+    final Color gold = crystalGoldColor(context);
     _cachedFlexibleSpace = RepaintBoundary(
       child: ClipRect(
         child: LayoutBuilder(
           builder: (context, constraints) {
-            // 折叠时 flexibleSpace 高度从 224px 缩到 0：封面随可用高度平滑
-            // 缩放（140 → 0）而非固定 140 被视口上边界截断，同时不触发
-            // RenderFlex overflowed；可用高度不足以容纳封面+文字时隐藏文字。
-            // 可用高度需同时扣除 SafeArea 顶部 inset（状态栏）与 padding 上下 64，
-            // 否则折叠过程中 coverSize 会按偏大的高度计算，超出 Row 真实可用高度
-            // 触发 RenderFlex overflow（曾出现最多 12px 的下方溢出）。
             final safeTop = MediaQuery.paddingOf(context).top;
             final availH = (constraints.maxHeight - 64 - safeTop)
                 .clamp(0.0, constraints.maxHeight);
             final coverSize = availH.clamp(0.0, 140.0);
-            // 标题透明度连续映射：可用高度充足时全显示（1.0），折叠到阈值
-            // 以下时淡出（0.0），实现平滑淡出而非折叠瞬间直接消失。
             final textOpacity = ((availH - 100) / 22).clamp(0.0, 1.0);
+            final Widget heroCover = PlaylistCoverHero(
+              tag: playlistCoverHeroTag(displayPlaylist.id),
+              radius: crystal ? BorderRadius.zero : AppRadius.mdAll,
+              destReady: _headerCoverReady,
+              child: displayPlaylist.artworkUri != null
+                  ? CachedNetworkImage(
+                      imageUrl: displayPlaylist.artworkUri!,
+                      memCacheWidth: 420,
+                      memCacheHeight: 420,
+                      fadeOutDuration: Duration.zero,
+                      fadeInDuration: Duration.zero,
+                      imageBuilder: (context, provider) {
+                        if (!_headerCoverReady.value) {
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            if (mounted) {
+                              _headerCoverReady.value = true;
+                            }
+                          });
+                        }
+                        return Image(
+                          image: ResizeImage(
+                            provider,
+                            width: 420,
+                            height: 420,
+                          ),
+                          fit: BoxFit.cover,
+                        );
+                      },
+                      fit: BoxFit.cover,
+                      placeholder: (_, _) => Container(
+                        color: colorScheme.surfaceContainerHighest,
+                        child: Icon(
+                          Icons.queue_music,
+                          size: 48,
+                          color: colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                      errorWidget: (_, _, _) => Container(
+                        color: colorScheme.surfaceContainerHighest,
+                        child: Icon(
+                          Icons.queue_music,
+                          size: 48,
+                          color: colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    )
+                  : Container(
+                      color: colorScheme.surfaceContainerHighest,
+                      child: Icon(
+                        Icons.queue_music,
+                        size: 48,
+                        color: colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+            );
             return Stack(
               fit: StackFit.expand,
               children: [
@@ -1890,18 +1944,26 @@ class _PlaylistPageState extends State<PlaylistPage> {
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
                       colors: [
-                        // 开启壁纸时主题色渐变半透明（alpha 0.5）叠加在壁纸上：
-                        // 主题色渐变可见且壁纸透出；未开启时实色渐变
-                        useBackgroundImage
+                        crystal
                             ? colorScheme.primaryContainer.withValues(
-                                alpha: 0.35,
+                                alpha: useBackgroundImage ? 0.24 : 0.42,
                               )
-                            : colorScheme.primaryContainer,
-                        // 底部渐变到透明：启用全局背景图（页面背景透明）时，
-                        // 若此处仍是实色 surface 会与下方背景图形成接缝穿帮。
+                            : (useBackgroundImage
+                                  ? colorScheme.primaryContainer.withValues(
+                                      alpha: 0.35,
+                                    )
+                                  : colorScheme.primaryContainer),
                         colorScheme.surface.withValues(alpha: 0),
                       ],
                     ),
+                    border: crystal
+                        ? Border(
+                            bottom: BorderSide(
+                              color: gold.withValues(alpha: 0.28),
+                              width: 0.7,
+                            ),
+                          )
+                        : null,
                   ),
                   child: SafeArea(
                     child: Padding(
@@ -1914,86 +1976,20 @@ class _PlaylistPageState extends State<PlaylistPage> {
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
-                          SizedBox(
-                            width: coverSize,
-                            height: coverSize,
-                            child: PlaylistCoverHero(
-                              tag: playlistCoverHeroTag(displayPlaylist.id),
-                              radius: AppRadius.mdAll,
-                              // 落位保持到真实封面拿到图片为止（信号来自下面那张图的
-                              // imageBuilder，它只在图片加载完成后才被调用）。
-                              destReady: _headerCoverReady,
-                              child: displayPlaylist.artworkUri != null
-                                  ? CachedNetworkImage(
-                                      imageUrl: displayPlaylist.artworkUri!,
-                                      memCacheWidth: 420,
-                                      memCacheHeight: 420,
-                                      // 兜底占位淡出默认 1s、**图片淡入默认 500ms**
-                                      // （OctoImage 两个独立参数）。飞行层每挂一次航班
-                                      // 都要新建一份封面元素：只要不是同帧同步命中缓存，
-                                      // 它就会带着 500ms 的透明度爬坡——这就是「飞行途中/
-                                      // 落位时暗一下」。共享元素过渡本身就是动画，占位与
-                                      // 图片都不该再做渐变。
-                                      fadeOutDuration: Duration.zero,
-                                      fadeInDuration: Duration.zero,
-                                      // 真实封面的就绪信号：imageBuilder 只在图片加载
-                                      // 完成后被调用，此时占位图已经不会再出现了。
-                                      imageBuilder: (context, provider) {
-                                        if (!_headerCoverReady.value) {
-                                          WidgetsBinding.instance
-                                              .addPostFrameCallback((_) {
-                                                if (mounted) {
-                                                  _headerCoverReady.value = true;
-                                                }
-                                              });
-                                        }
-                                        // 与 CachedNetworkImage 内部同键（memCache
-                                        // 会包一层 ResizeImage），不会多解码一份。
-                                        return Image(
-                                          image: ResizeImage(
-                                            provider,
-                                            width: 420,
-                                            height: 420,
-                                          ),
-                                          fit: BoxFit.cover,
-                                        );
-                                      },
-                                      fit: BoxFit.cover,
-                                      placeholder: (_, _) => Container(
-                                        color:
-                                            colorScheme.surfaceContainerHighest,
-                                        child: Icon(
-                                          Icons.queue_music,
-                                          size: 48,
-                                          color: colorScheme.onSurfaceVariant,
-                                        ),
-                                      ),
-                                      errorWidget: (_, _, _) => Container(
-                                        color:
-                                            colorScheme.surfaceContainerHighest,
-                                        child: Icon(
-                                          Icons.queue_music,
-                                          size: 48,
-                                          color: colorScheme.onSurfaceVariant,
-                                        ),
-                                      ),
-                                    )
-                                  : Container(
-                                      color:
-                                          colorScheme.surfaceContainerHighest,
-                                      child: Icon(
-                                        Icons.queue_music,
-                                        size: 48,
-                                        color: colorScheme.onSurfaceVariant,
-                                      ),
-                                    ),
-                            ),
-                          ),
+                          crystal && coverSize > 8
+                              ? CrystalArtworkFrame(
+                                  size: (coverSize - 3.0).clamp(0.0, 140.0),
+                                  bevel: 9,
+                                  padding: 1.5,
+                                  child: heroCover,
+                                )
+                              : SizedBox(
+                                  width: coverSize,
+                                  height: coverSize,
+                                  child: heroCover,
+                                ),
                           const Gap(AppSpacing.xl),
                           Expanded(
-                            // 文字区可视高度随 availH 收缩：超出部分由 ClipRect
-                            // 裁掉并配合淡出（opacity），封面缩小时不会残留文字
-                            // 超出 Row 实际高度而触发 RenderFlex overflow（黄条）。
                             child: SizedBox(
                               height: availH,
                               child: Align(
@@ -2006,13 +2002,42 @@ class _PlaylistPageState extends State<PlaylistPage> {
                                           CrossAxisAlignment.start,
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
+                                        if (crystal) ...[
+                                          Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              CrystalDiamond(
+                                                size: 5,
+                                                color: colorScheme.primary,
+                                              ),
+                                              const SizedBox(width: 7),
+                                              Text(
+                                                widget.isAlbum
+                                                    ? 'ALBUM // ARCHIVE'
+                                                    : 'PLAYLIST // ARCHIVE',
+                                                style: TextStyle(
+                                                  color: colorScheme.primary,
+                                                  fontSize: 10,
+                                                  fontWeight: FontWeight.w600,
+                                                  letterSpacing: 1.5,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                          const SizedBox(height: 6),
+                                        ],
                                         Text(
                                           displayPlaylist.name,
                                           maxLines: 2,
                                           overflow: TextOverflow.fade,
                                           style: textTheme.headlineSmall
                                               ?.copyWith(
-                                                fontWeight: FontWeight.bold,
+                                                fontWeight: crystal
+                                                    ? FontWeight.w500
+                                                    : FontWeight.bold,
+                                                letterSpacing: crystal
+                                                    ? 1.0
+                                                    : null,
                                               ),
                                         ),
                                         const Gap(AppSpacing.xs),
@@ -2020,9 +2045,14 @@ class _PlaylistPageState extends State<PlaylistPage> {
                                           '${displayPlaylist.creator ?? ''} · ${_songs.length} 首',
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
-                                          style: textTheme.labelMedium?.copyWith(
-                                            color: colorScheme.onSurfaceVariant,
-                                          ),
+                                          style: textTheme.labelMedium
+                                              ?.copyWith(
+                                                letterSpacing: crystal
+                                                    ? 0.5
+                                                    : null,
+                                                color: colorScheme
+                                                    .onSurfaceVariant,
+                                              ),
                                         ),
                                       ],
                                     ),

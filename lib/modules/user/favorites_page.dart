@@ -11,7 +11,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/build_flags.dart';
 import '../../core/services/player_frame_driver.dart';
-import '../../core/layout/adaptive_content_grid.dart';
 import '../../core/layout/glass_dock_raise.dart';
 import '../../core/layout/adaptive_navigator.dart';
 import '../../core/layout/page_layout.dart';
@@ -37,6 +36,8 @@ import '../../utils/playlist_write_payload.dart';
 import '../../widgets/app_empty_state.dart';
 import '../../widgets/playlist_cover_hero.dart';
 import '../artist/artist_detail_page.dart';
+import '../crystal_ui/crystal_discover_widgets.dart';
+import '../crystal_ui/crystal_ui_kit.dart';
 import 'playlist_edit_dialog.dart';
 import '../playlist/playlist_page.dart';
 import '../playlist/playlist_songs_loader.dart';
@@ -108,6 +109,8 @@ class _FavoritesPageState extends State<FavoritesPage>
   // 是否按「最近点击」排序（设置页可开关，默认关闭）
   final SettingsRepository _settingsRepository = SettingsRepository();
   bool _sortByLatestClick = false;
+  // 双列显示开关（持久化，支持在单列与双列之间一键切换）
+  bool _twoColumn = false;
 
   // 管理模式（批量选择）
   bool _isManaging = false;
@@ -161,6 +164,7 @@ class _FavoritesPageState extends State<FavoritesPage>
       await _loadAccessOrder();
       _sortByLatestClick = await _settingsRepository
           .getSortCollectedByLatestClick();
+      _twoColumn = await _settingsRepository.getFavoritesTwoColumn();
       _createdManualOrder = await _settingsRepository.getCreatedPlaylistOrder();
       _collectedManualOrder = await _settingsRepository
           .getCollectedPlaylistOrder();
@@ -1064,8 +1068,15 @@ class _FavoritesPageState extends State<FavoritesPage>
 
   // ==================== UI构建 ====================
 
+  void _toggleTwoColumn() {
+    final next = !_twoColumn;
+    setState(() => _twoColumn = next);
+    unawaited(_settingsRepository.setFavoritesTwoColumn(next));
+  }
+
   /// 页签条：从原 AppBar.bottom 原样提取，参数全部保留。
-  Widget _buildTabStrip(TextTheme textTheme) {
+  Widget _buildTabStrip(TextTheme textTheme, {bool crystal = false}) {
+    final cs = Theme.of(context).colorScheme;
     return GlassTabBar(
       labels: const ['歌单', '专辑', '歌手'],
       selectedIndex: _tabController.index,
@@ -1073,40 +1084,94 @@ class _FavoritesPageState extends State<FavoritesPage>
       indexAnimation: _tabController.animation,
       indexOf: () => _tabController.index,
       onSelect: (index) => _tabController.animateTo(index),
-      materialBuilder: () => TabBar(
-        controller: _tabController,
-        // 图标与文字都比顶栏标题小一档；分组标题（_GroupSection）再小一档
-        labelStyle: textTheme.labelMedium?.copyWith(
-          fontWeight: FontWeight.w600,
-        ),
-        unselectedLabelStyle: textTheme.labelMedium,
-        labelPadding: const EdgeInsets.symmetric(
-          vertical: AppSpacing.xxs,
-        ),
-        tabs: const [
-          Tab(
-            height: 52,
-            icon: Icon(Icons.queue_music, size: 18),
-            text: '歌单',
+      materialBuilder: () {
+        final tabBar = TabBar(
+          controller: _tabController,
+          dividerColor: crystal ? Colors.transparent : null,
+          indicatorWeight: crystal ? 2.0 : 2.0,
+          // 图标与文字都比顶栏标题小一档；分组标题（_GroupSection）再小一档
+          labelStyle: crystal
+              ? TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 1.2,
+                  color: cs.primary,
+                )
+              : textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w600),
+          unselectedLabelStyle: crystal
+              ? TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w400,
+                  letterSpacing: 0.9,
+                  color: cs.onSurfaceVariant,
+                )
+              : textTheme.labelMedium,
+          labelPadding: const EdgeInsets.symmetric(
+            vertical: AppSpacing.xxs,
           ),
-          Tab(
-            height: 52,
-            icon: Icon(Icons.album, size: 18),
-            text: '专辑',
-          ),
-          Tab(
-            height: 52,
-            icon: Icon(Icons.person, size: 18),
-            text: '歌手',
-          ),
-        ],
-      ),
+          tabs: crystal
+              ? const [
+                  Tab(
+                    height: 44,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.queue_music_rounded, size: 15),
+                        SizedBox(width: 6),
+                        Text('歌单'),
+                      ],
+                    ),
+                  ),
+                  Tab(
+                    height: 44,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.album_outlined, size: 15),
+                        SizedBox(width: 6),
+                        Text('专辑'),
+                      ],
+                    ),
+                  ),
+                  Tab(
+                    height: 44,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.person_outline_rounded, size: 15),
+                        SizedBox(width: 6),
+                        Text('歌手'),
+                      ],
+                    ),
+                  ),
+                ]
+              : const [
+                  Tab(
+                    height: 52,
+                    icon: Icon(Icons.queue_music, size: 18),
+                    text: '歌单',
+                  ),
+                  Tab(
+                    height: 52,
+                    icon: Icon(Icons.album, size: 18),
+                    text: '专辑',
+                  ),
+                  Tab(
+                    height: 52,
+                    icon: Icon(Icons.person, size: 18),
+                    text: '歌手',
+                  ),
+                ],
+        );
+        return crystal ? CrystalTabBarFrame(child: tabBar) : tabBar;
+      },
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
+    final bool crystal = isCrystalUi(context);
     // 批量管理模式下拦截系统返回：退出管理模式而非退出 App
     return PopScope(
       canPop: !_isManaging,
@@ -1125,13 +1190,37 @@ class _FavoritesPageState extends State<FavoritesPage>
           maskHeight: glassAppBarMaskHeight(context),
           // 统一对齐规则：作为底部导航栏一级页面时左对齐，被 push 成二级页面时居中
           centerTitle: centerPageTitle(context, tabId: 'favorites'),
-          title: Text(
-            '我的收藏',
-            style: textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600),
-          ),
+          title: crystal
+              ? Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      '我的收藏',
+                      style: textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.w500,
+                        letterSpacing: 1.5,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    const Flexible(child: CrystalDiscoverStatusPill()),
+                  ],
+                )
+              : Text(
+                  '我的收藏',
+                  style: textTheme.titleLarge?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
           actions: [
-            // 新建/导入/排序等常规操作已收敛到歌单分组头右侧的 ⋯ 弹层，
-            // 这里只在批量管理模式下保留删除按钮。
+            // 常规态提供单列 / 双列显示切换按钮；批量管理模式下保留删除按钮。
+            if (!_isManaging)
+              Padding(
+                padding: EdgeInsets.only(right: crystal ? 12 : 4),
+                child: CrystalColumnToggleButton(
+                  twoColumn: _twoColumn,
+                  onToggle: _toggleTwoColumn,
+                ),
+              ),
             if (_isManaging)
               AppIconButton(
                 icon: const Icon(Icons.delete),
@@ -1147,8 +1236,8 @@ class _FavoritesPageState extends State<FavoritesPage>
           // 玻璃态把页签/离线横幅改成**浮层头部**，列表铺满整页从它背后滚过；
           // 非玻璃态仍是原来的「占位头部 + Expanded 列表」，逐像素不变。
           child: glassAppBarFloats()
-              ? _buildGlassBody(textTheme)
-              : _buildMaterialBody(textTheme),
+              ? _buildGlassBody(textTheme, crystal: crystal)
+              : _buildMaterialBody(textTheme, crystal: crystal),
         ),
       ),
     );
@@ -1174,7 +1263,7 @@ class _FavoritesPageState extends State<FavoritesPage>
   /// 空白页面底 —— 玻璃读起来就是一块实色（真机反馈「页签底下无法透过内容」，
   /// 与云盘页 / 设置页同一条教训）。让位由 [GlassFloatingHeader] 按**实测**
   /// 头部高度经 `MediaQuery.padding.top` 注入，收起页签时自动收缩。
-  Widget _buildGlassBody(TextTheme textTheme) {
+  Widget _buildGlassBody(TextTheme textTheme, {bool crystal = false}) {
     return ContentWidth(
       child: GlassFloatingHeader(
         // 内衬必须在**页面 context** 求值：Scaffold 会给 body 注入
@@ -1183,7 +1272,7 @@ class _FavoritesPageState extends State<FavoritesPage>
         header: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            _buildCollapsibleTabStrip(textTheme),
+            _buildCollapsibleTabStrip(textTheme, crystal: crystal),
             _buildOfflineBanner(),
           ],
         ),
@@ -1209,12 +1298,14 @@ class _FavoritesPageState extends State<FavoritesPage>
   }
 
   /// 非玻璃态 body：改造前的结构原样保留（顶部内衬恒 0、头部占位）。
-  Widget _buildMaterialBody(TextTheme textTheme) {
+  Widget _buildMaterialBody(TextTheme textTheme, {bool crystal = false}) {
     return Column(
       children: [
         // 可折叠页签：与下方 TabBarView 同走 ContentWidth，保证胶囊
         // 与列表内容左右基线一致。收起时高度归 0，Expanded 自动长高。
-        ContentWidth(child: _buildCollapsibleTabStrip(textTheme)),
+        ContentWidth(
+          child: _buildCollapsibleTabStrip(textTheme, crystal: crystal),
+        ),
         _buildOfflineBanner(),
         Expanded(
           // 大屏限宽：桌面/平板把 1936px 的窗口铺满会让单行拉到 1700px，
@@ -1238,7 +1329,7 @@ class _FavoritesPageState extends State<FavoritesPage>
   }
 
   /// 可折叠页签条（收起时高度归 0，AnimatedSize 过渡）。
-  Widget _buildCollapsibleTabStrip(TextTheme textTheme) {
+  Widget _buildCollapsibleTabStrip(TextTheme textTheme, {bool crystal = false}) {
     return AnimatedSize(
       duration: const Duration(milliseconds: 200),
       curve: Curves.easeInOut,
@@ -1248,7 +1339,7 @@ class _FavoritesPageState extends State<FavoritesPage>
           ? const SizedBox(width: double.infinity)
           : SizedBox(
               width: double.infinity,
-              child: _buildTabStrip(textTheme),
+              child: _buildTabStrip(textTheme, crystal: crystal),
             ),
     );
   }
@@ -1330,16 +1421,21 @@ class _FavoritesPageState extends State<FavoritesPage>
             // 分组标题常驻（即使暂无自建歌单），保证分组操作入口始终可达
             _GroupSection(
               title: '我创建的歌单',
+              enTag: 'CREATED',
               expanded: _createdExpanded,
               onToggle: () =>
                   setState(() => _createdExpanded = !_createdExpanded),
               playlists: _createdPlaylists,
+              twoColumn: _twoColumn,
               reordering: _reorderingGroup == 1,
               onReorder: (oldIndex, newIndex) =>
                   _reorderGroup(1, oldIndex, newIndex),
               keyFor: _playlistKey,
-              onBuildTile: (playlist) =>
-                  _buildPlaylistTile(playlist, _playlists.indexOf(playlist)),
+              onBuildTile: (playlist) => _buildPlaylistTile(
+                playlist,
+                _playlists.indexOf(playlist),
+                compact: _twoColumn && _reorderingGroup != 1,
+              ),
               // 新建/导入/排序/批量管理收进 ⋯ 弹层：分组头只留一个操作点，
               // 该组进入排序模式时原位变 ✓ 退出按钮
               trailing: _isManaging ? null : _buildGroupTrailing(1),
@@ -1347,16 +1443,21 @@ class _FavoritesPageState extends State<FavoritesPage>
             if (_collectedPlaylists.isNotEmpty)
               _GroupSection(
                 title: '我收藏的歌单',
+                enTag: 'COLLECTED',
                 expanded: _collectedExpanded,
                 onToggle: () =>
                     setState(() => _collectedExpanded = !_collectedExpanded),
                 playlists: _collectedPlaylists,
+                twoColumn: _twoColumn,
                 reordering: _reorderingGroup == 2,
                 onReorder: (oldIndex, newIndex) =>
                     _reorderGroup(2, oldIndex, newIndex),
                 keyFor: _playlistKey,
-                onBuildTile: (playlist) =>
-                    _buildPlaylistTile(playlist, _playlists.indexOf(playlist)),
+                onBuildTile: (playlist) => _buildPlaylistTile(
+                  playlist,
+                  _playlists.indexOf(playlist),
+                  compact: _twoColumn && _reorderingGroup != 2,
+                ),
                 trailing: _isManaging ? null : _buildGroupTrailing(2),
               ),
             // 底部加载更多指示器
@@ -1480,6 +1581,14 @@ class _FavoritesPageState extends State<FavoritesPage>
                         ],
                         _groupActionRow(
                           sheetCtx,
+                          _twoColumn
+                              ? Icons.view_stream_outlined
+                              : Icons.grid_view_outlined,
+                          _twoColumn ? '切换为单列显示' : '切换为双列显示',
+                          _toggleTwoColumn,
+                        ),
+                        _groupActionRow(
+                          sheetCtx,
                           Icons.sort,
                           '手动排序',
                           () => _toggleReorderingGroup(group),
@@ -1557,13 +1666,18 @@ class _FavoritesPageState extends State<FavoritesPage>
   Widget _buildPlaylistCover(
     KugouPlaylistBrief playlist,
     int index,
-    ColorScheme cs,
-  ) {
+    ColorScheme cs, {
+    bool crystal = false,
+    bool compact = false,
+  }) {
     final isMyFavorite = playlist.name == '我喜欢';
     final reordering = _isCreated(playlist)
         ? _reorderingGroup == 1
         : _reorderingGroup == 2;
     final loading = _coverPlayingIndices.contains(index);
+    final double size = crystal
+        ? (compact ? 44.0 : 46.0)
+        : (compact ? 46.0 : 52.0);
 
     final Widget cover = isMyFavorite
         ? Selector<FavoritesProvider, String?>(
@@ -1581,42 +1695,43 @@ class _FavoritesPageState extends State<FavoritesPage>
           )
         : _coverImage(playlist.coverUrl, cs);
 
-    final clipped = ClipRRect(
-      borderRadius: AppRadius.smAll,
-      child: SizedBox(
-        width: 52,
-        height: 52,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            PlaylistCoverHero(
-              tag: playlistCoverHeroTag(
-                playlist.globalCollectionId ?? playlist.id,
-              ),
-              radius: AppRadius.smAll,
-              child: cover,
+    final Widget stack = SizedBox(
+      width: size,
+      height: size,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          PlaylistCoverHero(
+            tag: playlistCoverHeroTag(
+              playlist.globalCollectionId ?? playlist.id,
             ),
-            // 封面状态机 overlay（空闲/预览/播放/暂停/加载，改版计划四）：
-            // 原右下角常驻圆徽角标已删除，统一由 overlay 表达。
-            // 只订阅「来源歌单 + 播放中」两个低频字段（Selector 值不变不重建），
-            // 不走整页 setState。整体不吃命中：包 IgnorePointer，点击仍落到封面。
-            Selector<PlayerProvider, (String?, bool)>(
-              selector: (_, p) => (p.playingSourcePlaylistId, p.isPlaying),
-              builder: (context, snap, _) {
-                final key = playlist.globalCollectionId ?? playlist.id;
-                return _PlaylistCoverOverlay(
-                  playlistKey: key,
-                  loading: loading,
-                  isSource: snap.$1 == key,
-                  isPlaying: snap.$2,
-                  preview: _previewPlaylistId == key,
-                );
-              },
-            ),
-          ],
-        ),
+            radius: crystal ? BorderRadius.zero : AppRadius.smAll,
+            child: cover,
+          ),
+          // 封面状态机 overlay（空闲/预览/播放/暂停/加载，改版计划四）：
+          // 原右下角常驻圆徽角标已删除，统一由 overlay 表达。
+          // 只订阅「来源歌单 + 播放中」两个低频字段（Selector 值不变不重建），
+          // 不走整页 setState。整体不吃命中：包 IgnorePointer，点击仍落到封面。
+          Selector<PlayerProvider, (String?, bool)>(
+            selector: (_, p) => (p.playingSourcePlaylistId, p.isPlaying),
+            builder: (context, snap, _) {
+              final key = playlist.globalCollectionId ?? playlist.id;
+              return _PlaylistCoverOverlay(
+                playlistKey: key,
+                loading: loading,
+                isSource: snap.$1 == key,
+                isPlaying: snap.$2,
+                preview: _previewPlaylistId == key,
+              );
+            },
+          ),
+        ],
       ),
     );
+
+    final Widget clipped = crystal
+        ? CrystalArtworkFrame(size: size, bevel: 5, child: stack)
+        : ClipRRect(borderRadius: AppRadius.smAll, child: stack);
 
     // 管理/排序模式下不劫持封面点击，交给整行的选择/拖拽逻辑
     if (_isManaging || reordering) return clipped;
@@ -1627,8 +1742,13 @@ class _FavoritesPageState extends State<FavoritesPage>
     );
   }
 
-  Widget _buildPlaylistTile(KugouPlaylistBrief playlist, int index) {
+  Widget _buildPlaylistTile(
+    KugouPlaylistBrief playlist,
+    int index, {
+    bool compact = false,
+  }) {
     final colorScheme = Theme.of(context).colorScheme;
+    final bool crystal = isCrystalUi(context);
     final isSelected = _selectedIndices.contains(index);
     // 排序模式下禁用点击跳转与长按管理，长按留给 M3E 列表的整行拖拽
     final reordering = _isCreated(playlist)
@@ -1667,75 +1787,138 @@ class _FavoritesPageState extends State<FavoritesPage>
             setState(() => _selectedIndices.add(index));
           };
 
-    Widget content = InkWell(
-        onTap: tapAction,
-        onLongPress: longPressAction,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg, vertical: AppSpacing.sm),
-          color: isSelected
-              ? colorScheme.primaryContainer.withValues(alpha: 0.3)
-              : null,
-          child: Row(
+    final Widget rowInner = Row(
+      children: [
+        if (_isManaging)
+          Padding(
+            padding: const EdgeInsets.only(right: AppSpacing.sm),
+            child: Icon(
+              isSelected ? Icons.check_circle : Icons.circle_outlined,
+              color: isSelected
+                  ? colorScheme.primary
+                  : colorScheme.onSurfaceVariant,
+              size: 20,
+            ),
+          ),
+        _buildPlaylistCover(
+          playlist,
+          index,
+          colorScheme,
+          crystal: crystal,
+          compact: compact,
+        ),
+        SizedBox(width: compact ? 10 : AppSpacing.md),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
             children: [
-              if (_isManaging)
-                Padding(
-                  padding: const EdgeInsets.only(right: AppSpacing.md),
-                  child: Icon(
-                    isSelected ? Icons.check_circle : Icons.circle_outlined,
-                    color: isSelected
-                        ? colorScheme.primary
-                        : colorScheme.onSurfaceVariant,
-                    size: 22,
-                  ),
-                ),
-              _buildPlaylistCover(playlist, index, colorScheme),
-              const Gap(AppSpacing.md),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      playlist.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                    const Gap(AppSpacing.xxs),
-                    // 副文本对齐项目行副标题标准档位（SongListItem 同款 labelSmall）
-                    Text(
-                      '${playlist.songCount} 首',
-                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
+              Text(
+                playlist.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                  fontSize: crystal ? 13.5 : null,
+                  fontWeight: FontWeight.w500,
+                  letterSpacing: crystal ? 0.25 : null,
                 ),
               ),
-              // 歌单行右侧不再显示箭头（改版计划四）；排序模式保留拖拽把手。
-              if (reordering)
-                Icon(
-                  Icons.drag_indicator,
+              const Gap(AppSpacing.xxs),
+              // 副文本对齐项目行副标题标准档位（SongListItem 同款 labelSmall）
+              Text(
+                '${playlist.songCount} 首',
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  fontSize: crystal ? 11 : null,
+                  letterSpacing: crystal ? 0.3 : null,
                   color: colorScheme.onSurfaceVariant,
-                  size: 20,
-                )
-              // 编辑入口（仅触屏）：自己创建的歌单可改名称/标签/简介/封面。
-              // 这是编辑能力唯一的 UI 入口——歌单详情页（PlaylistPage）顶栏
-              // 已按需求不再放编辑按钮。
-              // tv: 不在此处提供——TV 整行是单个 DpadFocusable 停点
-              // （excludeChildFocus），行内图标收不到焦点，故 TV 侧暂无入口。
-              else if (!kTvBuild && !_isManaging && _isCreated(playlist))
-                IconButton(
-                  icon: const Icon(Icons.edit_outlined, size: 20),
-                  visualDensity: VisualDensity.compact,
-                  tooltip: '编辑歌单',
-                  onPressed: () => _showEditPlaylistDialog(playlist),
                 ),
+              ),
             ],
           ),
         ),
+        // 歌单行右侧不再显示箭头（改版计划四）；排序模式保留拖拽把手。
+        if (reordering)
+          Icon(
+            Icons.drag_indicator,
+            color: colorScheme.onSurfaceVariant,
+            size: 20,
+          )
+        // 编辑入口（仅触屏）：自己创建的歌单可改名称/标签/简介/封面。
+        else if (!kTvBuild && !_isManaging && _isCreated(playlist))
+          IconButton(
+            icon: Icon(
+              Icons.edit_outlined,
+              size: crystal ? 17 : 20,
+              color: crystal ? colorScheme.onSurfaceVariant : null,
+            ),
+            visualDensity: VisualDensity.compact,
+            constraints: compact
+                ? const BoxConstraints.tightFor(width: 32, height: 32)
+                : null,
+            padding: compact ? EdgeInsets.zero : null,
+            tooltip: '编辑歌单',
+            onPressed: () => _showEditPlaylistDialog(playlist),
+          ),
+      ],
+    );
+
+    Widget content;
+    if (crystal && compact) {
+      content = CrystalBeveledCard(
+        onTap: tapAction,
+        onLongPress: longPressAction,
+        active: isSelected,
+        bevel: 7,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+        child: rowInner,
       );
+    } else if (crystal) {
+      content = InkWell(
+        onTap: tapAction,
+        onLongPress: longPressAction,
+        child: Container(
+          margin: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+          decoration: BoxDecoration(
+            color: isSelected
+                ? colorScheme.primaryContainer.withValues(alpha: 0.30)
+                : Colors.transparent,
+            border: Border(
+              bottom: BorderSide(
+                color: colorScheme.outlineVariant.withValues(alpha: 0.42),
+                width: 0.6,
+              ),
+            ),
+          ),
+          child: rowInner,
+        ),
+      );
+    } else {
+      content = InkWell(
+        onTap: tapAction,
+        onLongPress: longPressAction,
+        borderRadius: compact ? AppRadius.mdAll : null,
+        child: Container(
+          padding: EdgeInsets.symmetric(
+            horizontal: compact ? AppSpacing.md : AppSpacing.lg,
+            vertical: AppSpacing.sm,
+          ),
+          decoration: compact
+              ? BoxDecoration(
+                  color: isSelected
+                      ? colorScheme.primaryContainer.withValues(alpha: 0.3)
+                      : colorScheme.surfaceContainerLow,
+                  borderRadius: AppRadius.mdAll,
+                )
+              : BoxDecoration(
+                  color: isSelected
+                      ? colorScheme.primaryContainer.withValues(alpha: 0.3)
+                      : null,
+                ),
+          child: rowInner,
+        ),
+      );
+    }
 
     // tv: TV 构建下歌单卡单停点（DpadFocusable 默认 excludeChildFocus，
     // 内层 InkWell 不再产生第二个停点）；OK=打开/切换选中，OK 长按=进管理模式并选中。
@@ -1768,152 +1951,249 @@ class _FavoritesPageState extends State<FavoritesPage>
       );
     }
 
+    final EdgeInsets listPadding = EdgeInsets.only(
+      left: _twoColumn ? AppSpacing.lg : 0,
+      right: _twoColumn ? AppSpacing.lg : 0,
+      top: topInset + AppSpacing.sm,
+      bottom: AppSpacing.sm +
+          MediaQuery.paddingOf(context).bottom +
+          floatingPlayerBottomAvoidance(context),
+    );
+
+    if (_twoColumn) {
+      final int rowCount = (_albums.length + 1) ~/ 2;
+      return Md3PullToRefresh(
+        onRefresh: () => _loadAlbums(noCache: true, showLoading: false),
+        child: ListView.builder(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: listPadding,
+          itemCount: rowCount,
+          itemBuilder: (context, rowIndex) {
+            final int leftIdx = rowIndex * 2;
+            final int rightIdx = leftIdx + 1;
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: _buildAlbumTile(
+                      _albums[leftIdx],
+                      leftIdx,
+                      compact: true,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: rightIdx < _albums.length
+                        ? _buildAlbumTile(
+                            _albums[rightIdx],
+                            rightIdx,
+                            compact: true,
+                          )
+                        : const SizedBox.shrink(),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      );
+    }
+
     return Md3PullToRefresh(
       onRefresh: () => _loadAlbums(noCache: true, showLoading: false),
-      // 卡片类内容按实宽自适应：手机竖屏（<600）保持单列，横屏 / 平板变宽后
-      // 铺成多列横向卡片（计划 ⑥）。歌曲列表不走此组件、始终单列。
-      child: AdaptiveContentGrid(
-        // 顶部内衬让内容能滚到页签后面。
-        padding: EdgeInsets.only(
-          top: topInset + AppSpacing.sm,
-          bottom: AppSpacing.sm +
-              MediaQuery.paddingOf(context).bottom +
-              floatingPlayerBottomAvoidance(context),
-        ),
-        targetExtent: 300,
-        childAspectRatio: 3.5,
-        spacing: AppSpacing.sm,
-        minColumns: 2,
-        maxColumns: 6,
+      child: ListView.builder(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: listPadding,
         itemCount: _albums.length,
-        itemBuilder: (context, index) {
-          final album = _albums[index];
-          return _buildAlbumTile(album, index);
-        },
+        itemBuilder: (context, index) => _buildAlbumTile(_albums[index], index),
       ),
     );
   }
 
-  Widget _buildAlbumTile(KugouPlaylistBrief album, int index) {
+  Widget _buildAlbumTile(
+    KugouPlaylistBrief album,
+    int index, {
+    bool compact = false,
+  }) {
     final colorScheme = Theme.of(context).colorScheme;
+    final bool crystal = isCrystalUi(context);
     // 使用收藏记录中的专辑编号，保留原歌手和发行版本。
     final originalId = album.numericId;
     final isSelected = _selectedIndices.contains(index);
+    final double coverSize = crystal
+        ? (compact ? 44.0 : 46.0)
+        : (compact ? 46.0 : 52.0);
+
+    final VoidCallback onTap = _isManaging
+        ? () {
+            setState(() {
+              if (isSelected) {
+                _selectedIndices.remove(index);
+              } else {
+                _selectedIndices.add(index);
+              }
+            });
+          }
+        : () {
+            AdaptiveNav.openDetail(
+              context,
+              (_) => PlaylistPage(
+                playlist: album.toPlaylist(),
+                isInMyFavorites: true,
+                isAlbum: true,
+                albumGlobalCollectionId: originalId,
+              ),
+            );
+          };
+
+    final VoidCallback? onLongPress = _isManaging
+        ? null
+        : () {
+            _enterManageMode(1);
+            setState(() => _selectedIndices.add(index));
+          };
+
+    final Widget coverHero = PlaylistCoverHero(
+      tag: playlistCoverHeroTag(album.globalCollectionId ?? album.id),
+      radius: crystal ? BorderRadius.zero : AppRadius.smAll,
+      child: album.coverUrl != null
+          ? CachedNetworkImage(
+              imageUrl: album.coverUrl!,
+              memCacheWidth: 156,
+              memCacheHeight: 156,
+              fit: BoxFit.cover,
+              placeholder: (_, _) => Container(
+                color: colorScheme.surfaceContainerHighest,
+                child: Icon(
+                  Icons.album,
+                  size: 24,
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ),
+              errorWidget: (_, _, _) => Container(
+                color: colorScheme.surfaceContainerHighest,
+                child: Icon(
+                  Icons.album,
+                  size: 24,
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ),
+            )
+          : Container(
+              color: colorScheme.surfaceContainerHighest,
+              child: Icon(
+                Icons.album,
+                size: 24,
+                color: colorScheme.onSurfaceVariant,
+              ),
+            ),
+    );
+
+    final Widget row = Row(
+      children: [
+        if (_isManaging)
+          Padding(
+            padding: const EdgeInsets.only(right: AppSpacing.sm),
+            child: Icon(
+              isSelected ? Icons.check_circle : Icons.circle_outlined,
+              color: isSelected
+                  ? colorScheme.primary
+                  : colorScheme.onSurfaceVariant,
+              size: 20,
+            ),
+          ),
+        crystal
+            ? CrystalArtworkFrame(size: coverSize, bevel: 5, child: coverHero)
+            : SizedBox(width: coverSize, height: coverSize, child: coverHero),
+        SizedBox(width: compact ? 10 : AppSpacing.md),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                album.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                  fontSize: crystal ? 13.5 : null,
+                  fontWeight: FontWeight.w500,
+                  letterSpacing: crystal ? 0.25 : null,
+                ),
+              ),
+              const Gap(AppSpacing.xxs),
+              Text(
+                '${album.songCount} 首',
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  fontSize: crystal ? 11 : null,
+                  letterSpacing: crystal ? 0.3 : null,
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+
+    if (crystal && compact) {
+      return CrystalBeveledCard(
+        onTap: onTap,
+        onLongPress: onLongPress,
+        active: isSelected,
+        bevel: 7,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+        child: row,
+      );
+    }
+
+    if (crystal) {
+      return InkWell(
+        onTap: onTap,
+        onLongPress: onLongPress,
+        child: Container(
+          margin: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+          decoration: BoxDecoration(
+            color: isSelected
+                ? colorScheme.primaryContainer.withValues(alpha: 0.30)
+                : Colors.transparent,
+            border: Border(
+              bottom: BorderSide(
+                color: colorScheme.outlineVariant.withValues(alpha: 0.42),
+                width: 0.6,
+              ),
+            ),
+          ),
+          child: row,
+        ),
+      );
+    }
 
     return InkWell(
-      onTap: _isManaging
-          ? () {
-              setState(() {
-                if (isSelected) {
-                  _selectedIndices.remove(index);
-                } else {
-                  _selectedIndices.add(index);
-                }
-              });
-            }
-          : () {
-              AdaptiveNav.openDetail(
-                context,
-                (_) => PlaylistPage(
-                  playlist: album.toPlaylist(),
-                  isInMyFavorites: true,
-                  isAlbum: true,
-                  albumGlobalCollectionId: originalId,
-                ),
-              );
-            },
-      onLongPress: _isManaging
-          ? null
-          : () {
-              _enterManageMode(1);
-              setState(() => _selectedIndices.add(index));
-            },
+      onTap: onTap,
+      onLongPress: onLongPress,
+      borderRadius: compact ? AppRadius.mdAll : null,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg, vertical: AppSpacing.sm),
-        color: isSelected
-            ? colorScheme.primaryContainer.withValues(alpha: 0.3)
-            : null,
-        child: Row(
-          children: [
-            if (_isManaging)
-              Padding(
-                padding: const EdgeInsets.only(right: AppSpacing.md),
-                child: Icon(
-                  isSelected ? Icons.check_circle : Icons.circle_outlined,
-                  color: isSelected
-                      ? colorScheme.primary
-                      : colorScheme.onSurfaceVariant,
-                  size: 22,
-                ),
-              ),
-            SizedBox(
-              width: 52,
-              height: 52,
-              child: PlaylistCoverHero(
-                tag: playlistCoverHeroTag(album.globalCollectionId ?? album.id),
-                radius: AppRadius.smAll,
-                child: album.coverUrl != null
-                    ? CachedNetworkImage(
-                        imageUrl: album.coverUrl!,
-                        memCacheWidth: 156,
-                        memCacheHeight: 156,
-                        fit: BoxFit.cover,
-                        placeholder: (_, _) => Container(
-                          color: colorScheme.surfaceContainerHighest,
-                          child: Icon(
-                            Icons.album,
-                            size: 24,
-                            color: colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                        errorWidget: (_, _, _) => Container(
-                          color: colorScheme.surfaceContainerHighest,
-                          child: Icon(
-                            Icons.album,
-                            size: 24,
-                            color: colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      )
-                    : Container(
-                        color: colorScheme.surfaceContainerHighest,
-                        child: Icon(
-                          Icons.album,
-                          size: 24,
-                          color: colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-              ),
-            ),
-            const Gap(AppSpacing.md),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                // mainAxisSize.min：Column 默认吃掉格子全部高度（85），文字被顶到上沿、
-                // 与垂直居中的 52 封面错位；收缩到内容高度后才真正同心居中。
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    album.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                  const Gap(AppSpacing.xxs),
-                  Text(
-                    '${album.songCount} 首',
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            // 行尾不放箭头：与歌单行（改版计划四）口径统一，整行点击即进入
-          ],
+        padding: EdgeInsets.symmetric(
+          horizontal: compact ? AppSpacing.md : AppSpacing.lg,
+          vertical: AppSpacing.sm,
         ),
+        decoration: compact
+            ? BoxDecoration(
+                color: isSelected
+                    ? colorScheme.primaryContainer.withValues(alpha: 0.3)
+                    : colorScheme.surfaceContainerLow,
+                borderRadius: AppRadius.mdAll,
+              )
+            : BoxDecoration(
+                color: isSelected
+                    ? colorScheme.primaryContainer.withValues(alpha: 0.3)
+                    : null,
+              ),
+        child: row,
       ),
     );
   }
@@ -1935,28 +2215,55 @@ class _FavoritesPageState extends State<FavoritesPage>
       );
     }
 
+    final EdgeInsets listPadding = EdgeInsets.only(
+      left: _twoColumn ? AppSpacing.lg : 0,
+      right: _twoColumn ? AppSpacing.lg : 0,
+      top: topInset + AppSpacing.sm,
+      bottom: AppSpacing.sm +
+          MediaQuery.paddingOf(context).bottom +
+          floatingPlayerBottomAvoidance(context),
+    );
+
+    if (_twoColumn) {
+      final int rowCount = (_artists.length + 1) ~/ 2;
+      return Md3PullToRefresh(
+        onRefresh: () => _loadArtists(noCache: true, showLoading: false),
+        child: ListView.builder(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: listPadding,
+          itemCount: rowCount,
+          itemBuilder: (context, rowIndex) {
+            final int leftIdx = rowIndex * 2;
+            final int rightIdx = leftIdx + 1;
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: _buildArtistTile(_artists[leftIdx], compact: true),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: rightIdx < _artists.length
+                        ? _buildArtistTile(_artists[rightIdx], compact: true)
+                        : const SizedBox.shrink(),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      );
+    }
+
     return Md3PullToRefresh(
       onRefresh: () => _loadArtists(noCache: true, showLoading: false),
-      // 卡片类内容按实宽自适应：手机竖屏（<600）保持单列，变宽后铺成多列
-      // 横向卡片（计划 ⑥）。
-      child: AdaptiveContentGrid(
-        // 顶部内衬让内容能滚到页签后面。
-        padding: EdgeInsets.only(
-          top: topInset + AppSpacing.sm,
-          bottom: AppSpacing.sm +
-              MediaQuery.paddingOf(context).bottom +
-              floatingPlayerBottomAvoidance(context),
-        ),
-        targetExtent: 300,
-        childAspectRatio: 3.5,
-        spacing: AppSpacing.sm,
-        minColumns: 2,
-        maxColumns: 6,
+      child: ListView.builder(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: listPadding,
         itemCount: _artists.length,
-        itemBuilder: (context, index) {
-          final artist = _artists[index];
-          return _buildArtistTile(artist);
-        },
+        itemBuilder: (context, index) => _buildArtistTile(_artists[index]),
       ),
     );
   }
@@ -1970,8 +2277,12 @@ class _FavoritesPageState extends State<FavoritesPage>
     return url;
   }
 
-  Widget _buildArtistTile(Map<String, dynamic> artist) {
+  Widget _buildArtistTile(
+    Map<String, dynamic> artist, {
+    bool compact = false,
+  }) {
     final colorScheme = Theme.of(context).colorScheme;
+    final bool crystal = isCrystalUi(context);
     final name =
         artist['nickname'] ?? artist['user_name'] ?? artist['name'] ?? '';
     final avatar = _fixImageUrl(
@@ -1988,55 +2299,99 @@ class _FavoritesPageState extends State<FavoritesPage>
         artist['id']?.toString() ??
         '';
 
-    return InkWell(
-      onTap: () {
-        AdaptiveNav.openDetail(
-          context,
-          (_) => ArtistDetailPage(
-            artistId: id,
-            artistName: name.toString(),
-            avatarUrl: avatar,
-            initialIsFollowed: true,
-          ),
-        );
-      },
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg, vertical: AppSpacing.sm),
-        child: Row(
-          children: [
-            CircleAvatar(
-              radius: 26,
-              backgroundColor: colorScheme.surfaceContainerHighest,
-              backgroundImage: avatar != null
-                  ? CachedNetworkImageProvider(avatar)
-                  : null,
-              child: avatar == null
-                  ? Icon(
-                      Icons.person,
-                      size: 24,
-                      color: colorScheme.onSurfaceVariant,
-                    )
-                  : null,
+    void openArtist() {
+      AdaptiveNav.openDetail(
+        context,
+        (_) => ArtistDetailPage(
+          artistId: id,
+          artistName: name.toString(),
+          avatarUrl: avatar,
+          initialIsFollowed: true,
+        ),
+      );
+    }
+
+    final Widget avatarWidget = CircleAvatar(
+      radius: crystal ? (compact ? 21.0 : 23.0) : 26.0,
+      backgroundColor: colorScheme.surfaceContainerHighest,
+      backgroundImage: avatar != null ? CachedNetworkImageProvider(avatar) : null,
+      child: avatar == null
+          ? Icon(
+              Icons.person,
+              size: crystal ? 20 : 24,
+              color: colorScheme.onSurfaceVariant,
+            )
+          : null,
+    );
+
+    final Widget row = Row(
+      children: [
+        crystal ? CrystalAvatarFrame(child: avatarWidget) : avatarWidget,
+        SizedBox(width: compact ? 10 : AppSpacing.md),
+        Expanded(
+          child: Text(
+            name.toString(),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.titleSmall?.copyWith(
+              fontSize: crystal ? 13.5 : null,
+              fontWeight: FontWeight.w500,
+              letterSpacing: crystal ? 0.3 : null,
             ),
-            const Gap(AppSpacing.md),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    name.toString(),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ],
+          ),
+        ),
+        if (crystal)
+          Icon(
+            Icons.chevron_right_rounded,
+            size: 16,
+            color: colorScheme.onSurfaceVariant.withValues(alpha: 0.55),
+          ),
+      ],
+    );
+
+    if (crystal && compact) {
+      return CrystalBeveledCard(
+        onTap: openArtist,
+        bevel: 7,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+        child: row,
+      );
+    }
+
+    if (crystal) {
+      return InkWell(
+        onTap: openArtist,
+        child: Container(
+          margin: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+          decoration: BoxDecoration(
+            border: Border(
+              bottom: BorderSide(
+                color: colorScheme.outlineVariant.withValues(alpha: 0.42),
+                width: 0.6,
               ),
             ),
-          ],
+          ),
+          child: row,
         ),
+      );
+    }
+
+    return InkWell(
+      onTap: openArtist,
+      borderRadius: compact ? AppRadius.mdAll : null,
+      child: Container(
+        padding: EdgeInsets.symmetric(
+          horizontal: compact ? AppSpacing.md : AppSpacing.lg,
+          vertical: AppSpacing.sm,
+        ),
+        decoration: compact
+            ? BoxDecoration(
+                color: colorScheme.surfaceContainerLow,
+                borderRadius: AppRadius.mdAll,
+              )
+            : null,
+        child: row,
       ),
     );
   }
@@ -2129,10 +2484,12 @@ class _CreatePlaylistDialogState extends State<_CreatePlaylistDialog> {
 /// [AnimatedRotation] 实现箭头图标旋转。
 class _GroupSection extends StatefulWidget {
   final String title;
+  final String? enTag;
   final bool expanded;
   final VoidCallback onToggle;
   final List<KugouPlaylistBrief> playlists;
   final Widget Function(KugouPlaylistBrief) onBuildTile;
+  final bool twoColumn;
 
   /// 是否处于自由排序模式：分组主体切换为可拖拽的 M3E 列表。
   final bool reordering;
@@ -2148,10 +2505,12 @@ class _GroupSection extends StatefulWidget {
 
   const _GroupSection({
     required this.title,
+    this.enTag,
     required this.expanded,
     required this.onToggle,
     required this.playlists,
     required this.onBuildTile,
+    this.twoColumn = false,
     this.reordering = false,
     this.onReorder,
     this.keyFor,
@@ -2218,131 +2577,170 @@ class _GroupSectionState extends State<_GroupSection>
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final bool crystal = isCrystalUi(context);
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        InkWell(
-          onTap: widget.onToggle,
-          child: Padding(
-            // 分组标题属于「组与组」的分界：下间距收紧（xs）让它贴近
-            // 自己那一组；上间距从 xl 收到 md，压缩分组头的纵向占位。
+    final Widget header = crystal
+        ? CrystalSectionHeader(
+            title: widget.title,
+            enTag: widget.enTag,
+            count: widget.playlists.length,
+            onTap: widget.onToggle,
             padding: const EdgeInsets.only(
               left: AppSpacing.lg,
               right: AppSpacing.lg,
               top: AppSpacing.md,
               bottom: AppSpacing.xs,
             ),
-            child: Row(
-              children: [
-                AnimatedRotation(
-                  turns: widget.expanded ? 0.5 : 0.0,
-                  duration: const Duration(milliseconds: 200),
-                  curve: Curves.easeInOut,
-                  child: Icon(
-                    Icons.expand_more,
-                    color: colorScheme.onSurfaceVariant,
-                    size: 18,
-                  ),
-                ),
-                const Gap(AppSpacing.xs),
-                // 分组标题：原为 labelSmall(11) 比行标题(14) 还小，层级倒挂
-                // （页面上最不重要的字反而是分区标题）。升到 labelLarge(14/w600)，
-                // 用字重与行标题区分，字号不再倒挂。
-                Text(
-                  widget.title,
-                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                    fontWeight: FontWeight.w600,
-                    color: colorScheme.onSurface,
-                  ),
-                ),
-                const Gap(AppSpacing.sm),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.sm,
-                    vertical: AppSpacing.xxs,
-                  ),
-                  decoration: ShapeDecoration(
-                    color: colorScheme.surfaceContainerHighest,
-                    shape: const StadiumBorder(),
-                  ),
-                  child: Text(
-                    '${widget.playlists.length}',
-                    style:
-                        Theme.of(context).textTheme.labelSmall?.copyWith(
-                              color: colorScheme.onSurfaceVariant,
-                              fontWeight: FontWeight.w600,
-                            ),
-                  ),
-                ),
-                // trailing 与标题同处一个 Row 才能严格同线：原先放在外层 Row
-                // 的第二个子项、两个子项各自按行高居中——标题块带着上 xl/下 xs
-                // 的不对称内衬参与居中，文字视觉重心整体偏下，与居中的 ⋯ 错位
-                // （表现为「标题置底、圆点居中」）。Spacer 把按钮推到行尾，
-                // 右基线与原先 Padding(right: lg) 一致。
-                if (widget.trailing != null) ...[
-                  const Spacer(),
-                  widget.trailing!,
-                ],
-              ],
+            leading: AnimatedRotation(
+              turns: widget.expanded ? 0.5 : 0.0,
+              duration: const Duration(milliseconds: 200),
+              curve: Curves.easeInOut,
+              child: Icon(
+                Icons.expand_more_rounded,
+                color: colorScheme.primary,
+                size: 18,
+              ),
             ),
+            trailing: widget.trailing,
+          )
+        : InkWell(
+            onTap: widget.onToggle,
+            child: Padding(
+              padding: const EdgeInsets.only(
+                left: AppSpacing.lg,
+                right: AppSpacing.lg,
+                top: AppSpacing.md,
+                bottom: AppSpacing.xs,
+              ),
+              child: Row(
+                children: [
+                  AnimatedRotation(
+                    turns: widget.expanded ? 0.5 : 0.0,
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeInOut,
+                    child: Icon(
+                      Icons.expand_more,
+                      color: colorScheme.onSurfaceVariant,
+                      size: 18,
+                    ),
+                  ),
+                  const Gap(AppSpacing.xs),
+                  Text(
+                    widget.title,
+                    style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: colorScheme.onSurface,
+                    ),
+                  ),
+                  const Gap(AppSpacing.sm),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.sm,
+                      vertical: AppSpacing.xxs,
+                    ),
+                    decoration: ShapeDecoration(
+                      color: colorScheme.surfaceContainerHighest,
+                      shape: const StadiumBorder(),
+                    ),
+                    child: Text(
+                      '${widget.playlists.length}',
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: colorScheme.onSurfaceVariant,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  if (widget.trailing != null) ...[
+                    const Spacer(),
+                    widget.trailing!,
+                  ],
+                ],
+              ),
+            ),
+          );
+
+    Widget buildBody() {
+      if (widget.reordering) {
+        return M3EReorderableDismissibleList(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          itemCount: widget.playlists.length,
+          keyBuilder: (index) =>
+              ValueKey(widget.keyFor!(widget.playlists[index])),
+          onReorder: (oldIndex, newIndex) => widget.onReorder!(
+            oldIndex,
+            newIndex > oldIndex ? newIndex - 1 : newIndex,
           ),
-        ),
+          style: M3EDismissibleCardStyle(
+            outerRadius: 0,
+            innerRadius: 0,
+            gap: 0,
+            padding: EdgeInsets.zero,
+            color: Colors.transparent,
+            focusRingColor: kTvBuild ? Colors.transparent : null,
+            direction: DismissDirection.none,
+          ),
+          itemBuilder: (context, index) {
+            final row = widget.onBuildTile(widget.playlists[index]);
+            if (!kTvBuild) return row;
+            return TvReorderItem(
+              index: index,
+              controller: _reorder,
+              child: row,
+            );
+          },
+        );
+      }
+
+      if (widget.twoColumn) {
+        final items = widget.playlists;
+        final rows = <Widget>[];
+        for (int i = 0; i < items.length; i += 2) {
+          rows.add(
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.lg,
+                0,
+                AppSpacing.lg,
+                10,
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: widget.onBuildTile(items[i])),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: i + 1 < items.length
+                        ? widget.onBuildTile(items[i + 1])
+                        : const SizedBox.shrink(),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
+        return Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Column(children: rows),
+        );
+      }
+
+      return Column(
+        children: widget.playlists.map((playlist) {
+          return widget.onBuildTile(playlist);
+        }).toList(),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        header,
         ClipRect(
           child: SizeTransition(
             sizeFactor: _sizeAnimation,
             alignment: Alignment.topCenter,
-            child: widget.reordering
-                // 排序模式：嵌套在外层 ListView 内，自适应高度且禁止自滚动；
-                // 整行长按（M3E 200ms 延迟拖拽）触发重排
-                ? M3EReorderableDismissibleList(
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    itemCount: widget.playlists.length,
-                    // key 由 M3E 内部套用（KeyedSubtree），保证重排后行状态稳定
-                    keyBuilder: (index) =>
-                        ValueKey(widget.keyFor!(widget.playlists[index])),
-                    // M3E 的 newIndex 是「移除前」的插入位（等同标准
-                    // ReorderableListView.onReorder，源码在 to > from 时补 +1）；
-                    // 而 widget.onReorder（_reorderGroup）沿用旧 material_ui
-                    // onReorderItem 的「移除后」语义（直接用 newIndex 做 insert），
-                    // 故此处补回框架原先自动做的 -1，保证手动顺序的写回逐字不变。
-                    onReorder: (oldIndex, newIndex) => widget.onReorder!(
-                      oldIndex,
-                      newIndex > oldIndex ? newIndex - 1 : newIndex,
-                    ),
-                    // 置零 M3E 卡片自身的背景/圆角/间距/内边距：行内是自带样式的自绘行；
-                    // 同时用 direction: none 关掉滑动（本列表只有拖拽排序，没有删除）
-                    style: M3EDismissibleCardStyle(
-                      outerRadius: 0,
-                      innerRadius: 0,
-                      gap: 0,
-                      padding: EdgeInsets.zero,
-                      color: Colors.transparent,
-                      // tv: 同播放队列——TV 构建关掉 M3E 卡片自绘的焦点环，
-                      // 只留全局 TvFocusHighlight 一层（详见 player_playlist_view.dart）。
-                      focusRingColor: kTvBuild ? Colors.transparent : null,
-                      direction: DismissDirection.none,
-                    ),
-                    itemBuilder: (context, index) {
-                      final row = widget.onBuildTile(
-                        widget.playlists[index],
-                      );
-                      // tv: 整行单停点 + 排序方向键。排序模式禁用点击跳转
-                      // （触屏语义），故不传 onSelect（拿起态 OK 仍收口到放下）。
-                      if (!kTvBuild) return row;
-                      return TvReorderItem(
-                        index: index,
-                        controller: _reorder,
-                        child: row,
-                      );
-                    },
-                  )
-                : Column(
-                    children: widget.playlists.map((playlist) {
-                      return widget.onBuildTile(playlist);
-                    }).toList(),
-                  ),
+            child: buildBody(),
           ),
         ),
       ],

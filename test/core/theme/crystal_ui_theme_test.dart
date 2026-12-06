@@ -7,6 +7,7 @@ import 'package:md3music/data/models/song.dart';
 import 'package:md3music/data/repositories/settings_repository.dart';
 import 'package:md3music/modules/crystal_ui/crystal_app_shell.dart';
 import 'package:md3music/modules/crystal_ui/crystal_discover_widgets.dart';
+import 'package:md3music/modules/crystal_ui/crystal_ui_kit.dart';
 import 'package:md3music/providers/tab_config_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -77,6 +78,14 @@ void main() {
       expect(await repo.getCrystalUiEnabled(), isFalse);
       await repo.setCrystalUiEnabled(true);
       expect(await repo.getCrystalUiEnabled(), isTrue);
+
+      // 收藏页与搜索页双列显示开关默认关闭且可独立持久化
+      expect(await repo.getFavoritesTwoColumn(), isFalse);
+      await repo.setFavoritesTwoColumn(true);
+      expect(await repo.getFavoritesTwoColumn(), isTrue);
+      expect(await repo.getSearchTwoColumn(), isFalse);
+      await repo.setSearchTwoColumn(true);
+      expect(await repo.getSearchTwoColumn(), isTrue);
     });
 
     testWidgets('CrystalUiPreviewCard 与 CrystalAmbientBackground 可正常渲染并响应切换', (
@@ -179,6 +188,56 @@ void main() {
       await tester.tap(find.text('简单爱'));
       await tester.pump();
       expect(tapped, isTrue);
+    });
+
+    testWidgets('CrystalUiKit 全站通用组件与单/双列切换按钮可正常渲染并响应交互', (
+      tester,
+    ) async {
+      var twoColumn = false;
+      var chipTapped = false;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightThemeFromSeed(
+            AppTheme.defaultSeedColor,
+            crystalUi: true,
+          ),
+          home: Scaffold(
+            body: Column(
+              children: [
+                const CrystalSectionHeader(
+                  title: '我创建的歌单',
+                  enTag: 'CREATED',
+                  count: 14,
+                ),
+                CrystalColumnToggleButton(
+                  twoColumn: twoColumn,
+                  onToggle: () => twoColumn = !twoColumn,
+                ),
+                CrystalBeveledCard(
+                  child: CrystalArtworkFrame(
+                    size: 40,
+                    child: const SizedBox.expand(),
+                  ),
+                ),
+                CrystalTagChip(
+                  label: '周杰伦',
+                  selected: true,
+                  onTap: () => chipTapped = true,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('CREATED // '), findsOneWidget);
+      expect(find.text('我创建的歌单'), findsOneWidget);
+      expect(find.text('14'), findsOneWidget);
+      expect(find.text('周杰伦'), findsOneWidget);
+      await tester.tap(find.text('周杰伦'));
+      await tester.pump();
+      expect(chipTapped, isTrue);
     });
   });
 }

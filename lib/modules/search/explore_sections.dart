@@ -23,6 +23,7 @@ import '../../widgets/playlist_cover_hero.dart';
 import '../../widgets/scroll_aware_app_bar.dart';
 import '../playlist/playlist_page.dart';
 import '../charts/charts_page.dart';
+import '../crystal_ui/crystal_ui_kit.dart';
 
 /// 搜索空态的音乐探索：主题歌单、推荐歌单与排行榜（新碟上架已移至发现页）。
 /// 浏览入口独立于主题歌单数据，避免该接口返回空或失败时整段入口消失。
@@ -93,50 +94,60 @@ class _MusicExploreSectionsState extends State<MusicExploreSections> {
                   scrollDirection: Axis.horizontal,
                   padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
                   itemCount: themes.length,
-                  itemBuilder: (context, i) => Padding(
-                    padding: const EdgeInsets.only(right: AppSpacing.md),
-                    child: SizedBox(
-                      width: _themeCardExtent,
-                      child: Container(
-                        decoration: BoxDecoration(
-                          borderRadius: AppRadius.lgAll,
-                          color: cs.surfaceContainerLow,
+                  itemBuilder: (context, i) {
+                    final bool crystal = isCrystalUi(context);
+                    final Widget cardContent = Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        AspectRatio(
+                          aspectRatio: 1,
+                          child: CachedNetworkImage(
+                            imageUrl: themes[i].coverUrl ?? '',
+                            memCacheWidth: 390,
+                            memCacheHeight: 390,
+                            fit: BoxFit.cover,
+                            placeholder: (_, _) => _coverPlaceholder(cs),
+                            errorWidget: (_, _, _) => _coverPlaceholder(cs),
+                          ),
                         ),
-                        clipBehavior: Clip.antiAlias,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            AspectRatio(
-                              aspectRatio: 1,
-                              child: CachedNetworkImage(
-                                imageUrl: themes[i].coverUrl ?? '',
-                                memCacheWidth: 390,
-                                memCacheHeight: 390,
-                                fit: BoxFit.cover,
-                                placeholder: (_, _) => _coverPlaceholder(cs),
-                                errorWidget: (_, _, _) => _coverPlaceholder(cs),
+                        if (crystal) const CrystalHairlineDivider(alpha: 0.34),
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.all(AppSpacing.sm),
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                themes[i].name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.titleSmall
+                                    ?.copyWith(
+                                      fontSize: crystal ? 12.5 : null,
+                                      letterSpacing: crystal ? 0.3 : null,
+                                    ),
                               ),
                             ),
-                            Expanded(
-                              child: Padding(
-                                padding: const EdgeInsets.all(AppSpacing.sm),
-                                child: Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: Text(
-                                    themes[i].name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style:
-                                        Theme.of(context).textTheme.titleSmall,
-                                  ),
+                          ),
+                        ),
+                      ],
+                    );
+                    return Padding(
+                      padding: const EdgeInsets.only(right: AppSpacing.md),
+                      child: SizedBox(
+                        width: _themeCardExtent,
+                        child: crystal
+                            ? CrystalBeveledCard(bevel: 8, child: cardContent)
+                            : Container(
+                                decoration: BoxDecoration(
+                                  borderRadius: AppRadius.lgAll,
+                                  color: cs.surfaceContainerLow,
                                 ),
+                                clipBehavior: Clip.antiAlias,
+                                child: cardContent,
                               ),
-                            ),
-                          ],
-                        ),
                       ),
-                    ),
-                  ),
+                    );
+                  },
                 ),
               ),
             ),
@@ -399,6 +410,7 @@ class _RankDetailPageState extends State<RankDetailPage> {
                       final song = songs[i].toSong();
                       return SongListItem(
                         song: song,
+                        trackNumber: i + 1,
                         onTap: () =>
                             context.read<PlayerProvider>().playOnlinePlaylist(
                               songs.map((e) => e.toSong()).toList(),

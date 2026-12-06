@@ -19,6 +19,7 @@ import '../data/models/album.dart';
 import '../data/models/song.dart';
 import '../data/repositories/settings_repository.dart';
 import '../data/repositories/song_match_repository.dart';
+import '../modules/crystal_ui/crystal_ui_kit.dart';
 import '../modules/album/album_detail_page.dart';
 import '../modules/artist/artist_detail_page.dart';
 import '../modules/library/song_match_sheet.dart';
@@ -122,6 +123,15 @@ class SongListItem extends StatelessWidget {
   /// 歌单/收藏/云音乐等页面可重定向为进入多选/管理模式（仅 kTvBuild 使用）。
   final VoidCallback? onContextMenuOverride;
 
+  /// 可选序号（从 1 开始）：在绯晶雅韵 UI 下呈现与发现页一致的 `01` 编号列与当前播菱形标。
+  final int? trackNumber;
+
+  /// 紧凑双列模式（搜索页双列展示等场景）：收紧左右内边距、封面与尾部按钮尺寸，防止窄列挤压。
+  final bool compact;
+
+  /// 绯晶模式下是否绘制底部细线分隔（外层已套切角卡片时传 false，避免底边双线重叠）。
+  final bool showDivider;
+
   const SongListItem({
     super.key,
     required this.song,
@@ -139,6 +149,9 @@ class SongListItem extends StatelessWidget {
     this.onLongPress,
     this.onSelectToggle,
     this.onContextMenuOverride,
+    this.trackNumber,
+    this.compact = false,
+    this.showDivider = true,
   });
 
   /// 菜单头信息徽章的 privilege/lite 拉取函数。
@@ -738,8 +751,11 @@ class SongListItem extends StatelessWidget {
                 ));
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
+    final bool crystal = isCrystalUi(context);
 
-    const imgSize = 52.0; // 正方形封面，不被 ListTile 压缩
+    final double imgSize = crystal
+        ? (compact ? 40.0 : 44.0)
+        : (compact ? 44.0 : 52.0);
 
     // 行级震动只挂在真实存在的手势回调上：原回调为空时保持 InkWell 不可点，
     // 不给「本就没有点击行为」的行凭空加一次震动。
@@ -748,10 +764,35 @@ class SongListItem extends StatelessWidget {
 
     // 副标题样式：可点分支与纯文本分支共用，保证行高/配色完全一致。
     final metaStyle = textTheme.labelSmall?.copyWith(
+      fontSize: crystal ? 11 : null,
+      letterSpacing: crystal ? 0.25 : null,
       color: isCurrentSong
-          ? colorScheme.primary.withValues(alpha: 0.7)
+          ? colorScheme.primary.withValues(alpha: 0.78)
           : colorScheme.onSurfaceVariant,
     );
+
+    final Widget leadingArtwork = isSelectMode
+        ? _buildCheckbox(colorScheme, imgSize, crystal: crystal)
+        : crystal
+        ? CrystalArtworkFrame(
+            size: imgSize,
+            bevel: 5,
+            active: isCurrentSong,
+            child: SmartArtworkImage(
+              artworkUri: song.artworkUri,
+              fallbackFilePath: song.localPath,
+              songId: song.id,
+              size: imgSize,
+              borderRadius: 0,
+            ),
+          )
+        : SmartArtworkImage(
+            artworkUri: song.artworkUri,
+            fallbackFilePath: song.localPath,
+            songId: song.id,
+            size: imgSize,
+            borderRadius: 8,
+          );
 
     final row = InkWell(
       onTap: tapHandler == null
@@ -767,25 +808,57 @@ class SongListItem extends StatelessWidget {
               longPressHandler();
             },
       child: Container(
-        color: isSelectMode && isSelected
-            ? colorScheme.primaryContainer.withValues(alpha: 0.3)
-            : Colors.transparent,
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: crystal
+            ? BoxDecoration(
+                color: isSelectMode && isSelected
+                    ? colorScheme.primaryContainer.withValues(alpha: 0.34)
+                    : isCurrentSong
+                    ? colorScheme.primaryContainer.withValues(alpha: 0.24)
+                    : Colors.transparent,
+                border: showDivider
+                    ? Border(
+                        bottom: BorderSide(
+                          color: colorScheme.outlineVariant.withValues(
+                            alpha: 0.42,
+                          ),
+                          width: 0.6,
+                        ),
+                      )
+                    : null,
+              )
+            : BoxDecoration(
+                color: isSelectMode && isSelected
+                    ? colorScheme.primaryContainer.withValues(alpha: 0.3)
+                    : Colors.transparent,
+              ),
+        padding: EdgeInsets.symmetric(
+          horizontal: compact ? 8 : 10,
+          vertical: crystal ? 7.5 : 6,
+        ),
         child: Row(
           children: [
-            // 多选模式：圆形复选框；普通模式：封面图
-            if (isSelectMode)
-              _buildCheckbox(colorScheme, imgSize)
-            else
-              // 封面图：智能选择 Image.network（在线/content://）或 LocalArtworkImage（文件路径）
-              SmartArtworkImage(
-                artworkUri: song.artworkUri,
-                fallbackFilePath: song.localPath,
-                songId: song.id,
-                size: imgSize,
-                borderRadius: 8,
+            if (crystal && trackNumber != null && !isSelectMode)
+              SizedBox(
+                width: compact ? 22 : 26,
+                child: Center(
+                  child: isCurrentSong
+                      ? CrystalDiamond(size: 6.5, color: colorScheme.primary)
+                      : Text(
+                          trackNumber!.toString().padLeft(2, '0'),
+                          style: TextStyle(
+                            color: colorScheme.onSurfaceVariant.withValues(
+                              alpha: 0.72,
+                            ),
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w500,
+                            letterSpacing: 0.7,
+                          ),
+                        ),
+                ),
               ),
-            const SizedBox(width: 12),
+            // 多选模式：复选框；普通模式：封面图（绯晶模式带切角双细线画框）
+            leadingArtwork,
+            SizedBox(width: compact ? 10 : 12),
 
             // 标题 + 副标题
             Expanded(
@@ -798,7 +871,11 @@ class SongListItem extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w500,
+                      fontSize: crystal ? 13.5 : null,
+                      letterSpacing: crystal ? 0.25 : null,
+                      fontWeight: isCurrentSong && crystal
+                          ? FontWeight.w600
+                          : FontWeight.w500,
                       color: isCurrentSong ? colorScheme.primary : null,
                     ),
                   ),
@@ -849,6 +926,7 @@ class SongListItem extends StatelessWidget {
                     isFavorited,
                     context.read<FavoritesProvider>(),
                     context.read<LocalFavoritesProvider>(),
+                    crystal: crystal,
                   ),
                 ],
               ),
@@ -944,8 +1022,9 @@ class SongListItem extends StatelessWidget {
     TextTheme textTheme,
     bool isFavorited,
     FavoritesProvider favoritesProvider,
-    LocalFavoritesProvider localFavoritesProvider,
-  ) {
+    LocalFavoritesProvider localFavoritesProvider, {
+    bool crystal = false,
+  }) {
     switch (trailingActions) {
       case SongTrailingActions.favoriteOnly:
         return [
@@ -954,6 +1033,7 @@ class SongListItem extends StatelessWidget {
             isFavorited,
             favoritesProvider,
             localFavoritesProvider,
+            crystal: crystal,
           ),
         ];
       case SongTrailingActions.favoriteAndMore:
@@ -963,6 +1043,7 @@ class SongListItem extends StatelessWidget {
             isFavorited,
             favoritesProvider,
             localFavoritesProvider,
+            crystal: crystal,
           ),
           _iconAction(
             colorScheme,
@@ -1006,6 +1087,7 @@ class SongListItem extends StatelessWidget {
             isFavorited,
             favoritesProvider,
             localFavoritesProvider,
+            crystal: crystal,
           ),
           _iconAction(
             colorScheme,
@@ -1021,8 +1103,11 @@ class SongListItem extends StatelessWidget {
     ColorScheme colorScheme,
     bool isFavorited,
     FavoritesProvider favoritesProvider,
-    LocalFavoritesProvider localFavoritesProvider,
-  ) {
+    LocalFavoritesProvider localFavoritesProvider, {
+    bool crystal = false,
+  }) {
+    final double boxW = compact ? 34 : 44;
+    final double boxH = compact ? 38 : 44;
     return Semantics(
       button: true,
       label: isFavorited ? '取消收藏' : '收藏',
@@ -1031,16 +1116,16 @@ class SongListItem extends StatelessWidget {
             ? favoritesProvider.toggleFavorite(song)
             : localFavoritesProvider.toggleFavorite(song.id),
         behavior: HitTestBehavior.opaque,
-        // 44×44 触控盒（行高由 52 封面决定，不放宽视觉图标，行不位移）
+        // 44×44 触控盒（紧凑双列收窄至 34×38 保留标题阅读空间）
         child: SizedBox(
-          width: 44,
-          height: 44,
+          width: boxW,
+          height: boxH,
           child: Center(
             child: Icon(
               isFavorited ? Icons.favorite : Icons.favorite_border,
               size: 18,
               color: isFavorited
-                  ? colorScheme.error
+                  ? (crystal ? colorScheme.primary : colorScheme.error)
                   : colorScheme.onSurfaceVariant,
             ),
           ),
@@ -1055,6 +1140,8 @@ class SongListItem extends StatelessWidget {
     VoidCallback onTap, {
     required String label,
   }) {
+    final double boxW = compact ? 34 : 44;
+    final double boxH = compact ? 38 : 44;
     return Semantics(
       button: true,
       label: label,
@@ -1062,8 +1149,8 @@ class SongListItem extends StatelessWidget {
         onTap: onTap,
         behavior: HitTestBehavior.opaque,
         child: SizedBox(
-          width: 44,
-          height: 44,
+          width: boxW,
+          height: boxH,
           child: Center(
             child: Icon(icon, size: 18, color: colorScheme.onSurfaceVariant),
           ),
@@ -1072,8 +1159,48 @@ class SongListItem extends StatelessWidget {
     );
   }
 
-  /// 多选模式下的圆形复选框，与封面同等大小。
-  Widget _buildCheckbox(ColorScheme colorScheme, double size) {
+  /// 多选模式下的复选框，与封面同等大小（绯晶模式为切角几何框）。
+  Widget _buildCheckbox(
+    ColorScheme colorScheme,
+    double size, {
+    bool crystal = false,
+  }) {
+    if (crystal) {
+      const shape = BeveledRectangleBorder(
+        borderRadius: BorderRadius.all(Radius.circular(6)),
+      );
+      return SizedBox(
+        width: size,
+        height: size,
+        child: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 150),
+          child: isSelected
+              ? Container(
+                  key: const ValueKey('crystal-checked'),
+                  decoration: ShapeDecoration(
+                    color: colorScheme.primary,
+                    shape: shape,
+                  ),
+                  child: Icon(
+                    Icons.check,
+                    color: colorScheme.onPrimary,
+                    size: size * 0.52,
+                  ),
+                )
+              : Container(
+                  key: const ValueKey('crystal-unchecked'),
+                  decoration: ShapeDecoration(
+                    shape: shape.copyWith(
+                      side: BorderSide(
+                        color: colorScheme.outline.withValues(alpha: 0.65),
+                        width: 1.2,
+                      ),
+                    ),
+                  ),
+                ),
+        ),
+      );
+    }
     return SizedBox(
       width: size,
       height: size,

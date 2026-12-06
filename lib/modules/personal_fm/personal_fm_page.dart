@@ -16,6 +16,8 @@ import '../../providers/kugou_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../services/kugou_api/kugou_models.dart';
 import '../../widgets/scroll_aware_app_bar.dart';
+import '../crystal_ui/crystal_discover_widgets.dart';
+import '../crystal_ui/crystal_ui_kit.dart';
 import 'personal_fm_core.dart';
 import 'personal_fm_page_preferences.dart';
 
@@ -503,6 +505,9 @@ class _PersonalFmPageState extends State<PersonalFmPage> {
         opaque: true,
         tabId: 'fm',
         titleSpacing: sideGutter + AppSpacing.lg,
+        titleTrailing: isCrystalUi(context)
+            ? const CrystalDiscoverStatusPill()
+            : null,
         scrollController: _scrollController,
       ),
       body: ContentWidth(
@@ -626,6 +631,47 @@ class _PersonalFmPageState extends State<PersonalFmPage> {
 
   /// 两组推荐选项共用一张卡片：行首、行尾对齐，每组内的选项等宽。
   Widget _buildControls(ColorScheme cs, TextTheme textTheme) {
+    final bool crystal = isCrystalUi(context);
+    final Widget inner = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (crystal)
+          const CrystalSectionHeader(title: '推荐模式', enTag: 'MODE')
+        else
+          Text('推荐模式', style: textTheme.titleSmall),
+        const Gap(AppSpacing.md),
+        _buildOptionCards(
+          cs,
+          textTheme,
+          'mode',
+          _modeOptions,
+          _selectedMode,
+          (value) => _selectStrategy(mode: value as String),
+        ),
+        const Gap(AppSpacing.lg),
+        if (crystal)
+          const CrystalSectionHeader(title: '推荐依据', enTag: 'SOURCE')
+        else
+          Text('推荐依据', style: textTheme.titleSmall),
+        const Gap(AppSpacing.md),
+        _buildOptionCards(
+          cs,
+          textTheme,
+          'pool',
+          _songPoolOptions,
+          _selectedSongPoolId,
+          (value) => _selectStrategy(songPoolId: value as int),
+        ),
+      ],
+    );
+    if (crystal) {
+      return CrystalBeveledCard(
+        key: const ValueKey('fm-recommendation-controls'),
+        bevel: 10,
+        padding: const EdgeInsets.all(AppSpacing.lg),
+        child: inner,
+      );
+    }
     return Container(
       key: const ValueKey('fm-recommendation-controls'),
       width: double.infinity,
@@ -634,32 +680,7 @@ class _PersonalFmPageState extends State<PersonalFmPage> {
         borderRadius: AppRadius.xlAll,
         color: cs.surfaceContainerLow,
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('推荐模式', style: textTheme.titleSmall),
-          const Gap(AppSpacing.md),
-          _buildOptionCards(
-            cs,
-            textTheme,
-            'mode',
-            _modeOptions,
-            _selectedMode,
-            (value) => _selectStrategy(mode: value as String),
-          ),
-          const Gap(AppSpacing.lg),
-          Text('推荐依据', style: textTheme.titleSmall),
-          const Gap(AppSpacing.md),
-          _buildOptionCards(
-            cs,
-            textTheme,
-            'pool',
-            _songPoolOptions,
-            _selectedSongPoolId,
-            (value) => _selectStrategy(songPoolId: value as int),
-          ),
-        ],
-      ),
+      child: inner,
     );
   }
 
@@ -776,8 +797,7 @@ class _PersonalFmPageState extends State<PersonalFmPage> {
         double min2(double a, double b) => a < b ? a : b;
 
         if (wide) {
-          // 封面边长同时受三个预算夹制：竖屏同源的宽度上限、横排的高度预算、
-          // 以及「给文字侧留出地板」的宽度预算。
+          final bool crystal = isCrystalUi(context);
           final double heightBudget =
               (MediaQuery.sizeOf(context).height *
                       _kLandscapeCoverHeightFraction)
@@ -793,6 +813,45 @@ class _PersonalFmPageState extends State<PersonalFmPage> {
             ),
             _kHeroCoverMax,
           );
+          final Widget body = Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  crystal
+                      ? CrystalArtworkFrame(
+                          size: coverSize,
+                          bevel: 10,
+                          active: isPlaying,
+                          child: _cover(currentTrack, coverSize, cs, radius: 0),
+                        )
+                      : SizedBox(
+                          width: coverSize,
+                          height: coverSize,
+                          child: _cover(
+                            currentTrack,
+                            coverSize,
+                            cs,
+                            radius: 24,
+                          ),
+                        ),
+                  const Gap(AppSpacing.xl),
+                  Expanded(child: texts),
+                ],
+              ),
+              const Gap(AppSpacing.lg),
+              _buildActionRow(cs, currentTrack, isPlaying),
+            ],
+          );
+          if (crystal) {
+            return CrystalBeveledCard(
+              key: const ValueKey('fm-hero-card'),
+              bevel: 10,
+              padding: const EdgeInsets.all(AppSpacing.lg),
+              child: body,
+            );
+          }
           return Container(
             key: const ValueKey('fm-hero-card'),
             width: double.infinity,
@@ -801,31 +860,47 @@ class _PersonalFmPageState extends State<PersonalFmPage> {
               borderRadius: AppRadius.xlAll,
               color: cs.surfaceContainerLow,
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SizedBox(
-                      width: coverSize,
-                      height: coverSize,
-                      child: _cover(currentTrack, coverSize, cs, radius: 24),
-                    ),
-                    const Gap(AppSpacing.xl),
-                    Expanded(child: texts),
-                  ],
-                ),
-                const Gap(AppSpacing.lg),
-                _buildActionRow(cs, currentTrack, isPlaying),
-              ],
-            ),
+            child: body,
           );
         }
 
+        final bool crystal = isCrystalUi(context);
         final double widthBudget = inner > _kHeroCoverMax
             ? _kHeroCoverMax
             : inner;
+
+        final Widget verticalBody = Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: crystal
+                  ? CrystalArtworkFrame(
+                      size: widthBudget,
+                      bevel: 10,
+                      active: isPlaying,
+                      child: _cover(currentTrack, widthBudget, cs, radius: 0),
+                    )
+                  : SizedBox(
+                      width: widthBudget,
+                      height: widthBudget,
+                      child: _cover(currentTrack, widthBudget, cs, radius: 24),
+                    ),
+            ),
+            const Gap(AppSpacing.xl),
+            texts,
+            const Gap(AppSpacing.lg),
+            _buildActionRow(cs, currentTrack, isPlaying),
+          ],
+        );
+
+        if (crystal) {
+          return CrystalBeveledCard(
+            key: const ValueKey('fm-hero-card'),
+            bevel: 10,
+            padding: const EdgeInsets.all(AppSpacing.xl),
+            child: verticalBody,
+          );
+        }
 
         return Container(
           key: const ValueKey('fm-hero-card'),
@@ -835,22 +910,7 @@ class _PersonalFmPageState extends State<PersonalFmPage> {
             borderRadius: AppRadius.xlAll,
             color: cs.surfaceContainerLow,
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Center(
-                child: SizedBox(
-                  width: widthBudget,
-                  height: widthBudget,
-                  child: _cover(currentTrack, widthBudget, cs, radius: 24),
-                ),
-              ),
-              const Gap(AppSpacing.xl),
-              texts,
-              const Gap(AppSpacing.lg),
-              _buildActionRow(cs, currentTrack, isPlaying),
-            ],
-          ),
+          child: verticalBody,
         );
       },
     );
@@ -1110,45 +1170,130 @@ class _PersonalFmPageState extends State<PersonalFmPage> {
     List<KugouSongDetail> sideTracks,
   ) {
     if (sideTracks.isEmpty) return const SizedBox.shrink();
+    final bool crystal = isCrystalUi(context);
 
     return Column(
       key: const ValueKey('fm-upcoming-queue'),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          '即将播放',
-          style: textTheme.titleMedium?.copyWith(
-            fontWeight: FontWeight.w700,
-            color: cs.onSurface,
-          ),
-        ),
-        const Gap(AppSpacing.md),
-        _tvActivateWrap(
-          M3ESegmentedList(
-            itemCount: sideTracks.length,
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppSpacing.md,
-              vertical: AppSpacing.sm,
+        if (crystal)
+          const CrystalSectionHeader(title: '即将播放', enTag: 'UPCOMING')
+        else
+          Text(
+            '即将播放',
+            style: textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.w700,
+              color: cs.onSurface,
             ),
-            outerRadius: AppRadius.xl,
-            innerRadius: AppRadius.sm,
-            gap: 2,
-            color: cs.surfaceContainerLow,
-            haptic: M3EHapticFeedback.none,
-            onTap: (index) => _playSong(sideTracks[index]),
-            // tv: 记住当前行，OK 键按下时由 _tvActivateWrap 取用。
-            onFocusChange: (index, focused) {
-              if (focused) _focusedQueueIndex = index;
-            },
-            itemBuilder: (context, index) =>
-                _queueTile(cs, textTheme, sideTracks[index]),
           ),
-          (index) {
-            if (index >= 0 && index < sideTracks.length) {
-              _playSong(sideTracks[index]);
-            }
-          },
-        ),
+        const Gap(AppSpacing.md),
+        if (crystal)
+          CrystalBeveledCard(
+            bevel: 9,
+            child: Column(
+              children: [
+                for (int i = 0; i < sideTracks.length; i++) ...[
+                  InkWell(
+                    onTap: () => _playSong(sideTracks[i]),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      child: Row(
+                        children: [
+                          SizedBox(
+                            width: 24,
+                            child: Text(
+                              (i + 1).toString().padLeft(2, '0'),
+                              style: TextStyle(
+                                color: cs.onSurfaceVariant.withValues(
+                                  alpha: 0.72,
+                                ),
+                                fontSize: 11,
+                                fontWeight: FontWeight.w500,
+                                letterSpacing: 0.7,
+                              ),
+                            ),
+                          ),
+                          CrystalArtworkFrame(
+                            size: 44,
+                            bevel: 5,
+                            child: _cover(sideTracks[i], 44, cs, radius: 0),
+                          ),
+                          const Gap(AppSpacing.md),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  sideTracks[i].songName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: textTheme.bodyLarge?.copyWith(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w500,
+                                    letterSpacing: 0.25,
+                                    color: cs.onSurface,
+                                  ),
+                                ),
+                                const Gap(AppSpacing.xxs),
+                                Text(
+                                  sideTracks[i].artistName ?? '',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: textTheme.bodySmall?.copyWith(
+                                    fontSize: 11,
+                                    color: cs.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const Gap(AppSpacing.sm),
+                          Icon(
+                            Icons.play_arrow_rounded,
+                            size: 20,
+                            color: cs.primary,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (i < sideTracks.length - 1)
+                    const CrystalHairlineDivider(alpha: 0.28),
+                ],
+              ],
+            ),
+          )
+        else
+          _tvActivateWrap(
+            M3ESegmentedList(
+              itemCount: sideTracks.length,
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.md,
+                vertical: AppSpacing.sm,
+              ),
+              outerRadius: AppRadius.xl,
+              innerRadius: AppRadius.sm,
+              gap: 2,
+              color: cs.surfaceContainerLow,
+              haptic: M3EHapticFeedback.none,
+              onTap: (index) => _playSong(sideTracks[index]),
+              // tv: 记住当前行，OK 键按下时由 _tvActivateWrap 取用。
+              onFocusChange: (index, focused) {
+                if (focused) _focusedQueueIndex = index;
+              },
+              itemBuilder: (context, index) =>
+                  _queueTile(cs, textTheme, sideTracks[index]),
+            ),
+            (index) {
+              if (index >= 0 && index < sideTracks.length) {
+                _playSong(sideTracks[index]);
+              }
+            },
+          ),
       ],
     );
   }

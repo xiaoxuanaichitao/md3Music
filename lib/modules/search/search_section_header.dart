@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_dimens.dart';
+import '../crystal_ui/crystal_ui_kit.dart';
 
 /// 搜索空态各段的统一段落头:标题 + 右侧动作区,三段(搜索历史 / 热门搜索 /
 /// 探索音乐)共用同一解剖结构,消除「一段卡壳、一段裸排、一套小标题」的混乱。
@@ -18,6 +19,20 @@ class SearchSectionHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (isCrystalUi(context)) {
+      return CrystalSectionHeader(
+        title: title,
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.lg,
+          AppSpacing.lg,
+          AppSpacing.sm,
+          AppSpacing.sm,
+        ),
+        trailing: actions.isEmpty
+            ? null
+            : Row(mainAxisSize: MainAxisSize.min, children: actions),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.fromLTRB(
         AppSpacing.lg,

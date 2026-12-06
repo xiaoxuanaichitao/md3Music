@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../core/theme/app_dimens.dart';
+import '../modules/crystal_ui/crystal_ui_kit.dart';
 
 /// 全站统一的空态 / 错误态展示组件。
 ///
@@ -73,6 +74,7 @@ class AppEmptyState extends StatelessWidget {
   Widget build(BuildContext context) {
     final tt = Theme.of(context).textTheme;
     final cs = Theme.of(context).colorScheme;
+    final bool crystal = isCrystalUi(context);
 
     final titleWidget = Text(
       title,
@@ -80,7 +82,8 @@ class AppEmptyState extends StatelessWidget {
       style: tt.titleMedium?.copyWith(
         color: cs.onSurface,
         // 标题在空态里不需要抢戏，但仍要高于副文案。
-        fontWeight: FontWeight.w600,
+        fontWeight: crystal ? FontWeight.w500 : FontWeight.w600,
+        letterSpacing: crystal ? 1.0 : null,
       ),
     );
 
@@ -92,22 +95,72 @@ class AppEmptyState extends StatelessWidget {
               vertical: AppSpacing.xl,
             ),
         child: Center(
-          child: Text(
-            title,
-            textAlign: TextAlign.center,
-            style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
-          ),
+          child: crystal
+              ? Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    CrystalDiamond(
+                      size: 5,
+                      color: crystalGoldColor(context).withValues(alpha: 0.7),
+                      hollow: true,
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      title,
+                      textAlign: TextAlign.center,
+                      style: tt.bodySmall?.copyWith(
+                        color: cs.onSurfaceVariant,
+                        letterSpacing: 0.8,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    CrystalDiamond(
+                      size: 5,
+                      color: crystalGoldColor(context).withValues(alpha: 0.7),
+                      hollow: true,
+                    ),
+                  ],
+                )
+              : Text(
+                  title,
+                  textAlign: TextAlign.center,
+                  style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                ),
         ),
       );
     }
 
+    final Widget iconVisual = crystal
+        ? Container(
+            width: 68,
+            height: 68,
+            decoration: ShapeDecoration(
+              color: crystalCardSurface(context),
+              shape: BeveledRectangleBorder(
+                borderRadius: const BorderRadius.all(Radius.circular(14)),
+                side: BorderSide(
+                  color: crystalGoldColor(context).withValues(alpha: 0.48),
+                  width: 0.9,
+                ),
+              ),
+            ),
+            child: Center(
+              child: Icon(
+                icon,
+                size: 30,
+                color: cs.primary.withValues(alpha: 0.88),
+              ),
+            ),
+          )
+        : Icon(
+            icon,
+            size: 48,
+            // 单层减淡：不再叠 alpha，避免浅色主题下对比度不足。
+            color: cs.onSurfaceVariant,
+          );
+
     final children = <Widget>[
-      Icon(
-        icon,
-        size: 48,
-        // 单层减淡：不再叠 alpha，避免浅色主题下对比度不足。
-        color: cs.onSurfaceVariant,
-      ),
+      iconVisual,
       const Gap(AppSpacing.md),
       titleWidget,
     ];

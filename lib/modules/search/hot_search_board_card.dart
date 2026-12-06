@@ -7,6 +7,7 @@ import '../../core/remote/tv_scroll_region.dart';
 import '../../core/theme/app_dimens.dart';
 import '../../providers/kugou_provider.dart';
 import '../../services/kugou_api/kugou_models.dart';
+import '../crystal_ui/crystal_ui_kit.dart';
 import 'search_section_header.dart';
 
 /// 榜单词行与榜名 chip 的统一行高:两列排布下保证左右列、词行与 chip 节奏一致。
@@ -220,6 +221,7 @@ class _BoardChips extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
+    final bool crystal = isCrystalUi(context);
     return SizedBox(
       height: _hotRowExtent,
       child: TvScrollRegion(
@@ -230,27 +232,40 @@ class _BoardChips extends StatelessWidget {
           separatorBuilder: (_, _) => const Gap(AppSpacing.sm),
           itemBuilder: (context, i) {
             final active = i == selected;
-            final chip = Material(
-              color: active ? cs.primaryContainer : cs.surfaceContainerHigh,
-              borderRadius: BorderRadius.circular(AppRadius.full),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(AppRadius.full),
-                onTap: () => onSelect(i),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
-                  child: Align(
-                    child: Text(
-                      boards[i].name,
-                      // 未选中态弱化用 onSurfaceVariant 颜色表达,不改字重。
-                      style: tt.labelLarge?.copyWith(
-                        color:
-                            active ? cs.onPrimaryContainer : cs.onSurfaceVariant,
+            final Widget chip = crystal
+                ? Center(
+                    child: CrystalTagChip(
+                      label: boards[i].name,
+                      selected: active,
+                      onTap: () => onSelect(i),
+                    ),
+                  )
+                : Material(
+                    color: active
+                        ? cs.primaryContainer
+                        : cs.surfaceContainerHigh,
+                    borderRadius: BorderRadius.circular(AppRadius.full),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(AppRadius.full),
+                      onTap: () => onSelect(i),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.md,
+                        ),
+                        child: Align(
+                          child: Text(
+                            boards[i].name,
+                            // 未选中态弱化用 onSurfaceVariant 颜色表达,不改字重。
+                            style: tt.labelLarge?.copyWith(
+                              color: active
+                                  ? cs.onPrimaryContainer
+                                  : cs.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-                ),
-              ),
-            );
+                  );
             // tv: 榜单切换 chip 单停点（OK = 切到该榜单）。
             return TvCardFocus(
               onSelect: () => onSelect(i),
@@ -283,13 +298,24 @@ class _WordRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
+    final bool crystal = isCrystalUi(context);
     final isTop3 = rank <= 3;
     final row = InkWell(
       onTap: onTap,
-      borderRadius: AppRadius.mdAll,
+      borderRadius: crystal ? BorderRadius.zero : AppRadius.mdAll,
       // 行高固定,两列排布下左右列行节奏严格对齐。
-      child: SizedBox(
+      child: Container(
         height: _hotRowExtent,
+        decoration: crystal
+            ? BoxDecoration(
+                border: Border(
+                  bottom: BorderSide(
+                    color: cs.outlineVariant.withValues(alpha: 0.36),
+                    width: 0.55,
+                  ),
+                ),
+              )
+            : null,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
           child: Row(
@@ -297,8 +323,11 @@ class _WordRow extends StatelessWidget {
               SizedBox(
                 width: _rankWidth,
                 child: Text(
-                  '$rank',
+                  crystal ? rank.toString().padLeft(2, '0') : '$rank',
                   style: tt.labelLarge?.copyWith(
+                    fontSize: crystal ? 11.5 : null,
+                    letterSpacing: crystal ? 0.8 : null,
+                    fontWeight: crystal && isTop3 ? FontWeight.w600 : null,
                     // 前三位用 primary 强调,字重交给主题原生样式。
                     color: isTop3 ? cs.primary : cs.onSurfaceVariant,
                   ),
@@ -310,7 +339,10 @@ class _WordRow extends StatelessWidget {
                   keyword,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: tt.bodyMedium?.copyWith(color: cs.onSurface),
+                  style: tt.bodyMedium?.copyWith(
+                    letterSpacing: crystal ? 0.25 : null,
+                    color: cs.onSurface,
+                  ),
                 ),
               ),
             ],

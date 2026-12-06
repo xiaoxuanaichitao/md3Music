@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme/app_dimens.dart';
 import '../../core/layout/page_layout.dart';
+import '../crystal_ui/crystal_ui_kit.dart';
 
 class SettingsTwoPaneBody extends StatelessWidget {
   const SettingsTwoPaneBody({
@@ -26,7 +27,10 @@ class SettingsTwoPaneBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final dividerColor = Theme.of(context).colorScheme.outlineVariant;
+    final bool crystal = isCrystalUi(context);
+    final dividerColor = crystal
+        ? crystalGoldColor(context).withValues(alpha: 0.34)
+        : Theme.of(context).colorScheme.outlineVariant;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -34,7 +38,11 @@ class SettingsTwoPaneBody extends StatelessWidget {
           width: AppLayout.twoPaneMasterWidth,
           child: master,
         ),
-        VerticalDivider(thickness: 1, width: 1, color: dividerColor),
+        VerticalDivider(
+          thickness: crystal ? 0.8 : 1,
+          width: 1,
+          color: dividerColor,
+        ),
         Expanded(
           child: Center(
             child: ContentWidth(

@@ -164,6 +164,7 @@ class _SongsPageState extends State<SongsPage> {
           // 定位目标项挂 GlobalKey，供 ensureVisible 精确对齐
           key: index == _targetScrollIndex ? _targetItemKey : null,
           song: songs[index],
+          trackNumber: index + 1,
           onTap: () {
             if (blockedByRoomOwnership(context)) return;
             context.read<PlayerProvider>().playPlaylist(songs, index);

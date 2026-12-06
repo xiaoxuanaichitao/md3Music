@@ -24,6 +24,8 @@ import '../../core/utils/tab_snap_physics.dart';
 import '../../providers/library_provider.dart';
 import '../../providers/local_favorites_provider.dart';
 import '../../widgets/tv_folder_picker_sheet.dart';
+import '../crystal_ui/crystal_discover_widgets.dart';
+import '../crystal_ui/crystal_ui_kit.dart';
 import '../player/full_player_route.dart';
 import 'albums_page.dart';
 import 'artists_page.dart';
@@ -546,19 +548,39 @@ class _LibraryPageState extends State<LibraryPage>
   /// 页标题：文件夹页进入多选时显示「已选 N 个」（沿用移动前那一行的文案，
   /// 短串不会被窄屏省略掉、也不挤掉右侧 actions）。
   Widget _buildPageTitle(TextTheme textTheme) {
-    final style = textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600);
+    final bool crystal = isCrystalUi(context);
+    final style = crystal
+        ? textTheme.titleLarge?.copyWith(
+            fontWeight: FontWeight.w500,
+            letterSpacing: 1.5,
+          )
+        : textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600);
+    Widget wrapWithPill(Widget titleText) {
+      if (!crystal) return titleText;
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          titleText,
+          const SizedBox(width: 10),
+          const Flexible(child: CrystalDiscoverStatusPill()),
+        ],
+      );
+    }
+
     if (_tabController.index == 3) {
       return ListenableBuilder(
         listenable: _foldersToolbar,
-        builder: (context, _) => Text(
-          _foldersToolbar.selecting
-              ? '已选 ${_foldersToolbar.selectedCount} 个'
-              : '本地音乐',
-          style: style,
+        builder: (context, _) => wrapWithPill(
+          Text(
+            _foldersToolbar.selecting
+                ? '已选 ${_foldersToolbar.selectedCount} 个'
+                : '本地音乐',
+            style: style,
+          ),
         ),
       );
     }
-    return Text('本地音乐', style: style);
+    return wrapWithPill(Text('本地音乐', style: style));
   }
 
   /// tv: 收起态只画搜索图标——搜索框一旦进入焦点路径，遥控器路过（焦点落到
@@ -710,64 +732,79 @@ class _LibraryPageState extends State<LibraryPage>
   }
 
   Widget _buildSearchField(LibraryProvider library, ColorScheme cs) {
+    final bool glass = kLiquidGlassSupported && kLiquidGlassEnabled.value;
+    final bool crystal = isCrystalUi(context);
     final field = SizedBox(
-    height: 48,
-    child: TextField(
-      controller: _searchController,
-      focusNode: _searchFocusNode,
-      contextMenuBuilder: buildAppTextContextMenu,
-      onTapOutside: (_) => _dismissSearchFocus(),
-      onTap: _activateSearchFocus,
-      decoration: InputDecoration(
-        hintText: '搜索本地音乐',
-        prefixIcon: const Icon(Icons.search, size: 20),
-        suffixIcon: _searchController.text.isNotEmpty
-            ? IconButton(
-                icon: const Icon(Icons.clear, size: 20),
-                onPressed: () {
-                  _searchController.clear();
-                  library.clearSearch();
-                },
-              )
-            : null,
-        isDense: true,
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.md,
-          vertical: AppSpacing.sm,
+      height: crystal && !glass ? 42 : 48,
+      child: TextField(
+        controller: _searchController,
+        focusNode: _searchFocusNode,
+        contextMenuBuilder: buildAppTextContextMenu,
+        onTapOutside: (_) => _dismissSearchFocus(),
+        onTap: _activateSearchFocus,
+        decoration: InputDecoration(
+          hintText: '搜索本地音乐',
+          hintStyle: crystal
+              ? TextStyle(
+                  fontSize: 13.5,
+                  letterSpacing: 0.45,
+                  color: cs.onSurfaceVariant,
+                )
+              : null,
+          prefixIcon: Icon(Icons.search, size: crystal ? 18 : 20),
+          suffixIcon: _searchController.text.isNotEmpty
+              ? IconButton(
+                  icon: const Icon(Icons.clear, size: 18),
+                  onPressed: () {
+                    _searchController.clear();
+                    library.clearSearch();
+                  },
+                )
+              : null,
+          isDense: true,
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.md,
+            vertical: AppSpacing.sm,
+          ),
+          border: OutlineInputBorder(
+            borderRadius: crystal && !glass ? BorderRadius.zero : AppRadius.xlAll,
+            borderSide: BorderSide.none,
+          ),
+          filled: true,
+          // 玻璃与绯晶模式填充改透明：交由外层壳层呈现
+          fillColor: (glass || crystal)
+              ? Colors.transparent
+              : cs.surfaceContainerLow,
         ),
-        border: OutlineInputBorder(
-          borderRadius: AppRadius.xlAll,
-          borderSide: BorderSide.none,
-        ),
-        filled: true,
-        // 玻璃模式填充改透明：外层 LiquidGlass 成为可视层
-        // （与搜索页 _buildSearchField 同口径）。
-        fillColor:
-            (kLiquidGlassSupported && kLiquidGlassEnabled.value)
-            ? Colors.transparent
-            : cs.surfaceContainerLow,
+        onChanged: (value) {
+          library.setSearchQuery(value);
+          setState(() {});
+        },
       ),
-      onChanged: (value) {
-        library.setSearchQuery(value);
-        setState(() {});
-      },
-    ),
     );
     final Widget body = kTvBuild
         ? field
         : Focus(descendantsAreFocusable: _searchInputEnabled, child: field);
-    if (!(kLiquidGlassSupported && kLiquidGlassEnabled.value)) return body;
-    return prismThemed(
-      context,
-      prism.LiquidGlass(
-        style: glassPillStyleOf(context),
-        child: Padding(
-          // 胶囊比输入框大一圈：给按压形变留空间（同搜索页）。
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          child: body,
+    if (glass) {
+      return prismThemed(
+        context,
+        prism.LiquidGlass(
+          style: glassPillStyleOf(context),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            child: body,
+          ),
         ),
-      ),
-    );
+      );
+    }
+    if (crystal) {
+      return CrystalSearchFieldShell(
+        focused: _searchFocusNode.hasFocus,
+        height: 42,
+        child: body,
+      );
+    }
+    return body;
   }
 
   Widget _buildCategoryRow(TextTheme textTheme, ColorScheme colorScheme,
@@ -807,21 +844,35 @@ class _LibraryPageState extends State<LibraryPage>
             4: '${library.allSongs.where((s) => favoriteIds.contains(s.id)).length}',
           };
         }(),
-        materialBuilder: () => TabBar(
-          controller: _tabController,
-          tabs: const [
-            Tab(text: '曲目'),
-            Tab(text: '专辑'),
-            Tab(text: '艺术家'),
-            Tab(text: '文件夹'),
-            Tab(text: '收藏'),
-          ],
-          isScrollable: true,
-          tabAlignment: centered ? TabAlignment.center : TabAlignment.start,
-          labelStyle: textTheme.titleSmall,
-          unselectedLabelStyle: textTheme.titleSmall,
-          dividerColor: Colors.transparent,
-        ),
+        materialBuilder: () {
+          final bool crystal = isCrystalUi(context);
+          final tabBar = TabBar(
+            controller: _tabController,
+            tabs: const [
+              Tab(text: '曲目'),
+              Tab(text: '专辑'),
+              Tab(text: '艺术家'),
+              Tab(text: '文件夹'),
+              Tab(text: '收藏'),
+            ],
+            isScrollable: true,
+            tabAlignment: centered ? TabAlignment.center : TabAlignment.start,
+            labelStyle: crystal
+                ? textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 1.0,
+                  )
+                : textTheme.titleSmall,
+            unselectedLabelStyle: crystal
+                ? textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w400,
+                    letterSpacing: 0.8,
+                  )
+                : textTheme.titleSmall,
+            dividerColor: Colors.transparent,
+          );
+          return crystal ? CrystalTabBarFrame(child: tabBar) : tabBar;
+        },
       );
 
   /// 横屏扫描入口放在分类行右侧；空库时留在标题栏，与竖屏 FAB 共用菜单和焦点保护。

@@ -17,6 +17,8 @@ import '../../core/utils/song_detail_nav.dart';
 import '../../providers/kugou_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../services/kugou_api/kugou_models.dart';
+import '../crystal_ui/crystal_discover_widgets.dart';
+import '../crystal_ui/crystal_ui_kit.dart';
 import '../discover/home_discover_refill.dart';
 import '../personal_fm/personal_fm_core.dart'
     show FmStation, PersonalFmWidgetActions, kFmStations;
@@ -226,7 +228,14 @@ class _CoverFlowPageState extends State<CoverFlowPage> {
       // 横屏沉浸模式：隐藏顶栏
       appBar: isLandscape
           ? null
-          : ScrollAwareAppBar(title: '封面流', opaque: true),
+          : ScrollAwareAppBar(
+              title: '封面流',
+              tabId: 'coverflow',
+              opaque: true,
+              titleTrailing: isCrystalUi(context)
+                  ? const CrystalDiscoverStatusPill()
+                  : null,
+            ),
       body: Stack(
         children: [
           Positioned.fill(

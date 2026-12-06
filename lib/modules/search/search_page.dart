@@ -16,8 +16,8 @@ import 'package:m3e_core/m3e_core.dart';
 
 import '../../data/models/album.dart';
 import '../../data/models/song.dart';
+import '../../data/repositories/settings_repository.dart';
 import '../../providers/kugou_provider.dart';
-import '../../core/layout/adaptive_content_grid.dart';
 import '../../core/remote/tv_card_focus.dart';
 import '../../core/remote/tv_scroll_region.dart';
 import '../../core/theme/app_dimens.dart';
@@ -38,6 +38,7 @@ import '../../widgets/scroll_aware_app_bar.dart';
 import '../../widgets/song_list_item.dart';
 import '../album/album_detail_page.dart';
 import '../artist/artist_detail_page.dart';
+import '../crystal_ui/crystal_ui_kit.dart';
 import '../playlist/playlist_page.dart';
 import '../player/secondary_mini_player.dart';
 import 'explore_sections.dart';
@@ -79,6 +80,11 @@ class _SearchPageState extends State<SearchPage>
 
   /// 搜索框焦点节点:「换个关键词」按钮用它把焦点和键盘交还给搜索框。
   final FocusNode _searchFocusNode = FocusNode();
+  bool _searchFocused = false;
+
+  /// 搜索结果双列显示开关（持久化，支持单列 / 双列一键切换）。
+  final SettingsRepository _settingsRepository = SettingsRepository();
+  bool _twoColumn = false;
 
   // 云盘搜索 tab 的本地状态
   // 云盘不走通用 /search 接口，进入云盘 tab 时按需懒加载一次用户云盘歌单，
@@ -96,7 +102,9 @@ class _SearchPageState extends State<SearchPage>
     // 页签数必须与 [kSearchTabs] 长度一致,否则 TabController 索引与 children 错位。
     _tabController = TabController(length: kSearchTabs.length, vsync: this);
     _tabController.addListener(_onTabChanged);
+    _searchFocusNode.addListener(_onSearchFocusChanged);
     _loadSearchHistory();
+    _loadTwoColumnPref();
     // 热搜榜单:进页后台拉一次;失败不自动重试(卡内有「重试」),
     // 状态隔离在 KugouProvider.hotSearch,不影响结果区 loading/error。
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -118,11 +126,34 @@ class _SearchPageState extends State<SearchPage>
   @override
   void dispose() {
     _suggestDebounce?.cancel();
+    _searchFocusNode.removeListener(_onSearchFocusChanged);
     _searchFocusNode.dispose();
     _tabController.removeListener(_onTabChanged);
     _searchController.dispose();
     _tabController.dispose();
     super.dispose();
+  }
+
+  void _onSearchFocusChanged() {
+    if (!mounted) return;
+    final focused = _searchFocusNode.hasFocus;
+    if (focused != _searchFocused) {
+      setState(() => _searchFocused = focused);
+    }
+  }
+
+  Future<void> _loadTwoColumnPref() async {
+    final twoCol = await _settingsRepository.getSearchTwoColumn();
+    if (!mounted) return;
+    if (twoCol != _twoColumn) {
+      setState(() => _twoColumn = twoCol);
+    }
+  }
+
+  void _toggleTwoColumn() {
+    final next = !_twoColumn;
+    setState(() => _twoColumn = next);
+    unawaited(_settingsRepository.setSearchTwoColumn(next));
   }
 
   void _onTabChanged() {
@@ -134,6 +165,7 @@ class _SearchPageState extends State<SearchPage>
     // 若等动画结束才恢复/搜索,它会先拿全局 searchResults(仍是旧类型数据)
     // 判空,闪一下「未找到相关结果」。结束通知时类型已相同,天然幂等跳过。
     _currentSearchType = newType;
+    if (mounted) setState(() {});
     // 云盘分支随「云盘」页签一并下线(2026-10-10):云盘是本地过滤,
     // 未加载过才触发懒加载。恢复页签时连同 TabBar/TabBarView 一起解开。
     // if (newType == 'cloud') {
@@ -279,13 +311,19 @@ class _SearchPageState extends State<SearchPage>
         !kugouProvider.hasSearchResultForType(_query, _currentSearchType);
     // 液态玻璃开启时：搜索框外套玻璃胶囊、类型切换行换成底部 Dock 同款样式。
     final bool glass = kLiquidGlassSupported && kLiquidGlassEnabled.value;
+    final bool crystal = themeProvider.crystalUiEnabled;
+    final bool showColumnToggle =
+        inResultState &&
+        (_currentSearchType == 'song' ||
+            _currentSearchType == 'lyric' ||
+            _currentSearchType == 'artist');
     return Scaffold(
       body: SecondaryMiniPlayerHost(
         child: NestedScrollView(
           headerSliverBuilder: (context, innerBoxIsScrolled) {
             // TabBar 恒构造（非玻璃分支直接用、玻璃分支供 extent 读数）。
             // 页签单停点包装保持原语义（tv: search-tab-$label）。
-            final tabBar = TabBar(
+            final rawTabBar = TabBar(
               controller: _tabController,
               dividerColor: Colors.transparent,
               tabs: [
@@ -297,6 +335,9 @@ class _SearchPageState extends State<SearchPage>
                   ),
               ],
             );
+            final Widget tabBar = crystal
+                ? CrystalTabBarFrame(child: rawTabBar)
+                : rawTabBar;
             return [
               SliverAppBar(
                 pinned: true,
@@ -306,7 +347,9 @@ class _SearchPageState extends State<SearchPage>
                 backgroundColor:
                     useBackgroundImage || glass
                     ? Colors.transparent
-                    : colorScheme.surface,
+                    : (crystal
+                          ? colorScheme.surface.withValues(alpha: 0.90)
+                          : colorScheme.surface),
                 surfaceTintColor: Colors.transparent,
                 // 全项目唯一漏了 scrolledUnderElevation 的顶栏：其它自定义
                 // 渐变顶栏（album/playlist/artist 详情）都关了它，只有这里
@@ -318,7 +361,21 @@ class _SearchPageState extends State<SearchPage>
                 // 玻璃模式换成正圆玻璃返回键（本页以路由形态存在时有返回键）；
                 // 关闭时回落 Material 自动 leading，与现状逐像素一致。
                 leading: glassBackLeading(context),
-                title: _buildSearchField(context, colorScheme),
+                title: _buildSearchField(
+                  context,
+                  colorScheme,
+                  crystal: crystal,
+                ),
+                actions: [
+                  if (showColumnToggle)
+                    Padding(
+                      padding: EdgeInsets.only(right: crystal ? 12 : 4),
+                      child: CrystalColumnToggleButton(
+                        twoColumn: _twoColumn,
+                        onToggle: _toggleTwoColumn,
+                      ),
+                    ),
+                ],
               ),
               if (inResultState)
                 SliverPersistentHeader(
@@ -376,9 +433,10 @@ class _SearchPageState extends State<SearchPage>
                         : tabBar,
                     extent: glass
                         ? prism.NavigationDock.heightOf(context) + 8
-                        : tabBar.preferredSize.height,
+                        : rawTabBar.preferredSize.height,
                     useBackgroundImage: useBackgroundImage,
                     glass: glass,
+                    crystal: crystal,
                   ),
                 ),
             ];
@@ -403,42 +461,54 @@ class _SearchPageState extends State<SearchPage>
     );
   }
 
-  /// 搜索框：玻璃模式下外套液态玻璃胶囊（输入行为、防抖、历史、
-  /// 中文输入菜单、清除键全部沿用原 M3 SearchBar 真身），关闭时逐像素沿用现状。
-  Widget _buildSearchField(BuildContext context, ColorScheme colorScheme) {
+  /// 搜索框：玻璃模式下外套液态玻璃胶囊；绯晶模式下使用香槟金细线切角壳；关闭时沿用原 M3 SearchBar。
+  Widget _buildSearchField(
+    BuildContext context,
+    ColorScheme colorScheme, {
+    bool crystal = false,
+  }) {
+    final bool glass = kLiquidGlassSupported && kLiquidGlassEnabled.value;
     final bar = SearchBar(
       controller: _searchController,
       focusNode: _searchFocusNode,
-      // M3 SearchBar:高 48、全圆角、surfaceContainerHighest 填充。
-      constraints: const BoxConstraints(
-        minHeight: 48,
-        maxHeight: 48,
+      // M3 SearchBar:高 48（绯晶切角壳内 44），透明背景交由外层壳层承载。
+      constraints: BoxConstraints(
+        minHeight: crystal && !glass ? 42 : 48,
+        maxHeight: crystal && !glass ? 42 : 48,
       ),
       elevation: const WidgetStatePropertyAll(0),
+      overlayColor: crystal
+          ? const WidgetStatePropertyAll(Colors.transparent)
+          : null,
       backgroundColor: WidgetStatePropertyAll(
-        // 玻璃模式下填充改透明：让外层 LiquidGlass 成为可视层；
-        // 输入框行高与圆角形状不变，键盘菜单等接线照走原 SearchBar。
-        kLiquidGlassSupported && kLiquidGlassEnabled.value
+        glass || crystal
             ? Colors.transparent
             : colorScheme.surfaceContainerHighest,
       ),
-      shape: const WidgetStatePropertyAll(StadiumBorder()),
+      shape: WidgetStatePropertyAll(
+        crystal && !glass
+            ? const BeveledRectangleBorder(
+                borderRadius: BorderRadius.all(Radius.circular(8)),
+              )
+            : const StadiumBorder(),
+      ),
       hintText: '搜索歌曲、歌手、专辑',
       hintStyle: WidgetStatePropertyAll(
         Theme.of(context).textTheme.bodyLarge?.copyWith(
+          fontSize: crystal ? 13.5 : null,
+          letterSpacing: crystal ? 0.5 : null,
           color: colorScheme.onSurfaceVariant,
         ),
       ),
       leading: Icon(
         Icons.search,
-        size: 20,
-        color: colorScheme.onSurfaceVariant,
+        size: crystal ? 18 : 20,
+        color: crystal && _searchFocused
+            ? colorScheme.primary
+            : colorScheme.onSurfaceVariant,
       ),
       trailing: [
         if (_searchController.text.isNotEmpty)
-          // 清除键刻意**不走玻璃**：它待在玻璃输入胶囊内部，再叠一枚玻璃圆
-          // 会在同一面板里二次折射、很抢戏；用普通小尺寸图标键（与关闭玻璃
-          // 态的 X 同款），只负责功能、不抢视觉。
           IconButton(
             icon: Icon(
               Icons.clear,
@@ -459,18 +529,26 @@ class _SearchPageState extends State<SearchPage>
       onChanged: _onSearchInputChanged,
       onSubmitted: _performSearch,
     );
-    if (!(kLiquidGlassSupported && kLiquidGlassEnabled.value)) return bar;
-    return prismThemed(
-      context,
-      prism.LiquidGlass(
-        style: glassPillStyleOf(context),
-        child: Padding(
-          // 胶囊比输入框大一圈：上下的留白给按压形变留空间。
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          child: bar,
+    if (glass) {
+      return prismThemed(
+        context,
+        prism.LiquidGlass(
+          style: glassPillStyleOf(context),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            child: bar,
+          ),
         ),
-      ),
-    );
+      );
+    }
+    if (crystal) {
+      return CrystalSearchFieldShell(
+        focused: _searchFocused,
+        height: 42,
+        child: bar,
+      );
+    }
+    return bar;
   }
 
   Widget _buildEmptyState() {
@@ -528,13 +606,19 @@ class _SearchPageState extends State<SearchPage>
                 TvCardFocus(
                   onSelect: () => _searchFromKeyword(history),
                   debugLabel: 'search-history-$history',
-                  child: GestureDetector(
-                    onLongPress: () => _removeSearchHistoryItem(history),
-                    child: ActionChip(
-                      label: Text(history),
-                      onPressed: () => _searchFromKeyword(history),
-                    ),
-                  ),
+                  child: isCrystalUi(context)
+                      ? CrystalTagChip(
+                          label: history,
+                          onTap: () => _searchFromKeyword(history),
+                          onLongPress: () => _removeSearchHistoryItem(history),
+                        )
+                      : GestureDetector(
+                          onLongPress: () => _removeSearchHistoryItem(history),
+                          child: ActionChip(
+                            label: Text(history),
+                            onPressed: () => _searchFromKeyword(history),
+                          ),
+                        ),
                 ),
             ],
           ),
@@ -701,31 +785,87 @@ class _SearchPageState extends State<SearchPage>
       child: Column(
         children: [
           Expanded(
-            child: ListView.builder(
-              // SongListItem 自带 10dp 内衬，这里补 6 凑成页面 16dp；
-              // 原来给 16 会变成 26（双重缩进），比其它页深一截。
-              // 玻璃模式 Dock 抬升后会压住最后几项，按 Dock 净空补齐底部。
-              padding: EdgeInsets.only(
-                left: 6,
-                right: 6,
-                top: AppSpacing.sm,
-                bottom: glassBottomContentInset(context, min: AppSpacing.sm),
-              ),
-              itemCount: results.length,
-              itemBuilder: (context, index) {
-                return SongListItem(
-                  song: results[index],
-                  showDuration: false,
-                  trailingActions: SongTrailingActions.detailAndMv,
-                  onTap: () {
-                    context.read<PlayerProvider>().playOnlinePlaylist(
-                      results,
-                      index,
-                    );
-                  },
-                );
-              },
-            ),
+            child: _twoColumn
+                ? ListView.builder(
+                    padding: EdgeInsets.only(
+                      left: AppSpacing.lg,
+                      right: AppSpacing.lg,
+                      top: AppSpacing.sm,
+                      bottom: glassBottomContentInset(
+                        context,
+                        min: AppSpacing.sm,
+                      ),
+                    ),
+                    itemCount: (results.length + 1) ~/ 2,
+                    itemBuilder: (context, rowIndex) {
+                      final int leftIdx = rowIndex * 2;
+                      final int rightIdx = leftIdx + 1;
+                      final bool crystal = isCrystalUi(context);
+                      Widget buildCell(int idx) {
+                        final item = SongListItem(
+                          song: results[idx],
+                          trackNumber: idx + 1,
+                          compact: true,
+                          showDivider: !crystal,
+                          showDuration: false,
+                          trailingActions: SongTrailingActions.detailAndMv,
+                          onTap: () {
+                            context.read<PlayerProvider>().playOnlinePlaylist(
+                              results,
+                              idx,
+                            );
+                          },
+                        );
+                        if (!crystal) return item;
+                        return CrystalBeveledCard(bevel: 6, child: item);
+                      }
+
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(child: buildCell(leftIdx)),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: rightIdx < results.length
+                                  ? buildCell(rightIdx)
+                                  : const SizedBox.shrink(),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  )
+                : ListView.builder(
+                    // SongListItem 自带 10dp 内衬，这里补 6 凑成页面 16dp；
+                    // 原来给 16 会变成 26（双重缩进），比其它页深一截。
+                    // 玻璃模式 Dock 抬升后会压住最后几项，按 Dock 净空补齐底部。
+                    padding: EdgeInsets.only(
+                      left: 6,
+                      right: 6,
+                      top: AppSpacing.sm,
+                      bottom: glassBottomContentInset(
+                        context,
+                        min: AppSpacing.sm,
+                      ),
+                    ),
+                    itemCount: results.length,
+                    itemBuilder: (context, index) {
+                      return SongListItem(
+                        song: results[index],
+                        trackNumber: index + 1,
+                        showDuration: false,
+                        trailingActions: SongTrailingActions.detailAndMv,
+                        onTap: () {
+                          context.read<PlayerProvider>().playOnlinePlaylist(
+                            results,
+                            index,
+                          );
+                        },
+                      );
+                    },
+                  ),
           ),
           if (kugouProvider.isLoading)
             const Padding(
@@ -733,7 +873,8 @@ class _SearchPageState extends State<SearchPage>
               child: M3ELoadingIndicator(constraints: BoxConstraints.tightFor(width: 24, height: 24)),
             ),
           // loadMore 失败(已有数据时的 error):底部给出可重试入口。
-          if (kugouProvider.error != null) _buildLoadMoreRetry('song'),        ],
+          if (kugouProvider.error != null) _buildLoadMoreRetry('song'),
+        ],
       ),
     );
   }
@@ -801,45 +942,119 @@ class _SearchPageState extends State<SearchPage>
       child: Column(
         children: [
           Expanded(
-            child: ListView.builder(
-              // SongListItem 自带 10dp 内衬，这里补 6 凑成页面 16dp；
-              // 原来给 16 会变成 26（双重缩进），比其它页深一截。
-              // 玻璃模式 Dock 抬升后会压住最后几项，按 Dock 净空补齐底部。
-              padding: EdgeInsets.only(
-                left: 6,
-                right: 6,
-                top: AppSpacing.sm,
-                bottom: glassBottomContentInset(context, min: AppSpacing.sm),
-              ),
-              itemCount: results.length,
-              itemBuilder: (context, index) {
-                final detail = results[index];
-                final snippet = detail.lyrics ?? '';
-                final song = detail.toSong();
-                final cs = Theme.of(context).colorScheme;
-                final tt = Theme.of(context).textTheme;
-                return SongListItem(
-                  song: song,
-                  showDuration: false,
-                  trailingActions: SongTrailingActions.detailAndMv,
-                  // 命中的歌词片段作副标题;命中与否都用 bodySmall + onSurfaceVariant,
-                  // 不再用 primary 强调(视觉纪律:列表副标题统一弱化)。
-                  subtitleOverride: Text(
-                    snippet.isNotEmpty ? snippet : song.artist,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+            child: _twoColumn
+                ? ListView.builder(
+                    padding: EdgeInsets.only(
+                      left: AppSpacing.lg,
+                      right: AppSpacing.lg,
+                      top: AppSpacing.sm,
+                      bottom: glassBottomContentInset(
+                        context,
+                        min: AppSpacing.sm,
+                      ),
+                    ),
+                    itemCount: (results.length + 1) ~/ 2,
+                    itemBuilder: (context, rowIndex) {
+                      final int leftIdx = rowIndex * 2;
+                      final int rightIdx = leftIdx + 1;
+                      final bool crystal = isCrystalUi(context);
+                      Widget buildCell(int idx) {
+                        final detail = results[idx];
+                        final snippet = detail.lyrics ?? '';
+                        final song = detail.toSong();
+                        final cs = Theme.of(context).colorScheme;
+                        final tt = Theme.of(context).textTheme;
+                        final item = SongListItem(
+                          song: song,
+                          trackNumber: idx + 1,
+                          compact: true,
+                          showDivider: !crystal,
+                          showDuration: false,
+                          trailingActions: SongTrailingActions.detailAndMv,
+                          subtitleOverride: Text(
+                            snippet.isNotEmpty ? snippet : song.artist,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: tt.bodySmall?.copyWith(
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
+                          onTap: () {
+                            final songs = results
+                                .map((e) => e.toSong())
+                                .toList();
+                            context.read<PlayerProvider>().playOnlinePlaylist(
+                              songs,
+                              idx,
+                            );
+                          },
+                        );
+                        if (!crystal) return item;
+                        return CrystalBeveledCard(bevel: 6, child: item);
+                      }
+
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(child: buildCell(leftIdx)),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: rightIdx < results.length
+                                  ? buildCell(rightIdx)
+                                  : const SizedBox.shrink(),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  )
+                : ListView.builder(
+                    // SongListItem 自带 10dp 内衬，这里补 6 凑成页面 16dp；
+                    // 原来给 16 会变成 26（双重缩进），比其它页深一截。
+                    // 玻璃模式 Dock 抬升后会压住最后几项，按 Dock 净空补齐底部。
+                    padding: EdgeInsets.only(
+                      left: 6,
+                      right: 6,
+                      top: AppSpacing.sm,
+                      bottom: glassBottomContentInset(
+                        context,
+                        min: AppSpacing.sm,
+                      ),
+                    ),
+                    itemCount: results.length,
+                    itemBuilder: (context, index) {
+                      final detail = results[index];
+                      final snippet = detail.lyrics ?? '';
+                      final song = detail.toSong();
+                      final cs = Theme.of(context).colorScheme;
+                      final tt = Theme.of(context).textTheme;
+                      return SongListItem(
+                        song: song,
+                        trackNumber: index + 1,
+                        showDuration: false,
+                        trailingActions: SongTrailingActions.detailAndMv,
+                        // 命中的歌词片段作副标题;命中与否都用 bodySmall + onSurfaceVariant,
+                        // 不再用 primary 强调(视觉纪律:列表副标题统一弱化)。
+                        subtitleOverride: Text(
+                          snippet.isNotEmpty ? snippet : song.artist,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: tt.bodySmall?.copyWith(
+                            color: cs.onSurfaceVariant,
+                          ),
+                        ),
+                        onTap: () {
+                          final songs = results.map((e) => e.toSong()).toList();
+                          context.read<PlayerProvider>().playOnlinePlaylist(
+                            songs,
+                            index,
+                          );
+                        },
+                      );
+                    },
                   ),
-                  onTap: () {
-                    final songs = results.map((e) => e.toSong()).toList();
-                    context.read<PlayerProvider>().playOnlinePlaylist(
-                      songs,
-                      index,
-                    );
-                  },
-                );
-              },
-            ),
           ),
           if (kugouProvider.isLoading)
             const Padding(
@@ -991,6 +1206,93 @@ class _SearchPageState extends State<SearchPage>
       return _buildNoResult();
     }
 
+    final bool crystal = isCrystalUi(context);
+    final cs = Theme.of(context).colorScheme;
+    Widget buildArtistCell(int index, {required bool compact}) {
+      final artist = results[index];
+      void openArtist() {
+        AdaptiveNav.openDetail(
+          context,
+          (_) => ArtistDetailPage(
+            artistId: artist.id,
+            artistName: artist.name,
+            avatarUrl: artist.avatarUrl,
+          ),
+        );
+      }
+
+      if (crystal) {
+        final avatar = CrystalAvatarFrame(
+          child: _ArtistAvatar(
+            artistId: artist.id,
+            avatarUrl: artist.avatarUrl,
+            size: compact ? 42 : 44,
+          ),
+        );
+        final row = Row(
+          children: [
+            avatar,
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                artist.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: cs.onSurface,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w500,
+                  letterSpacing: 0.3,
+                ),
+              ),
+            ),
+            Icon(
+              Icons.chevron_right_rounded,
+              size: 16,
+              color: cs.onSurfaceVariant.withValues(alpha: 0.55),
+            ),
+          ],
+        );
+        if (compact) {
+          return CrystalBeveledCard(
+            onTap: openArtist,
+            bevel: 7,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+            child: row,
+          );
+        }
+        return InkWell(
+          onTap: openArtist,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 9),
+            decoration: BoxDecoration(
+              border: Border(
+                bottom: BorderSide(
+                  color: cs.outlineVariant.withValues(alpha: 0.42),
+                  width: 0.6,
+                ),
+              ),
+            ),
+            child: row,
+          ),
+        );
+      }
+
+      return ListTile(
+        leading: _ArtistAvatar(
+          artistId: artist.id,
+          avatarUrl: artist.avatarUrl,
+          size: compact ? 44 : 48,
+        ),
+        title: Text(
+          artist.name,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        onTap: openArtist,
+      );
+    }
+
     return NotificationListener<ScrollNotification>(
       onNotification: (notification) {
         if (notification is ScrollEndNotification &&
@@ -1003,47 +1305,54 @@ class _SearchPageState extends State<SearchPage>
       child: Column(
         children: [
           Expanded(
-            // 歌手是卡片型结果:手机竖屏(<600)单列,变宽后铺成多列横向卡片(计划 ⑥)。
-            child: AdaptiveContentGrid(
-              padding: EdgeInsets.only(
-                left: AppSpacing.lg,
-                right: AppSpacing.lg,
-                top: AppSpacing.sm,
-                // 玻璃模式 Dock 抬升，底部按净空补齐。
-                bottom: glassBottomContentInset(context, min: AppSpacing.sm),
-              ),
-              targetExtent: 380,
-              childAspectRatio: 3.5,
-              spacing: AppSpacing.sm,
-              minColumns: 2,
-              maxColumns: 3,
-              itemCount: results.length,
-              itemBuilder: (context, index) {
-                final artist = results[index];
-                return ListTile(
-                  leading: _ArtistAvatar(
-                    artistId: artist.id,
-                    avatarUrl: artist.avatarUrl,
-                    size: 48,
-                  ),
-                  title: Text(
-                    artist.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  onTap: () {
-                    AdaptiveNav.openDetail(
-                      context,
-                      (_) => ArtistDetailPage(
-                        artistId: artist.id,
-                        artistName: artist.name,
-                        avatarUrl: artist.avatarUrl,
+            child: _twoColumn
+                ? ListView.builder(
+                    padding: EdgeInsets.only(
+                      left: AppSpacing.lg,
+                      right: AppSpacing.lg,
+                      top: AppSpacing.sm,
+                      bottom: glassBottomContentInset(
+                        context,
+                        min: AppSpacing.sm,
                       ),
-                    );
-                  },
-                );
-              },
-            ),
+                    ),
+                    itemCount: (results.length + 1) ~/ 2,
+                    itemBuilder: (context, rowIndex) {
+                      final int leftIdx = rowIndex * 2;
+                      final int rightIdx = leftIdx + 1;
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: buildArtistCell(leftIdx, compact: true),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: rightIdx < results.length
+                                  ? buildArtistCell(rightIdx, compact: true)
+                                  : const SizedBox.shrink(),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  )
+                : ListView.builder(
+                    padding: EdgeInsets.only(
+                      left: AppSpacing.lg,
+                      right: AppSpacing.lg,
+                      top: AppSpacing.sm,
+                      bottom: glassBottomContentInset(
+                        context,
+                        min: AppSpacing.sm,
+                      ),
+                    ),
+                    itemCount: results.length,
+                    itemBuilder: (context, index) =>
+                        buildArtistCell(index, compact: false),
+                  ),
           ),
           if (kugouProvider.isLoading)
             const Padding(
@@ -1427,57 +1736,74 @@ class _SearchAlbumCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final bool crystal = isCrystalUi(context);
 
-    final card = ClipRRect(
-      borderRadius: AppRadius.mdAll,
-      clipBehavior: Clip.antiAlias,
-      child: Material(
-        color: colorScheme.surfaceContainerLow,
-        child: InkWell(
-          onTap: onTap,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: _coverImage(colorScheme),
+    final Widget info = Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.sm,
+        AppSpacing.sm,
+        AppSpacing.sm,
+        AppSpacing.xs,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.titleSmall?.copyWith(
+              fontSize: crystal ? 13 : null,
+              letterSpacing: crystal ? 0.3 : null,
+              color: colorScheme.onSurface,
+            ),
+          ),
+          if (artist.isNotEmpty) ...[
+            const Gap(AppSpacing.xxs),
+            Text(
+              artist,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                letterSpacing: crystal ? 0.25 : null,
+                color: colorScheme.onSurfaceVariant,
               ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.sm,
-                  AppSpacing.sm,
-                  AppSpacing.sm,
-                  AppSpacing.xs,
-                ),
+            ),
+          ],
+        ],
+      ),
+    );
+
+    final Widget card = crystal
+        ? CrystalBeveledCard(
+            onTap: onTap,
+            bevel: 8,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: _coverImage(colorScheme, crystal: true)),
+                const CrystalHairlineDivider(alpha: 0.34),
+                info,
+              ],
+            ),
+          )
+        : ClipRRect(
+            borderRadius: AppRadius.mdAll,
+            clipBehavior: Clip.antiAlias,
+            child: Material(
+              color: colorScheme.surfaceContainerLow,
+              child: InkWell(
+                onTap: onTap,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                        color: colorScheme.onSurface,
-                      ),
-                    ),
-                    if (artist.isNotEmpty) ...[
-                      const Gap(AppSpacing.xxs),
-                      Text(
-                        artist,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                          color: colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
+                    Expanded(child: _coverImage(colorScheme)),
+                    info,
                   ],
                 ),
               ),
-            ],
-          ),
-        ),
-      ),
-    );
+            ),
+          );
 
     // tv: 专辑/歌单卡片单停点（OK = 原 onTap）。
     return TvCardFocus(
@@ -1487,7 +1813,7 @@ class _SearchAlbumCard extends StatelessWidget {
     );
   }
 
-  Widget _coverImage(ColorScheme colorScheme) {
+  Widget _coverImage(ColorScheme colorScheme, {bool crystal = false}) {
     final Widget image = artworkUri != null
         ? CachedNetworkImage(
             imageUrl: artworkUri!,
@@ -1504,7 +1830,9 @@ class _SearchAlbumCard extends StatelessWidget {
     // 仅上两角。hero 圆角与之对齐，飞行起点才与静止封面逐像素重合。
     return PlaylistCoverHero(
       tag: heroTag!,
-      radius: const BorderRadius.vertical(top: Radius.circular(AppRadius.md)),
+      radius: crystal
+          ? BorderRadius.zero
+          : const BorderRadius.vertical(top: Radius.circular(AppRadius.md)),
       child: image,
     );
   }
@@ -1531,11 +1859,14 @@ class _TabBarDelegate extends SliverPersistentHeaderDelegate {
   /// （与底部 Dock 同款透过效果；旧版此处垫的不透明 surface 是遮挡来源）。
   final bool glass;
 
+  final bool crystal;
+
   _TabBarDelegate({
     required this.child,
     required this.extent,
     required this.useBackgroundImage,
     required this.glass,
+    this.crystal = false,
   });
 
   @override
@@ -1549,7 +1880,8 @@ class _TabBarDelegate extends SliverPersistentHeaderDelegate {
     return child != oldDelegate.child ||
         extent != oldDelegate.extent ||
         useBackgroundImage != oldDelegate.useBackgroundImage ||
-        glass != oldDelegate.glass;
+        glass != oldDelegate.glass ||
+        crystal != oldDelegate.crystal;
   }
 
   @override
@@ -1558,8 +1890,8 @@ class _TabBarDelegate extends SliverPersistentHeaderDelegate {
     double shrinkOffset,
     bool overlapsContent,
   ) {
-    // 玻璃：不垫任何底色，内容逐帧透出（与壁纸分支同处理）。
-    if (glass) return child;
+    // 玻璃 / 绯晶自带微透框架：不再重复垫不透明色块
+    if (glass || crystal) return child;
     final colorScheme = Theme.of(context).colorScheme;
     if (!useBackgroundImage) {
       return Container(color: colorScheme.surface, child: child);

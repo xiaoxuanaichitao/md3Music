@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import '../../core/theme/app_dimens.dart';
 import '../../providers/theme_provider.dart';
 import '../../widgets/ink/long_press_ripple.dart';
+import '../crystal_ui/crystal_ui_kit.dart';
 
 /// LaunchPad 网格卡片：图标 + 名称。
 ///
@@ -85,6 +86,7 @@ class LaunchPadCard extends StatelessWidget {
     // 窄屏一格很窄时收敛到 1.0，避免图标溢出格子压到邻居。
     final tp = context.watch<ThemeProvider>();
     final wallpaper = tp.useBackgroundImage;
+    final crystal = tp.crystalUiEnabled;
     // 关自定义壁纸 → 「大色块」样式：整卡 surfaceContainerLow 实色块、
     // 图标 36 基准 + primary 着色；开壁纸 → 透明浮图标（壁纸透出）。
     final blockMode = !wallpaper;
@@ -129,22 +131,31 @@ class LaunchPadCard extends StatelessWidget {
           ),
         );
 
+        final bool crystalBlock = crystal && blockMode;
+        const crystalShape = BeveledRectangleBorder(
+          borderRadius: BorderRadius.all(Radius.circular(10)),
+        );
+        final Color gold = crystalGoldColor(context);
+
         return Material(
-          // 大色块模式：整卡实色；壁纸模式：透明（图标浮在壁纸上）。
-          // 透明 Material 同样承载 ink，水波纹照常可见。
-          color: blockMode ? cs.surfaceContainerLow : Colors.transparent,
-          // 圆角 + 裁剪让 ink 被卡片轮廓收住，不溢出到邻格。
-          borderRadius: AppRadius.lgAll,
+          // 绯晶模式：微透雪花石膏/曜石切角卡 + 香槟金细线；经典大色块：实色圆角卡；壁纸：透明。
+          color: crystalBlock
+              ? crystalCardSurface(context, emphasized: !hidden)
+              : (blockMode ? cs.surfaceContainerLow : Colors.transparent),
+          surfaceTintColor: Colors.transparent,
+          shape: crystalBlock
+              ? crystalShape.copyWith(
+                  side: BorderSide(
+                    color: hidden
+                        ? gold.withValues(alpha: 0.34)
+                        : cs.primary.withValues(alpha: 0.42),
+                    width: hidden ? 0.8 : 0.9,
+                  ),
+                )
+              : null,
+          borderRadius: crystalBlock ? null : AppRadius.lgAll,
           clipBehavior: Clip.antiAlias,
           child: Listener(
-            // 只监听抬手 / 取消：长按识别后 InkWell 不再上报 cancel（它没有
-            // `onLongPressCancel`），而 `onTapCancel` 又会在长按识别那一刻
-            // 触发（tap 判负），用它当"松手"会把父级定时器提前杀掉。
-            // 默认 behavior（deferToChild）不改变命中测试，InkWell 照常收事件。
-            //
-            // 同时维护 [kLaunchPadCardPressed]：长按识别时 ink 宿主会调
-            // `splash.cancel()`（tap 判负），波纹靠这个「手指是否还按着」的
-            // 标志区分「长按识别（继续扩散）」与「真的松手（收回）」。
             onPointerDown: (_) => kLaunchPadCardPressed.value = true,
             onPointerUp: (_) {
               kLaunchPadCardPressed.value = false;
@@ -158,71 +169,89 @@ class LaunchPadCard extends StatelessWidget {
               onTap: onTap,
               onLongPress: onLongPressStart,
               onLongPressUp: onLongPressEnd,
-              borderRadius: AppRadius.lgAll,
-              // 长按进度波纹：扩散节奏 = 长按总时长，铺满即动作落地。
-              // 不传则回落主题的 InkSparkle（225ms 内就扩散完），
-              // 长按过程中看不到任何进度。
+              customBorder: crystalBlock ? crystalShape : null,
+              borderRadius: crystalBlock ? null : AppRadius.lgAll,
               splashFactory: const LongPressRippleFactory(),
-              // 关掉 InkWell 自带的触感反馈：长按识别时它会调
-              // `Feedback.forLongPress`，Android 上即一次
-              // `HapticFeedback.vibrate()`（flutter widgets/feedback.dart）。
-              // 本卡片的「进度 → 结果」反馈已由波纹与动作本身承担，
-              // 长按识别点再来一次系统震动只会打断观感。
               enableFeedback: false,
-              child: Padding(
-                padding: EdgeInsets.all(AppSpacing.sm * sBlock),
-                // 大色块模式：Column 把「图标 + 标签」视作整体居中——图标在上、
-                // 标签在下、整组视觉重心居中。壁纸模式：Stack 叠放——图标在整格
-                // 正中心、标签沉底不占布局高度（浮层观感）。
-                child: blockMode
-                    ? Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          iconWidget,
-                          Gap(AppSpacing.sm * sBlock),
-                          Padding(
-                            padding:
-                                const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
-                            child: Text(
-                              label,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              textAlign: TextAlign.center,
-                              style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                                    fontWeight: FontWeight.w600,
-                                    color: hidden
-                                        ? cs.onSurfaceVariant
-                                        : cs.onSurface,
-                                  ),
-                            ),
-                          ),
-                        ],
-                      )
-                    : Stack(
-                        alignment: Alignment.center,
-                        children: [
-                          iconWidget,
-                          // 标签沉底：图标不为其让位，格心即图标心。
-                          Positioned(
-                            left: AppSpacing.xs,
-                            right: AppSpacing.xs,
-                            bottom: 0,
-                            child: Text(
-                              label,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              textAlign: TextAlign.center,
-                              style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                                    fontWeight: FontWeight.w600,
-                                    color: hidden
-                                        ? cs.onSurfaceVariant
-                                        : cs.onSurface,
-                                  ),
-                            ),
-                          ),
-                        ],
+              child: Stack(
+                children: [
+                  if (crystalBlock && !hidden)
+                    Positioned(
+                      top: 9,
+                      right: 9,
+                      child: CrystalDiamond(
+                        size: 5,
+                        color: cs.primary.withValues(alpha: 0.72),
                       ),
-              ), // Padding
+                    ),
+                  Positioned.fill(
+                    child: Padding(
+                      padding: EdgeInsets.all(AppSpacing.sm * sBlock),
+                      child: blockMode
+                          ? Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                iconWidget,
+                                Gap(AppSpacing.sm * sBlock),
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: AppSpacing.xs,
+                                  ),
+                                  child: Text(
+                                    label,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    textAlign: TextAlign.center,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .titleSmall
+                                        ?.copyWith(
+                                          fontWeight: crystal
+                                              ? FontWeight.w500
+                                              : FontWeight.w600,
+                                          letterSpacing: crystal ? 0.6 : null,
+                                          color: hidden
+                                              ? cs.onSurfaceVariant
+                                              : cs.onSurface,
+                                        ),
+                                  ),
+                                ),
+                              ],
+                            )
+                          : Stack(
+                              alignment: Alignment.center,
+                              children: [
+                                iconWidget,
+                                // 标签沉底：图标不为其让位，格心即图标心。
+                                Positioned(
+                                  left: AppSpacing.xs,
+                                  right: AppSpacing.xs,
+                                  bottom: 0,
+                                  child: Text(
+                                    label,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    textAlign: TextAlign.center,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .titleSmall
+                                        ?.copyWith(
+                                          fontWeight: crystal
+                                              ? FontWeight.w500
+                                              : FontWeight.w600,
+                                          letterSpacing: crystal ? 0.6 : null,
+                                          color: hidden
+                                              ? cs.onSurfaceVariant
+                                              : cs.onSurface,
+                                        ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                    ),
+                  ),
+                ],
+              ),
             ), // InkWell
           ), // Listener
         ); // Material

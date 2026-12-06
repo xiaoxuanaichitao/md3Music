@@ -28,6 +28,7 @@ import '../../widgets/playlist_comments_view.dart';
 import '../../widgets/playlist_cover_hero.dart';
 import '../../widgets/scroll_aware_app_bar.dart';
 import '../../widgets/song_list_item.dart';
+import '../crystal_ui/crystal_ui_kit.dart';
 import '../player/secondary_mini_player.dart';
 
 class AlbumDetailPage extends StatefulWidget {
@@ -615,6 +616,74 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                                   // 折叠到阈值以下时淡出，实现平滑过渡。
                                   final textOpacity = ((availH - 100) / 22).clamp(0.0, 1.0,
                                 );
+                                  final bool crystal = isCrystalUi(context);
+                                  final Color gold = crystalGoldColor(context);
+                                  final Widget albumCoverHero = PlaylistCoverHero(
+                                    tag: albumCoverHeroTag(widget.album.id),
+                                    radius: crystal
+                                        ? BorderRadius.zero
+                                        : AppRadius.mdAll,
+                                    destReady: _headerCoverReady,
+                                    child: displayAlbum.artworkUri != null
+                                        ? CachedNetworkImage(
+                                            imageUrl: displayAlbum.artworkUri!,
+                                            memCacheWidth: 420,
+                                            memCacheHeight: 420,
+                                            fadeOutDuration: Duration.zero,
+                                            fadeInDuration: Duration.zero,
+                                            imageBuilder: (context, provider) {
+                                              if (!_headerCoverReady.value) {
+                                                WidgetsBinding.instance
+                                                    .addPostFrameCallback((_) {
+                                                      if (mounted) {
+                                                        _headerCoverReady
+                                                                .value =
+                                                            true;
+                                                      }
+                                                    });
+                                              }
+                                              return Image(
+                                                image: ResizeImage(
+                                                  provider,
+                                                  width: 420,
+                                                  height: 420,
+                                                ),
+                                                fit: BoxFit.cover,
+                                              );
+                                            },
+                                            fit: BoxFit.cover,
+                                            placeholder: (_, _) => Container(
+                                              color: colorScheme
+                                                  .surfaceContainerHighest,
+                                              child: Icon(
+                                                Icons.album,
+                                                size: 48,
+                                                color: colorScheme
+                                                    .onSurfaceVariant,
+                                              ),
+                                            ),
+                                            errorWidget: (_, _, _) => Container(
+                                              color: colorScheme
+                                                  .surfaceContainerHighest,
+                                              child: Icon(
+                                                Icons.album,
+                                                size: 48,
+                                                color: colorScheme
+                                                    .onSurfaceVariant,
+                                              ),
+                                            ),
+                                          )
+                                        : Container(
+                                            color: colorScheme
+                                                .surfaceContainerHighest,
+                                            child: Icon(
+                                              Icons.album,
+                                              size: 48,
+                                              color:
+                                                  colorScheme.onSurfaceVariant,
+                                            ),
+                                          ),
+                                  );
                                   return Stack(
                                     fit: StackFit.expand,
                                     children: [
@@ -624,135 +693,169 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                                             begin: Alignment.topCenter,
                                             end: Alignment.bottomCenter,
                                             colors: [
-                                              // 开启壁纸时主题色渐变半透明叠加在壁纸上，
-                                              // 渐变可见且壁纸透出；未开启时实色渐变
-                                              useBackgroundImage
+                                              crystal
                                                   ? colorScheme.primaryContainer
-                                                      .withValues(alpha: 0.35)
-                                                  : colorScheme.primaryContainer,
-                                              // 底部渐变到透明：启用全局背景图（页面背景透明）时，
-                                              // 若此处仍是实色 surface 会与下方背景图形成接缝穿帮。
-                                              colorScheme.surface.withValues(alpha: 0,
-                                            ),
+                                                      .withValues(
+                                                        alpha:
+                                                            useBackgroundImage
+                                                            ? 0.24
+                                                            : 0.42,
+                                                      )
+                                                  : (useBackgroundImage
+                                                        ? colorScheme
+                                                            .primaryContainer
+                                                            .withValues(
+                                                              alpha: 0.35,
+                                                            )
+                                                        : colorScheme
+                                                            .primaryContainer),
+                                              colorScheme.surface.withValues(
+                                                alpha: 0,
+                                              ),
                                             ],
                                           ),
+                                          border: crystal
+                                              ? Border(
+                                                  bottom: BorderSide(
+                                                    color: gold.withValues(
+                                                      alpha: 0.28,
+                                                    ),
+                                                    width: 0.7,
+                                                  ),
+                                                )
+                                              : null,
                                         ),
                                         child: SafeArea(
                                           child: Padding(
-                                            padding: const EdgeInsets.fromLTRB(AppSpacing.xl, AppSpacing.xxxl, AppSpacing.xl, AppSpacing.lg,
-                                          ),
+                                            padding: const EdgeInsets.fromLTRB(
+                                              AppSpacing.xl,
+                                              AppSpacing.xxxl,
+                                              AppSpacing.xl,
+                                              AppSpacing.lg,
+                                            ),
                                             child: Row(
-                                              crossAxisAlignment: CrossAxisAlignment.end,
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.end,
                                               children: [
-                                                SizedBox(
-                                                  width: coverSize,
-                                                  height: coverSize,
-                                                  child: PlaylistCoverHero(
-                                                    // tag 一律取 widget.album.id：与来源卡片
-                                                    // （搜索专辑 tab / 新碟上架）同一个 Album 对象，
-                                                    // 天然对齐。不能用 displayAlbum.id（_albumDetail
-                                                    // 到位后会换一份 toAlbum()），也不能用
-                                                    // globalCollectionId（已被歌单命名空间占用）。
-                                                    tag: albumCoverHeroTag(
-                                                      widget.album.id,
-                                                    ),
-                                                    radius: AppRadius.mdAll,
-                                                    destReady: _headerCoverReady,
-                                                    child: displayAlbum.artworkUri !=
-                                                            null
-                                                        ? CachedNetworkImage(
-                                                            imageUrl: displayAlbum.artworkUri!,
-                                                            memCacheWidth: 420,
-                                                            memCacheHeight: 420,
-                                                            // 兜底占位淡出默认 1s、图片淡入默认
-                                                            // 500ms。共享元素过渡本身就是动画，
-                                                            // 两端都不要再做渐变，否则落位时暗一下。
-                                                            fadeOutDuration: Duration.zero,
-                                                            fadeInDuration: Duration.zero,
-                                                            // 真实封面的就绪信号：imageBuilder 只在
-                                                            // 图片加载完成后被调用，此时占位图已经不
-                                                            // 会再出现。
-                                                            imageBuilder: (context, provider) {
-                                                              if (!_headerCoverReady.value) {
-                                                                WidgetsBinding.instance
-                                                                    .addPostFrameCallback((_) {
-                                                                      if (mounted) {
-                                                                        _headerCoverReady.value = true;
-                                                                      }
-                                                                    });
-                                                              }
-                                                              // 与 CachedNetworkImage 内部同键
-                                                              // （memCache 会包一层 ResizeImage），
-                                                              // 不会多解码一份。
-                                                              return Image(
-                                                                image: ResizeImage(
-                                                                  provider,
-                                                                  width: 420,
-                                                                  height: 420,
-                                                                ),
-                                                                fit: BoxFit.cover,
-                                                              );
-                                                            },
-                                                            fit: BoxFit.cover,
-                                                            placeholder: (_, _) => Container(
-                                                              color: colorScheme.surfaceContainerHighest,
-                                                              child: Icon(Icons.album, size: 48, color: colorScheme.onSurfaceVariant,
-                                                            ),
-                                                            ),
-                                                            errorWidget: (_, _, _) => Container(
-                                                              color: colorScheme.surfaceContainerHighest,
-                                                              child: Icon(Icons.album, size: 48, color: colorScheme.onSurfaceVariant,
-                                                            ),
-                                                            ),
-                                                          )
-                                                        : Container(
-                                                            color: colorScheme.surfaceContainerHighest,
-                                                            child: Icon(Icons.album, size: 48, color: colorScheme.onSurfaceVariant,
-                                                          ),
-                                                          ),
-                                                  ),
-                                                ),
+                                                crystal && coverSize > 8
+                                                    ? CrystalArtworkFrame(
+                                                        size: (coverSize - 3.0)
+                                                            .clamp(0.0, 140.0),
+                                                        bevel: 9,
+                                                        padding: 1.5,
+                                                        child: albumCoverHero,
+                                                      )
+                                                    : SizedBox(
+                                                        width: coverSize,
+                                                        height: coverSize,
+                                                        child: albumCoverHero,
+                                                      ),
                                                 const Gap(AppSpacing.xl),
                                                 Expanded(
-                                                  // 文字区可视高度随 availH 收缩：超出部分由
-                                                  // ClipRect 裁掉并配合淡出，折叠过程中不触发
-                                                  // RenderFlex overflow（黄条）。
                                                   child: SizedBox(
                                                     height: availH,
                                                     child: Align(
-                                                      alignment: Alignment.bottomLeft,
+                                                      alignment:
+                                                          Alignment.bottomLeft,
                                                       child: ClipRect(
                                                         child: Opacity(
                                                           opacity: textOpacity,
                                                           child: Column(
-                                                            crossAxisAlignment: CrossAxisAlignment.start,
-                                                            mainAxisSize: MainAxisSize.min,
+                                                            crossAxisAlignment:
+                                                                CrossAxisAlignment
+                                                                    .start,
+                                                            mainAxisSize:
+                                                                MainAxisSize
+                                                                    .min,
                                                             children: [
-                                                              Text(
-                                                                displayAlbum.name,
-                                                                maxLines: 2,
-                                                                overflow: TextOverflow.ellipsis,
-                                                                style: textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold,
-                                                                  ),
-                                                              ),
-                                                              if (displayAlbum.artist.isNotEmpty) ...[
-                                                                const Gap(AppSpacing.xs,
-                                                              ),
-                                                                Text(
-                                                                  displayAlbum.artist,
-                                                                  style: textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant,
+                                                              if (crystal) ...[
+                                                                Row(
+                                                                  mainAxisSize:
+                                                                      MainAxisSize
+                                                                          .min,
+                                                                  children: [
+                                                                    CrystalDiamond(
+                                                                      size: 5,
+                                                                      color: colorScheme
+                                                                          .primary,
                                                                     ),
+                                                                    const SizedBox(
+                                                                      width: 7,
+                                                                    ),
+                                                                    Text(
+                                                                      'ALBUM // EDITION',
+                                                                      style: TextStyle(
+                                                                        color: colorScheme
+                                                                            .primary,
+                                                                        fontSize:
+                                                                            10,
+                                                                        fontWeight:
+                                                                            FontWeight
+                                                                                .w600,
+                                                                        letterSpacing:
+                                                                            1.5,
+                                                                      ),
+                                                                    ),
+                                                                  ],
+                                                                ),
+                                                                const SizedBox(
+                                                                  height: 6,
                                                                 ),
                                                               ],
-                                                              const Gap(AppSpacing.xs,
-                                                            ),
                                                               Text(
-                                                                // 页头现在首帧即渲染，歌曲却要等接口：
-                                                                // 加载期取传入 album 自带的曲数，否则会先
-                                                                // 闪一帧「0 首歌曲」。
+                                                                displayAlbum
+                                                                    .name,
+                                                                maxLines: 2,
+                                                                overflow:
+                                                                    TextOverflow
+                                                                        .ellipsis,
+                                                                style: textTheme
+                                                                    .headlineSmall
+                                                                    ?.copyWith(
+                                                                      fontWeight: crystal
+                                                                          ? FontWeight
+                                                                                .w500
+                                                                          : FontWeight
+                                                                                .bold,
+                                                                      letterSpacing: crystal
+                                                                          ? 1.0
+                                                                          : null,
+                                                                    ),
+                                                              ),
+                                                              if (displayAlbum
+                                                                  .artist
+                                                                  .isNotEmpty) ...[
+                                                                const Gap(
+                                                                  AppSpacing.xs,
+                                                                ),
+                                                                Text(
+                                                                  displayAlbum
+                                                                      .artist,
+                                                                  style: textTheme
+                                                                      .bodyMedium
+                                                                      ?.copyWith(
+                                                                        letterSpacing: crystal
+                                                                            ? 0.4
+                                                                            : null,
+                                                                        color: colorScheme
+                                                                            .onSurfaceVariant,
+                                                                      ),
+                                                                ),
+                                                              ],
+                                                              const Gap(
+                                                                AppSpacing.xs,
+                                                              ),
+                                                              Text(
                                                                 '${_songs.isNotEmpty ? _songs.length : displayAlbum.songCount} 首歌曲',
-                                                                style: textTheme.labelMedium?.copyWith(color: colorScheme.onSurfaceVariant,
-                                                                  ),
+                                                                style: textTheme
+                                                                    .labelMedium
+                                                                    ?.copyWith(
+                                                                      letterSpacing: crystal
+                                                                          ? 0.5
+                                                                          : null,
+                                                                      color: colorScheme
+                                                                          .onSurfaceVariant,
+                                                                    ),
                                                               ),
                                                             ],
                                                           ),
@@ -1018,6 +1121,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                                       : Colors.transparent,
                                   child: SongListItem(
                                     song: song,
+                                    trackNumber: index + 1,
                                     onTap: () {
                                       context.read<PlayerProvider>().playOnlinePlaylist(_displaySongs, index);
                                     },

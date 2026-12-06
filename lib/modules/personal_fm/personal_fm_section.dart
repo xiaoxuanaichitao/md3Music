@@ -12,6 +12,7 @@ import '../../providers/favorites_provider.dart';
 import '../../providers/kugou_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../services/kugou_api/kugou_models.dart';
+import '../crystal_ui/crystal_ui_kit.dart';
 import '_fm_refill.dart';
 import 'personal_fm_core.dart';
 
@@ -372,62 +373,77 @@ class _PersonalFmSectionState extends State<PersonalFmSection> {
   }
 
   Widget _buildLoginPrompt(ColorScheme cs, TextTheme textTheme) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Material(
-        color: _containerColor(cs),
-        borderRadius: BorderRadius.circular(_kCardRadius),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: () => Navigator.of(
-            context,
-            rootNavigator: true,
-          ).push(MaterialPageRoute(builder: (_) => const LoginPage())),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
-            child: Row(
-              children: [
-                Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
+    final bool crystal = isCrystalUi(context);
+    final Widget inner = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: crystal
+                ? ShapeDecoration(
+                    color: cs.primaryContainer.withValues(alpha: 0.45),
+                    shape: BeveledRectangleBorder(
+                      borderRadius: const BorderRadius.all(Radius.circular(8)),
+                      side: BorderSide(
+                        color: crystalGoldColor(context).withValues(alpha: 0.5),
+                        width: 0.8,
+                      ),
+                    ),
+                  )
+                : BoxDecoration(
                     borderRadius: BorderRadius.circular(14),
                     color: cs.primaryContainer,
                   ),
-                  child: Icon(
-                    Icons.radio,
-                    size: 22,
-                    color: cs.onPrimaryContainer,
+            child: Icon(
+              Icons.radio,
+              size: 22,
+              color: crystal ? cs.primary : cs.onPrimaryContainer,
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '登录后开启你的专属电台',
+                  style: textTheme.titleSmall?.copyWith(
+                    fontWeight: crystal ? FontWeight.w500 : FontWeight.w600,
+                    letterSpacing: crystal ? 0.5 : null,
+                    color: cs.onSurface,
                   ),
                 ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '登录后开启你的专属电台',
-                        style: textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w600,
-                          color: cs.onSurface,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '按你的口味不断续播',
-                        style: textTheme.bodySmall?.copyWith(
-                          color: cs.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
+                const SizedBox(height: 2),
+                Text(
+                  '按你的口味不断续播',
+                  style: textTheme.bodySmall?.copyWith(
+                    color: cs.onSurfaceVariant,
                   ),
                 ),
-                Icon(Icons.chevron_right, color: cs.onSurfaceVariant),
               ],
             ),
           ),
-        ),
+          Icon(Icons.chevron_right, color: cs.onSurfaceVariant),
+        ],
       ),
+    );
+    void openLogin() => Navigator.of(
+      context,
+      rootNavigator: true,
+    ).push(MaterialPageRoute(builder: (_) => const LoginPage()));
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: crystal
+          ? CrystalBeveledCard(onTap: openLogin, bevel: 10, child: inner)
+          : Material(
+              color: _containerColor(cs),
+              borderRadius: BorderRadius.circular(_kCardRadius),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(onTap: openLogin, child: inner),
+            ),
     );
   }
 
@@ -441,6 +457,42 @@ class _PersonalFmSectionState extends State<PersonalFmSection> {
     List<KugouSongDetail> nextTracks,
     bool isPlaying,
   ) {
+    final bool crystal = isCrystalUi(context);
+    if (crystal) {
+      final Color gold = crystalGoldColor(context);
+      const shape = BeveledRectangleBorder(
+        borderRadius: BorderRadius.all(Radius.circular(10)),
+      );
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: Material(
+          color: crystalCardSurface(context, emphasized: _isStationDrawerOpen),
+          surfaceTintColor: Colors.transparent,
+          shape: shape.copyWith(
+            side: BorderSide(color: gold.withValues(alpha: 0.44), width: 0.85),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(_kPanelPadding),
+                child: _buildNowPlayingRow(
+                  cs,
+                  textTheme,
+                  currentTrack,
+                  nextTracks,
+                  isPlaying,
+                ),
+              ),
+              if (_isStationDrawerOpen) const CrystalHairlineDivider(alpha: 0.34),
+              _buildStationDrawer(cs, textTheme),
+            ],
+          ),
+        ),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Material(
@@ -517,8 +569,21 @@ class _PersonalFmSectionState extends State<PersonalFmSection> {
           message: open ? '收起电台档位' : '电台档位：${_station.label}',
           child: Material(
             color: open ? cs.primary : cs.surfaceContainerHigh,
-            // 与「不喜欢」、预告封面同一枚圆角矩形（48 / 12），不再用胶囊。
-            borderRadius: BorderRadius.circular(_kNextCoverRadius),
+            // 与「不喜欢」、预告封面同一枚圆角矩形（48 / 12），绯晶模式改切角香槟金细线盒。
+            shape: isCrystalUi(context)
+                ? BeveledRectangleBorder(
+                    borderRadius: const BorderRadius.all(Radius.circular(6)),
+                    side: BorderSide(
+                      color: open
+                          ? cs.primary.withValues(alpha: 0.8)
+                          : crystalGoldColor(context).withValues(alpha: 0.42),
+                      width: 0.8,
+                    ),
+                  )
+                : null,
+            borderRadius: isCrystalUi(context)
+                ? null
+                : BorderRadius.circular(_kNextCoverRadius),
             clipBehavior: Clip.antiAlias,
             child: InkWell(
               onTap: _toggleStationDrawer,
@@ -717,20 +782,29 @@ class _PersonalFmSectionState extends State<PersonalFmSection> {
   }
 
   Widget _buildCurrentCover(ColorScheme cs, KugouSongDetail? currentTrack) {
-    final cover = ClipRRect(
-      borderRadius: BorderRadius.circular(_kCoverRadius),
-      child: SizedBox(
-        width: _kCoverSize,
-        height: _kCoverSize,
-        child: currentTrack == null
-            ? _buildCoverPlaceholder(cs, iconSize: 36)
-            : _buildCover(cs, currentTrack, cacheSize: 336, iconSize: 36),
-      ),
-    );
+    final bool crystal = isCrystalUi(context);
+    final Widget art = currentTrack == null
+        ? _buildCoverPlaceholder(cs, iconSize: 36)
+        : _buildCover(cs, currentTrack, cacheSize: 336, iconSize: 36);
+    final Widget cover = crystal
+        ? CrystalArtworkFrame(
+            size: _kCoverSize - 2.4,
+            bevel: 7,
+            active: currentTrack != null,
+            child: art,
+          )
+        : ClipRRect(
+            borderRadius: BorderRadius.circular(_kCoverRadius),
+            child: SizedBox(
+              width: _kCoverSize,
+              height: _kCoverSize,
+              child: art,
+            ),
+          );
     if (currentTrack == null) return cover;
     return _buildTappableCover(
       cover: cover,
-      radius: _kCoverRadius,
+      radius: crystal ? 6 : _kCoverRadius,
       semanticLabel: '正在播放 ${currentTrack.songName}',
       tooltip: '打开播放详情',
       onTap: () => _openTrack(currentTrack),
@@ -792,8 +866,21 @@ class _PersonalFmSectionState extends State<PersonalFmSection> {
         child: Tooltip(
           message: '不喜欢',
           child: Material(
-            color: cs.surfaceContainerHigh,
-            borderRadius: BorderRadius.circular(_kNextCoverRadius),
+            color: isCrystalUi(context)
+                ? crystalCardSurface(context)
+                : cs.surfaceContainerHigh,
+            shape: isCrystalUi(context)
+                ? BeveledRectangleBorder(
+                    borderRadius: const BorderRadius.all(Radius.circular(6)),
+                    side: BorderSide(
+                      color: crystalGoldColor(context).withValues(alpha: 0.42),
+                      width: 0.8,
+                    ),
+                  )
+                : null,
+            borderRadius: isCrystalUi(context)
+                ? null
+                : BorderRadius.circular(_kNextCoverRadius),
             clipBehavior: Clip.antiAlias,
             child: InkWell(
               onTap: currentTrack == null
@@ -829,16 +916,23 @@ class _PersonalFmSectionState extends State<PersonalFmSection> {
   }
 
   Widget _buildNextCover(ColorScheme cs, KugouSongDetail track) {
+    final bool crystal = isCrystalUi(context);
     return _buildTappableCover(
-      cover: ClipRRect(
-        borderRadius: BorderRadius.circular(_kNextCoverRadius),
-        child: SizedBox(
-          width: _kNextCoverSize,
-          height: _kNextCoverSize,
-          child: _buildCover(cs, track, cacheSize: 144, iconSize: 18),
-        ),
-      ),
-      radius: _kNextCoverRadius,
+      cover: crystal
+          ? CrystalArtworkFrame(
+              size: _kNextCoverSize - 2.4,
+              bevel: 5,
+              child: _buildCover(cs, track, cacheSize: 144, iconSize: 18),
+            )
+          : ClipRRect(
+              borderRadius: BorderRadius.circular(_kNextCoverRadius),
+              child: SizedBox(
+                width: _kNextCoverSize,
+                height: _kNextCoverSize,
+                child: _buildCover(cs, track, cacheSize: 144, iconSize: 18),
+              ),
+            ),
+      radius: crystal ? 4 : _kNextCoverRadius,
       semanticLabel: '接下来播放 ${track.songName}',
       tooltip: '播放：${track.songName}',
       onTap: () => _openTrack(track),

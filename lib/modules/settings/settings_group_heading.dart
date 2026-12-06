@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_dimens.dart';
+import '../crystal_ui/crystal_ui_kit.dart';
 
 /// 设置分类与详情页共用的分组标题，不额外制造独立卡片。
 class SettingsGroupHeading extends StatelessWidget {
@@ -15,6 +16,21 @@ class SettingsGroupHeading extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (isCrystalUi(context)) {
+      return Semantics(
+        header: true,
+        child: CrystalSectionHeader(
+          title: title,
+          enTag: 'CONFIG',
+          padding: EdgeInsets.fromLTRB(
+            AppSpacing.lg,
+            first ? AppSpacing.lg : AppSpacing.xl,
+            AppSpacing.lg,
+            AppSpacing.sm,
+          ),
+        ),
+      );
+    }
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     return Column(
@@ -68,6 +84,28 @@ class SettingsSubGroupLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    if (isCrystalUi(context)) {
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          CrystalDiamond(
+            size: 4.5,
+            color: theme.colorScheme.primary.withValues(alpha: 0.8),
+          ),
+          const SizedBox(width: 7),
+          Flexible(
+            child: Text(
+              title,
+              style: theme.textTheme.titleSmall?.copyWith(
+                color: theme.colorScheme.onSurface,
+                fontWeight: FontWeight.w500,
+                letterSpacing: 0.7,
+              ),
+            ),
+          ),
+        ],
+      );
+    }
     return Text(
       title,
       style: theme.textTheme.titleSmall?.copyWith(
