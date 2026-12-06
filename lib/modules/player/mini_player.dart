@@ -14,6 +14,7 @@ import '../../core/layout/responsive_layout.dart';
 import '../../core/layout/tv_player_bar_focus_bridge.dart';
 import '../../core/layout/ui_density.dart';
 import '../../core/theme/app_dimens.dart';
+import '../../core/theme/crystal_ui_theme.dart';
 import '../../core/theme/motion_constants.dart';
 import '../../core/utils/app_haptics.dart';
 import '../../data/repositories/settings_repository.dart';
@@ -749,11 +750,27 @@ class _MiniPlayerState extends State<MiniPlayer>
       viewPaddingBottom: MediaQuery.viewPaddingOf(context).bottom,
       cornerRadii: MediaQuery.displayCornerRadiiOf(context),
     );
-    // 底色在 build 里算一次、由 builder 闭包捕获：主题/壁纸开关变化才重算，
+    // 底色与绯晶顶边在 build 里算一次、由 builder 闭包捕获：主题/壁纸开关变化才重算，
     // 逐帧零分配。
     final background = resolveMiniPlayerBackground(
       colorScheme,
       useBackgroundImage: useBackgroundImage,
+    );
+    final crystalUi =
+        context.watch<ThemeProvider?>()?.crystalUiEnabled ?? false;
+    final BoxDecoration barDecoration = BoxDecoration(
+      color: background,
+      border: crystalUi
+          ? Border(
+              top: BorderSide(
+                color: (colorScheme.brightness == Brightness.light
+                        ? CrystalPalette.lightGold
+                        : CrystalPalette.darkGold)
+                    .withValues(alpha: 0.45),
+                width: 0.85,
+              ),
+            )
+          : null,
     );
 
     // 可交互本体：滑动切歌开关 + 上滑展开手势 + 点击展开 + 内容。
@@ -814,7 +831,7 @@ class _MiniPlayerState extends State<MiniPlayer>
                 // 底色画在这一层（含底部净空区）：净空带与条体同色，不露白边。
                 // 取值与展开面板的过渡态底色同源（resolveMiniPlayerBackground），
                 // p=0 时面板窗口恰好压在本条上，颜色一致才看不出「起点色差」。
-                decoration: BoxDecoration(color: background),
+                decoration: barDecoration,
                 child: Padding(
                   // 底部净空：自身即屏幕最底部时（二级路由 / 横屏侧栏 /
                   // 导航栏隐藏），同时防住屏幕圆角裁切与系统手势条；下方还压着

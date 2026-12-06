@@ -923,6 +923,7 @@ class _AppViewState extends State<_AppView> {
           predictiveBack: predictiveBack,
           schemeVariant: themeProvider.colorSchemeVariant,
           md3eComponents: themeProvider.md3eComponentThemeEnabled,
+          crystalUi: themeProvider.crystalUiEnabled,
         ),
         themeProvider,
       ),
@@ -937,6 +938,7 @@ class _AppViewState extends State<_AppView> {
           predictiveBack: predictiveBack,
           schemeVariant: themeProvider.colorSchemeVariant,
           md3eComponents: themeProvider.md3eComponentThemeEnabled,
+          crystalUi: themeProvider.crystalUiEnabled,
         ),
         themeProvider,
       ),
@@ -1163,7 +1165,13 @@ class _AppViewState extends State<_AppView> {
     ThemeData base,
     ThemeProvider themeProvider,
   ) {
-    if (!themeProvider.useBackgroundImage) return base;
+    if (!themeProvider.useBackgroundImage) {
+      if (themeProvider.crystalUiEnabled) {
+        // 绯晶雅韵模式：Scaffold 透明以便底层 CrystalAmbientBackground 矢量星轨/晶屑底纹透出
+        return base.copyWith(scaffoldBackgroundColor: Colors.transparent);
+      }
+      return base;
+    }
     final cs = base.colorScheme;
     final withTransparentSurfaces = base.copyWith(
       scaffoldBackgroundColor: Colors.transparent,
@@ -1177,10 +1185,21 @@ class _AppViewState extends State<_AppView> {
       navigationBarTheme: base.navigationBarTheme.copyWith(
         backgroundColor: cs.surface.withValues(alpha: 0.2),
         indicatorColor: Colors.transparent,
+        iconTheme: themeProvider.crystalUiEnabled
+            ? WidgetStateProperty.resolveWith((states) {
+                if (states.contains(WidgetState.selected)) {
+                  return IconThemeData(color: cs.primary, size: 22);
+                }
+                return IconThemeData(color: cs.onSurfaceVariant, size: 22);
+              })
+            : base.navigationBarTheme.iconTheme,
       ),
       navigationRailTheme: base.navigationRailTheme.copyWith(
         backgroundColor: cs.surface.withValues(alpha: 0.2),
         indicatorColor: Colors.transparent,
+        selectedIconTheme: themeProvider.crystalUiEnabled
+            ? IconThemeData(color: cs.primary, size: 22)
+            : base.navigationRailTheme.selectedIconTheme,
       ),
       drawerTheme: base.drawerTheme.copyWith(
         backgroundColor: cs.surface.withValues(alpha: 0.96),

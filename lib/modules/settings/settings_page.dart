@@ -66,6 +66,7 @@ import '../../widgets/player_seek_bar.dart';
 import '../../widgets/tv_dropdown_menu.dart';
 import '../../core/theme/app_dimens.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/crystal_ui_elements.dart';
 import '../../core/theme/motion_constants.dart';
 import '../../data/repositories/settings_repository.dart';
 import '../../data/repositories/song_match_repository.dart';
@@ -3646,6 +3647,41 @@ class _SettingsPageState extends State<SettingsPage>
             ),
           ),
         ),
+        // 绯晶雅韵 UI：高雅切面晶石 + 绯红宝石 + 细线星轨（全平台可用，浅深双色自适应）
+        // search: 绯晶雅韵 绯晶 晶石 菱形 高雅 UI 皮肤 风格 crystal crimson
+        _buildGroupLabel('绯晶雅韵', colorScheme),
+        Builder(
+          builder: (context) {
+            final crystalEnabled =
+                context.watch<ThemeProvider>().crystalUiEnabled;
+            Future<void> toggleCrystal(bool value) async {
+              AppHaptics.lightImpact(HapticCategory.control);
+              if (value && kLiquidGlassSupported && kLiquidGlassEnabled.value) {
+                await applyLiquidGlassEnabled(false, _settingsRepository);
+              }
+              if (!context.mounted) return;
+              await context.read<ThemeProvider>().setCrystalUiEnabled(value);
+            }
+
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                CrystalUiPreviewCard(
+                  enabled: crystalEnabled,
+                  onToggle: () => toggleCrystal(!crystalEnabled),
+                ),
+                AppSwitchTile(
+                  title: const Text('绯晶雅韵 UI'),
+                  subtitle: const Text(
+                    '雪花石膏 / 曜石晶簇画布 + 绯红切面菱形底栏 + 细线切角卡片',
+                  ),
+                  value: crystalEnabled,
+                  onChanged: toggleCrystal,
+                ),
+              ],
+            );
+          },
+        ),
         // 液态玻璃外观：Android 手机版与 Windows 桌面版显示（TV 不出现）。
         // search: 液态玻璃 玻璃 UI 液态 玻璃 悬浮底栏 悬浮播放器 liquid glass prism
         if (kLiquidGlassSupported) ...[
@@ -3657,6 +3693,9 @@ class _SettingsPageState extends State<SettingsPage>
               subtitle: const Text('悬浮玻璃底栏 + 悬浮播放器 + 玻璃按钮'),
               value: enabled,
               onChanged: (value) async {
+                if (value && context.read<ThemeProvider>().crystalUiEnabled) {
+                  await context.read<ThemeProvider>().setCrystalUiEnabled(false);
+                }
                 await applyLiquidGlassEnabled(value, _settingsRepository);
               },
             ),

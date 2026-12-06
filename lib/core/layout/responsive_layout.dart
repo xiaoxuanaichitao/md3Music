@@ -13,7 +13,9 @@ import 'bottom_chrome_scope.dart';
 import 'bottom_chrome_sink.dart';
 import '../glass/glass_mode.dart';
 import '../glass/glass_tab_glyphs.dart';
+import '../theme/crystal_ui_theme.dart';
 import '../theme/motion_constants.dart';
+import '../widgets/crystal_ui_elements.dart';
 import 'glass_dock_raise.dart';
 import 'glass_wide_row.dart';
 import 'tv_nav_focus_bridge.dart';
@@ -1916,11 +1918,14 @@ class _CapsuleBounceState extends State<_CapsuleBounce>
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final tp = context.watch<ThemeProvider?>();
     // 背景图模式下隐藏胶囊（与原生覆写行为一致）
-    final useBackgroundImage =
-        context.watch<ThemeProvider>().useBackgroundImage;
+    final useBackgroundImage = tp?.useBackgroundImage ?? false;
+    final crystalUi = tp?.crystalUiEnabled ?? false;
     final showCapsule = widget.selected && !useBackgroundImage;
+    final isLight = theme.brightness == Brightness.light;
 
     // 底部导航栏胶囊为 64×32；仅图标横屏 rail 使用更窄的 40×32。
     return SizedBox(
@@ -1929,22 +1934,36 @@ class _CapsuleBounceState extends State<_CapsuleBounce>
       child: Stack(
         alignment: Alignment.center,
         children: [
-          // 胶囊背景：点击后水平超出回弹（scaleX spring 动画仅作用于此层）
+          // 胶囊/绯晶菱形背景：点击后水平超出回弹（scaleX spring 动画仅作用于此层）
           AnimatedBuilder(
             animation: _controller,
             builder: (context, child) => Transform.scale(
               scaleX: _controller.value,
               alignment: Alignment.center,
-              child: Container(
-                width: widget.indicatorWidth,
-                height: 32,
-                decoration: showCapsule
-                    ? ShapeDecoration(
-                        color: colorScheme.secondaryContainer,
-                        shape: const StadiumBorder(),
-                      )
-                    : null,
-              ),
+              child: showCapsule && crystalUi
+                  ? SizedBox(
+                      width: widget.indicatorWidth,
+                      height: 32,
+                      child: CustomPaint(
+                        painter: CrystalNavDiamondPainter(
+                          isLight: isLight,
+                          primary: colorScheme.primary,
+                          gold: isLight
+                              ? CrystalPalette.lightGold
+                              : CrystalPalette.darkGold,
+                        ),
+                      ),
+                    )
+                  : Container(
+                      width: widget.indicatorWidth,
+                      height: 32,
+                      decoration: showCapsule
+                          ? ShapeDecoration(
+                              color: colorScheme.secondaryContainer,
+                              shape: const StadiumBorder(),
+                            )
+                          : null,
+                    ),
             ),
           ),
           // 图标：保持不动

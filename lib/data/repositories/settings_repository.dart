@@ -540,6 +540,19 @@ class SettingsRepository {
     await prefs.setBool(_keyMd3eComponentTheme, value);
   }
 
+  /// 「绯晶雅韵 UI」开关（默认关闭）：高雅切面晶石 + 绯红宝石 + 细线星轨外观风格。
+  static const String _keyCrystalUiEnabled = 'settings_crystal_ui_enabled';
+
+  Future<bool> getCrystalUiEnabled() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_keyCrystalUiEnabled) ?? false;
+  }
+
+  Future<void> setCrystalUiEnabled(bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_keyCrystalUiEnabled, value);
+  }
+
   /// MD3E 配色风格（`dynamicSchemeVariant`），以枚举下标持久化。
   ///
   /// 默认 0 = `tonalSpot`，与 MD3E 改造前的观感逐值一致；变体由用户 opt-in。

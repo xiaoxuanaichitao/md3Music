@@ -9,10 +9,15 @@ import 'package:provider/provider.dart';
 import '../../providers/theme_provider.dart';
 import '../services/windows_default_font.dart';
 import 'app_dimens.dart';
+import 'crystal_ui_theme.dart';
 
-bool _usesWallpaper(BuildContext context) =>
-    context.watch<ThemeProvider?>()?.useBackgroundImage ??
-    (Theme.of(context).scaffoldBackgroundColor == Colors.transparent);
+bool _usesWallpaper(BuildContext context) {
+  final tp = context.watch<ThemeProvider?>();
+  if (tp != null) {
+    return tp.useBackgroundImage || tp.crystalUiEnabled;
+  }
+  return Theme.of(context).scaffoldBackgroundColor == Colors.transparent;
+}
 
 /// 壁纸只由 MaterialApp.builder 绘制，转场不再临时叠加局部背景。
 /// 与单栏详情路由相同：避让被覆盖的旧页面，返回结束后再显示，防止串影。
@@ -208,7 +213,28 @@ class AppTheme {
     bool predictiveBack = false,
     DynamicSchemeVariant schemeVariant = defaultSchemeVariant,
     bool md3eComponents = false,
+    bool crystalUi = false,
   }) {
+    if (crystalUi) {
+      final crystalScheme = CrystalUiTheme.buildColorScheme(
+        brightness: Brightness.light,
+        textColor: textColor,
+      );
+      final base = _buildTheme(
+        crystalScheme,
+        Brightness.light,
+        fontFamily: fontFamily,
+        emphasized: emphasized,
+        labelBehavior: labelBehavior,
+        predictiveBack: predictiveBack,
+        md3eComponents: false,
+      );
+      return CrystalUiTheme.applyToTheme(
+        base,
+        brightness: Brightness.light,
+        fontFamily: fontFamily,
+      );
+    }
     var colorScheme = ColorScheme.fromSeed(
       seedColor: seedColor,
       brightness: Brightness.light,
@@ -250,7 +276,29 @@ class AppTheme {
     bool predictiveBack = false,
     DynamicSchemeVariant schemeVariant = defaultSchemeVariant,
     bool md3eComponents = false,
+    bool crystalUi = false,
   }) {
+    if (crystalUi) {
+      final crystalScheme = CrystalUiTheme.buildColorScheme(
+        brightness: Brightness.dark,
+        useOledBlack: useOledBlack,
+        textColor: textColor,
+      );
+      final base = _buildTheme(
+        crystalScheme,
+        Brightness.dark,
+        fontFamily: fontFamily,
+        emphasized: emphasized,
+        labelBehavior: labelBehavior,
+        predictiveBack: predictiveBack,
+        md3eComponents: false,
+      );
+      return CrystalUiTheme.applyToTheme(
+        base,
+        brightness: Brightness.dark,
+        fontFamily: fontFamily,
+      );
+    }
     var colorScheme = ColorScheme.fromSeed(
       seedColor: seedColor,
       brightness: Brightness.dark,

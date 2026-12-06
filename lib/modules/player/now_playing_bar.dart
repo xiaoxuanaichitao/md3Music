@@ -7,10 +7,12 @@ import '../../core/layout/bottom_chrome_dimens.dart';
 import '../../core/platform_capabilities.dart' show isWindowsDesktop;
 import '../../core/remote/remote_slider.dart';
 import '../../core/theme/app_dimens.dart';
+import '../../core/theme/crystal_ui_theme.dart';
 import '../../core/theme/motion_constants.dart';
 import '../../core/utils/app_haptics.dart';
 import '../../providers/favorites_provider.dart';
 import '../../providers/player_provider.dart';
+import '../../providers/theme_provider.dart';
 import '../../widgets/smart_artwork_image.dart';
 import 'full_player_route.dart';
 
@@ -65,12 +67,25 @@ class NowPlayingBar extends StatelessWidget {
     dynamic song,
     ColorScheme cs,
   ) {
+    final crystalUi =
+        context.watch<ThemeProvider?>()?.crystalUiEnabled ?? false;
+    final isLight = Theme.of(context).brightness == Brightness.light;
+    final dividerColor = crystalUi
+        ? (isLight ? CrystalPalette.lightGold : CrystalPalette.darkGold)
+              .withValues(alpha: 0.48)
+        : cs.outlineVariant;
     return Material(
-      color: cs.surfaceContainerHigh,
+      color: crystalUi
+          ? cs.surfaceContainerLowest.withValues(alpha: 0.94)
+          : cs.surfaceContainerHigh,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Divider(height: 1, thickness: 1, color: cs.outlineVariant),
+          Divider(
+            height: 1,
+            thickness: crystalUi ? 0.85 : 1,
+            color: dividerColor,
+          ),
           SizedBox(
             height: _kHeight,
             child: Padding(

@@ -73,6 +73,7 @@ jobs:
             test/core/services/song_download_service_test.dart \
             test/core/services/song_cover_saver_test.dart \
             test/core/services/image_gallery_saver_test.dart \
+            test/core/theme/crystal_ui_theme_test.dart \
             test/modules/update/github_release_client_test.dart \
             test/modules/update/release_version_test.dart \
             test/modules/update/update_check_service_test.dart
