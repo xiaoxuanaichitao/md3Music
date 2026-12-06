@@ -90,13 +90,18 @@ jobs:
             echo "keystore_available=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          echo "Downloading release.keystore from current repository release..."
+          echo "Downloading release.keystore..."
           if curl -fL --retry 3 -o /tmp/release.keystore \
               "https://github.com/${GITHUB_REPOSITORY}/releases/download/keystore/release.keystore"; then
             mv /tmp/release.keystore android/app/release.keystore
             echo "keystore_available=true" >> "$GITHUB_OUTPUT"
+          elif curl -fL --retry 3 -o /tmp/release.keystore \
+              "https://github.com/zzyoxml/md3Music/releases/download/keystore/release.keystore"; then
+            echo "当前仓库未找到 keystore release，已回退使用固定签名 release.keystore（保持与历史版本覆盖安装兼容）"
+            mv /tmp/release.keystore android/app/release.keystore
+            echo "keystore_available=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::未配置 ANDROID_KEYSTORE_BASE64 且当前仓库未找到 keystore release，回退使用 debug 签名（不会拉取上游签名，避免覆盖安装冲突）"
+            echo "::warning::未获取到任何 release.keystore，回退使用 debug 签名"
             echo "keystore_available=false" >> "$GITHUB_OUTPUT"
           fi
 
