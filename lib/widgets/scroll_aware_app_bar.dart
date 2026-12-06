@@ -241,8 +241,9 @@ class _ScrollAwareAppBarState extends State<ScrollAwareAppBar> {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final t = (_scrollOffset / widget.fadeRange).clamp(0.0, 1.0);
-    final useBackgroundImage =
-        context.watch<ThemeProvider>().useBackgroundImage;
+    final tp = context.watch<ThemeProvider?>();
+    final useBackgroundImage = tp?.useBackgroundImage ?? false;
+    final crystalUi = tp?.crystalUiEnabled ?? false;
     final centerTitle = centerPageTitle(context, tabId: widget.tabId);
 
     // 背景从透明渐变到 surface：仅插值 alpha（透明度），保持 surface 色相。
@@ -260,7 +261,9 @@ class _ScrollAwareAppBarState extends State<ScrollAwareAppBar> {
         : widget.opaque
         ? (useBackgroundImage
             ? Colors.transparent
-            : colorScheme.surface)
+            : (crystalUi
+                  ? colorScheme.surface.withValues(alpha: 0.90)
+                  : colorScheme.surface))
         : colorScheme.surface.withValues(alpha: t);
 
     return AppBar(

@@ -24,6 +24,8 @@ import '../../widgets/m3e_container_transform.dart';
 
 import '../../providers/kugou_provider.dart';
 import '../../providers/player_provider.dart';
+import '../../providers/theme_provider.dart';
+import '../crystal_ui/crystal_discover_widgets.dart';
 import '../../services/kugou_api/kugou_models.dart';
 import '../../widgets/scroll_aware_app_bar.dart';
 import '../../widgets/song_list_item.dart';
@@ -460,7 +462,9 @@ class _DiscoverPageState extends State<DiscoverPage>
         // 公开版偏好：无壁纸时顶部恒为不透明 surface（文字区稳定）；
         // 有壁纸时顶栏完全透明，壁纸透出与页面主体透明度上下一致
         opaque: true,
-        titleTrailing: _buildGreetingPill(colorScheme),
+        titleTrailing: (context.watch<ThemeProvider?>()?.crystalUiEnabled ?? false)
+            ? const CrystalDiscoverStatusPill()
+            : _buildGreetingPill(colorScheme),
         actions: [
           _buildActionIcon(
             icon: Icons.search,
@@ -824,19 +828,35 @@ class _DiscoverPageState extends State<DiscoverPage>
                       // SongListItem 自带 horizontal 10 的内边距，补 6 凑成
                       // 与其他区块一致的 16dp 页边距。
                       padding: const EdgeInsets.symmetric(horizontal: 6),
-                      child: Column(
-                        children: [
-                          for (var i = 0; i < top.length; i++)
-                            SongListItem(
-                              song: top[i],
-                              showDuration: false,
-                              // 每日推荐：右侧仅收藏按钮（见改版计划二）。
-                              trailingActions: SongTrailingActions.favoriteOnly,
-                              onTap: () => context
-                                  .read<PlayerProvider>()
-                                  .playOnlinePlaylist(all, i),
-                            ),
-                        ],
+                      child: Builder(
+                        builder: (ctx) {
+                          final crystalUi =
+                              ctx.watch<ThemeProvider?>()?.crystalUiEnabled ??
+                              false;
+                          return Column(
+                            children: [
+                              for (var i = 0; i < top.length; i++)
+                                crystalUi
+                                    ? CrystalDiscoverTrackRow(
+                                        index: i + 1,
+                                        song: top[i],
+                                        onTap: () => ctx
+                                            .read<PlayerProvider>()
+                                            .playOnlinePlaylist(all, i),
+                                      )
+                                    : SongListItem(
+                                        song: top[i],
+                                        showDuration: false,
+                                        // 每日推荐：右侧仅收藏按钮（见改版计划二）。
+                                        trailingActions:
+                                            SongTrailingActions.favoriteOnly,
+                                        onTap: () => ctx
+                                            .read<PlayerProvider>()
+                                            .playOnlinePlaylist(all, i),
+                                      ),
+                            ],
+                          );
+                        },
                       ),
                     ),
                   ),
@@ -886,20 +906,34 @@ class _DiscoverPageState extends State<DiscoverPage>
                       // SongListItem 自带 horizontal 10 的内边距，补 6 凑成
                       // 与其他区块一致的 16dp 页边距。
                       padding: const EdgeInsets.symmetric(horizontal: 6),
-                      child: Column(
-                        children: [
-                          for (var i = 0; i < top.length; i++)
-                            SongListItem(
-                              song: top[i],
-                              showDuration: false,
-                              // 与每日推荐一致：右侧仅收藏按钮，时长对"刷"没有参考价值。
-                              trailingActions: SongTrailingActions.favoriteOnly,
-                              // 走统一的 _play，卡片上点歌同样要装填补货器
-                              onTap: () => _play(i),
-                              // 刻意不接 onArtistTap / onAlbumTap：刷歌定位是"划走就换"，
-                              // 点歌手/专辑跳出发现页会打断刷的节奏，副标题保持纯文本。
-                            ),
-                        ],
+                      child: Builder(
+                        builder: (ctx) {
+                          final crystalUi =
+                              ctx.watch<ThemeProvider?>()?.crystalUiEnabled ??
+                              false;
+                          return Column(
+                            children: [
+                              for (var i = 0; i < top.length; i++)
+                                crystalUi
+                                    ? CrystalDiscoverTrackRow(
+                                        index: i + 1,
+                                        song: top[i],
+                                        onTap: () => _play(i),
+                                      )
+                                    : SongListItem(
+                                        song: top[i],
+                                        showDuration: false,
+                                        // 与每日推荐一致：右侧仅收藏按钮，时长对"刷"没有参考价值。
+                                        trailingActions:
+                                            SongTrailingActions.favoriteOnly,
+                                        // 走统一的 _play，卡片上点歌同样要装填补货器
+                                        onTap: () => _play(i),
+                                        // 刻意不接 onArtistTap / onAlbumTap：刷歌定位是"划走就换"，
+                                        // 点歌手/专辑跳出发现页会打断刷的节奏，副标题保持纯文本。
+                                      ),
+                            ],
+                          );
+                        },
                       ),
                     ),
                   ),
@@ -945,21 +979,37 @@ class _DiscoverPageState extends State<DiscoverPage>
                       // SongListItem 自带 horizontal 10 的内边距，补 6 凑成
                       // 与其他区块一致的 16dp 页边距。
                       padding: const EdgeInsets.symmetric(horizontal: 6),
-                      child: Column(
-                        children: [
-                          for (var i = 0; i < top.length; i++)
-                            SongListItem(
-                              song: top[i],
-                              showDuration: false,
-                              // 与每日推荐/刷歌一致：右侧仅收藏按钮。
-                              trailingActions: SongTrailingActions.favoriteOnly,
-                              // 不接 HomeDiscoverRefill / _play：这是固定榜单，点第 4 首
-                              // 之后接的是榜单第 5 首，不是「再刷一批」，续播器对它没有意义。
-                              onTap: () => context
-                                  .read<PlayerProvider>()
-                                  .playOnlinePlaylist(all, i),
-                            ),
-                        ],
+                      child: Builder(
+                        builder: (ctx) {
+                          final crystalUi =
+                              ctx.watch<ThemeProvider?>()?.crystalUiEnabled ??
+                              false;
+                          return Column(
+                            children: [
+                              for (var i = 0; i < top.length; i++)
+                                crystalUi
+                                    ? CrystalDiscoverTrackRow(
+                                        index: i + 1,
+                                        song: top[i],
+                                        onTap: () => ctx
+                                            .read<PlayerProvider>()
+                                            .playOnlinePlaylist(all, i),
+                                      )
+                                    : SongListItem(
+                                        song: top[i],
+                                        showDuration: false,
+                                        // 与每日推荐/刷歌一致：右侧仅收藏按钮。
+                                        trailingActions:
+                                            SongTrailingActions.favoriteOnly,
+                                        // 不接 HomeDiscoverRefill / _play：这是固定榜单，点第 4 首
+                                        // 之后接的是榜单第 5 首，不是「再刷一批」，续播器对它没有意义。
+                                        onTap: () => ctx
+                                            .read<PlayerProvider>()
+                                            .playOnlinePlaylist(all, i),
+                                      ),
+                            ],
+                          );
+                        },
                       ),
                     ),
                   ),
@@ -1788,6 +1838,8 @@ class _SectionBlock extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tt = Theme.of(context).textTheme;
+    final crystalUi =
+        context.watch<ThemeProvider?>()?.crystalUiEnabled ?? false;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1805,24 +1857,28 @@ class _SectionBlock extends StatelessWidget {
             AppSpacing.lg,
             AppSpacing.sm,
           ),
-          child: Row(
-            children: [
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
-                  child: Text(
-                    title,
-                    style: tt.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
+          child: crystalUi
+              ? CrystalDiscoverSectionHeader(title: title, trailing: trailing)
+              : Row(
+                  children: [
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          vertical: AppSpacing.xs,
+                        ),
+                        child: Text(
+                          title,
+                          style: tt.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
                     ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+                    ?trailing,
+                  ],
                 ),
-              ),
-              ?trailing,
-            ],
-          ),
         ),
         child,
       ],

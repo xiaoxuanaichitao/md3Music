@@ -16,7 +16,6 @@ import '../../providers/car_mode_provider.dart';
 import '../../utils/landscape_immersive.dart';
 import 'full_player.dart';
 import 'full_player_am.dart';
-import '../crystal_ui/crystal_full_player.dart';
 import 'player_cover_morph.dart';
 import 'player_morph_scene.dart';
 import 'player_panel_frame.dart';
@@ -491,15 +490,11 @@ DraggablePlayerRoute<void> fullPlayerRoute(
       DistortionWaveStyle.screenCenter,
       windowWillBeFullscreen: WindowsFullscreen.active.value,
     ),
-    lightweightDesktopEntry:
-        context.read<ThemeProvider>().useAmStylePlayer ||
-        context.read<ThemeProvider>().crystalUiEnabled,
+    lightweightDesktopEntry: context.read<ThemeProvider>().useAmStylePlayer,
     builder: (_) => Consumer<ThemeProvider>(
-      builder: (context, theme, _) => theme.crystalUiEnabled
-          ? const CrystalFullPlayer()
-          : (theme.useAmStylePlayer
-                ? const AmStyleFullPlayer()
-                : const FullPlayer()),
+      builder: (context, theme, _) => theme.useAmStylePlayer
+          ? const AmStyleFullPlayer()
+          : const FullPlayer(),
     ),
     scene: scene,
     dragOriginTop: dragOriginTop,

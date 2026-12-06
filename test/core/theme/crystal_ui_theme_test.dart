@@ -3,7 +3,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:md3music/core/theme/app_theme.dart';
 import 'package:md3music/core/theme/crystal_ui_theme.dart';
 import 'package:md3music/core/widgets/crystal_ui_elements.dart';
+import 'package:md3music/data/models/song.dart';
 import 'package:md3music/data/repositories/settings_repository.dart';
+import 'package:md3music/modules/crystal_ui/crystal_app_shell.dart';
+import 'package:md3music/modules/crystal_ui/crystal_discover_widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -83,6 +86,54 @@ void main() {
       await tester.tap(find.text('CONTINUE'));
       await tester.pump();
       expect(toggled, isTrue);
+    });
+
+    testWidgets('绯晶发现页组件与四栏底栏正常渲染', (tester) async {
+      expect(kCrystalNavTabs.map((t) => t.id).toList(), [
+        'discover',
+        'favorites',
+        'library',
+        'user',
+      ]);
+
+      final song = Song(
+        id: 'c1',
+        title: '简单爱',
+        artist: '周杰伦',
+        album: '范特西',
+        duration: const Duration(minutes: 4, seconds: 30),
+        isOnline: true,
+      );
+      var tapped = false;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightThemeFromSeed(
+            AppTheme.defaultSeedColor,
+            crystalUi: true,
+          ),
+          home: Scaffold(
+            body: Column(
+              children: [
+                const CrystalDiscoverStatusPill(),
+                const CrystalDiscoverSectionHeader(title: '每日推荐'),
+                CrystalDiscoverTrackRow(
+                  index: 1,
+                  song: song,
+                  onTap: () => tapped = true,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('TIANLE // 绯晶雅韵'), findsOneWidget);
+      expect(find.text('DAILY // '), findsOneWidget);
+      expect(find.text('简单爱'), findsOneWidget);
+      await tester.tap(find.text('简单爱'));
+      await tester.pump();
+      expect(tapped, isTrue);
     });
   });
 }

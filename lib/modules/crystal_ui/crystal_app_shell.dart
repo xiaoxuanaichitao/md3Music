@@ -15,7 +15,6 @@ import '../search/search_page.dart';
 import '../settings/settings_page.dart';
 import '../user/favorites_page.dart';
 import '../user/user_center_page.dart';
-import 'crystal_home_page.dart';
 
 /// 绯晶雅韵主导航项定义（英中双语编辑排版）。
 class CrystalNavTab {
@@ -35,13 +34,6 @@ class CrystalNavTab {
 }
 
 const List<CrystalNavTab> kCrystalNavTabs = [
-  CrystalNavTab(
-    id: 'hub',
-    enLabel: 'SANCTUM',
-    zhLabel: '殿堂',
-    icon: Icons.diamond_outlined,
-    activeIcon: Icons.diamond_rounded,
-  ),
   CrystalNavTab(
     id: 'discover',
     enLabel: 'DISCOVER',
@@ -120,16 +112,11 @@ class CrystalAppShellState extends State<CrystalAppShell> {
   @override
   Widget build(BuildContext context) {
     final bool isWide = MediaQuery.sizeOf(context).width >= 780;
-    final List<Widget> pages = [
-      CrystalHomePage(
-        onSwitchTab: switchToTabIndex,
-        onOpenSearch: _openSearch,
-        onOpenSettings: _openSettings,
-      ),
-      const DiscoverPage(),
-      const FavoritesPage(),
-      const LibraryPage(),
-      const UserCenterPage(),
+    const List<Widget> pages = [
+      DiscoverPage(),
+      FavoritesPage(),
+      LibraryPage(),
+      UserCenterPage(),
     ];
 
     final Widget mainContent = IndexedStack(
