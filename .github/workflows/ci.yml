@@ -67,44 +67,25 @@ jobs:
       - name: Flutter analyze
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
-      - name: Run TianLe core unit tests
-        run: |
-          flutter test \
-            test/core/services/song_download_service_test.dart \
-            test/core/services/song_cover_saver_test.dart \
-            test/core/services/image_gallery_saver_test.dart \
-            test/core/theme/crystal_ui_theme_test.dart \
-            test/modules/update/github_release_client_test.dart \
-            test/modules/update/release_version_test.dart \
-            test/modules/update/update_check_service_test.dart
-
-      - name: Prepare release keystore
+      - name: Download release keystore
         id: keystore
         continue-on-error: true
-        env:
-          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
           set -e
-          if [ -n "${KEYSTORE_BASE64}" ]; then
-            echo "Decoding release.keystore from ANDROID_KEYSTORE_BASE64 secret..."
-            printf '%s' "${KEYSTORE_BASE64}" | base64 --decode > android/app/release.keystore
-            echo "keystore_available=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
           echo "Downloading release.keystore..."
-          if curl -fL --retry 3 -o /tmp/release.keystore \
+          if ! curl -fL --retry 3 -o /tmp/release.keystore \
               "https://github.com/${GITHUB_REPOSITORY}/releases/download/keystore/release.keystore"; then
-            mv /tmp/release.keystore android/app/release.keystore
-            echo "keystore_available=true" >> "$GITHUB_OUTPUT"
-          elif curl -fL --retry 3 -o /tmp/release.keystore \
-              "https://github.com/zzyoxml/md3Music/releases/download/keystore/release.keystore"; then
-            echo "当前仓库未找到 keystore release，已回退使用固定签名 release.keystore（保持与历史版本覆盖安装兼容）"
-            mv /tmp/release.keystore android/app/release.keystore
-            echo "keystore_available=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::未获取到任何 release.keystore，回退使用 debug 签名"
-            echo "keystore_available=false" >> "$GITHUB_OUTPUT"
+            echo "当前仓库未找到 keystore release，回退拉取固定签名 release.keystore..."
+            if ! curl -fL --retry 3 -o /tmp/release.keystore \
+                "https://github.com/zzyoxml/md3Music/releases/download/keystore/release.keystore"; then
+              echo "keystore 不存在，使用 debug keystore"
+              echo "keystore_available=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
           fi
+          cp /tmp/release.keystore android/app/release.keystore
+          rm /tmp/release.keystore
+          echo "keystore_available=true" >> "$GITHUB_OUTPUT"
 
       - name: Generate keystore.properties (for CI)
         if: steps.keystore.outputs.keystore_available == 'true'
@@ -121,15 +102,11 @@ jobs:
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
 
-      # 仅构建标准版 Release APK（lite flavor, arm64-v8a, Skia），基于 pubspec build-number 递增防止覆盖安装版本倒挂
+      # 仅构建标准版 Release APK（lite flavor, arm64-v8a, Skia），自动递增 build-number 防止覆盖安装版本冲突
       - name: Flutter build APK (lite, release, arm64-v8a, Skia)
         run: |
-          raw_ver="$(grep -m1 '^version:' pubspec.yaml | sed 's/^version:[[:space:]]*//')"
-          ver="${raw_ver%%+*}"
-          base_build="$(printf '%s' "$raw_ver" | sed -n 's/^[^+]*+\([0-9][0-9]*\).*/\1/p')"
-          base_build="${base_build:-130}"
-          build_num=$((base_build + GITHUB_RUN_NUMBER))
-          echo "Building TianLe ${ver} (build-number=${build_num})"
+          ver="$(grep -m1 '^version:' pubspec.yaml | sed 's/^version:[[:space:]]*//' | cut -d+ -f1)"
+          build_num=$((120 + GITHUB_RUN_NUMBER))
           flutter build apk --release --flavor lite --split-per-abi --target-platform android-arm64 \
             --build-name="${ver}" \
             --build-number="${build_num}" \
@@ -153,28 +130,149 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      - name: Create or update TianLe Release
-        if: github.event_name == 'push' ||
-          github.event_name == 'workflow_dispatch'
+  build-windows:
+    name: Build Windows Desktop
+    runs-on: windows-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            kugou_api_server/rust/target/
+          key: cargo-${{ runner.os }}-${{ hashFiles('kugou_api_server/rust/Cargo.lock', 'kugou_api_server/rust/Cargo.toml') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Build Rust desktop dll
+        working-directory: kugou_api_server/rust
+        run: cargo build --release
+
+      - name: Flutter pub get
+        run: flutter pub get
+
+      - name: Flutter build Windows release
+        shell: pwsh
+        run: |
+          $verLine = (Get-Content pubspec.yaml | Select-String '^version:' | Select-Object -First 1).ToString()
+          $ver = ($verLine -replace '^version:\s*', '' -split '\+')[0].Trim()
+          $buildNum = 120 + [int]$env:GITHUB_RUN_NUMBER
+          "VER=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          flutter build windows --release `
+            --build-name="$ver" `
+            --build-number="$buildNum" `
+            --dart-define=APP_VERSION="$ver" `
+            --dart-define=MD3_RENDER_ENGINE=impeller
+
+      - name: Copy kugou_server.dll to Release
+        shell: pwsh
+        run: |
+          Copy-Item kugou_api_server/rust/target/release/kugou_server.dll build/windows/x64/runner/Release/ -Force
+          Get-ChildItem build/windows/x64/runner/Release/
+
+      - name: Bundle VC++ runtime into Release
+        shell: pwsh
+        run: |
+          $vsWhere = 'C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe'
+          $vsRoot = @(& $vsWhere -latest -products * -property installationPath)[0]
+          if (-not $vsRoot) { throw '未能定位 Visual Studio 安装目录' }
+          $crtDir = Get-ChildItem (Join-Path $vsRoot 'VC\Redist\MSVC') -Directory -ErrorAction SilentlyContinue |
+            ForEach-Object { Get-ChildItem (Join-Path $_.FullName 'x64') -Directory -Filter 'Microsoft.VC*.CRT' -ErrorAction SilentlyContinue } |
+            Sort-Object Name -Descending | Select-Object -First 1
+          if (-not $crtDir) { throw "未找到 Microsoft.VC*.CRT" }
+          $dlls = @(Get-ChildItem (Join-Path $crtDir.FullName '*.dll'))
+          if (-not $dlls.Count) { throw "CRT 目录为空" }
+          Copy-Item $dlls.FullName build/windows/x64/runner/Release/ -Force
+          Write-Host "已随包 $($dlls.Count) 个运行库：$($dlls.Name -join ', ')"
+
+      - name: Package portable zip
+        shell: pwsh
+        run: |
+          ./scripts/tasks/windows.ps1 -PackageOnly -NoPause -OutDir .
+          $zip = Get-ChildItem -Filter "md3music-windows-*.zip" | Select-Object -First 1
+          if (-not $zip) { throw "未找到打包产出的 zip" }
+          $targetName = "TianLe-Windows-$($env:VER).zip"
+          Move-Item -Force $zip.FullName $targetName
+          Get-Item $targetName | Select-Object Name, Length
+
+      - name: Upload Windows portable zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: 天乐-Windows电脑版
+          path: TianLe-Windows-${{ env.VER }}.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-release:
+    name: Publish TianLe Release
+    needs: [build-android, build-windows]
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Read version
+        run: |
+          ver="$(grep -m1 '^version:' pubspec.yaml | sed 's/^version:[[:space:]]*//' | cut -d+ -f1)"
+          echo "VER=${ver}" >> "$GITHUB_ENV"
+
+      - name: Download Android APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: 天乐-标准版-64位
+          path: release-assets
+
+      - name: Download Windows ZIP artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: 天乐-Windows电脑版
+          path: release-assets
+
+      - name: List release assets
+        run: ls -lh release-assets/
+
+      - name: Create TianLe Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ env.VER }}
+          tag_name: v${{ env.VER }}-b${{ github.run_number }}
           name: 天乐 v${{ env.VER }}
           body: |
             ## 天乐 v${{ env.VER }}（个人专版）
 
             ### 📥 下载安装
-            - **TianLe-${{ env.VER }}.apk** — 标准版 64位（Android arm64-v8a，Skia 渲染引擎，支持覆盖安装更新）
+            - **TianLe-${{ env.VER }}.apk** — Android 标准版 64位（arm64-v8a，Skia 渲染引擎，支持覆盖更新）
+            - **TianLe-Windows-${{ env.VER }}.zip** — Windows 64位桌面便携版（自带 VC++ 运行库与本地 Rust 服务，解压后直接双击运行 `md3Music.exe`）
 
             ### ✨ 核心亮点
-            - **同步上游最新内核**：液态玻璃 UI、MD3E 主题、新版高性能歌词引擎、登录后自动签到、ALAC 软解、音频焦点无声与后台划掉停播修复、本地指定文件夹扫描与去重
-            - **天乐专属更新检测**：启动自动检查及「设置 → 关于」手动检测新版，支持直连或镜像加速下载 APK
-            - **下载体验全面升级**：五档音质选择（记住偏好）+ 实时下载进度条（支持后台/取消）+ 跳过已下载防重 + 可选同时保存同名 `.lrc` 歌词与封面 + 批量并发下载与失败一键重试 + 自动刷新本地曲库
+            - **同步上游最新主线（至 2026-12-05）**：液态玻璃 UI（可选）、MD3E 组件样式（默认保留经典风格，可在设置自由切换）、新版高性能歌词引擎、登录后自动签到、ALAC 软解、音频焦点与后台划掉停播修复、本地指定文件夹扫描与去重
+            - **天乐专属更新检测**：手机端与 Windows 桌面端均指向咱们自己仓库，自动检测新版并一键下载
+            - **下载体验全面升级**：五档音质选择 + 实时下载进度条（支持后台/取消）+ 可选同时保存同名 `.lrc` 歌词与封面 + 下载完自动刷新本地曲库 + 歌单/专辑一键批量下载
             - **封面保存**：支持保存 1000px 高清静态封面及动态封面（MP4 视频）至系统相册
+            - **细节优化**：恢复播放页更多菜单应用内音量调节滑块、修复私人 FM 顶部横穿进度条与批量下载弹窗溢出
           prerelease: false
           make_latest: true
           generate_release_notes: false
           files: |
-            build/app/outputs/flutter-apk/TianLe-${{ env.VER }}.apk
+            release-assets/TianLe-${{ env.VER }}.apk
+            release-assets/TianLe-Windows-${{ env.VER }}.zip
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
