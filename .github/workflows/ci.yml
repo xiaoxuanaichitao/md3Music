@@ -109,11 +109,14 @@ jobs:
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
 
-      # 仅构建标准版 Release APK（lite flavor, arm64-v8a, Skia），自动递增 build-number 防止覆盖安装版本冲突
+      # 仅构建标准版 Release APK（lite flavor, arm64-v8a, Skia），基于 pubspec build-number 递增防止覆盖安装版本倒挂
       - name: Flutter build APK (lite, release, arm64-v8a, Skia)
         run: |
-          ver="$(grep -m1 '^version:' pubspec.yaml | sed 's/^version:[[:space:]]*//' | cut -d+ -f1)"
-          build_num=$((120 + GITHUB_RUN_NUMBER))
+          ver_full="$(grep -m1 '^version:' pubspec.yaml | sed 's/^version:[[:space:]]*//')"
+          ver="$(echo "${ver_full}" | cut -d+ -f1)"
+          base_build="$(echo "${ver_full}" | cut -d+ -f2)"
+          build_num=$((${base_build:-200} + GITHUB_RUN_NUMBER))
+          echo "Building TaoTone ${ver} (build-number=${build_num})"
           flutter build apk --release --flavor lite --split-per-abi --target-platform android-arm64 \
             --build-name="${ver}" \
             --build-number="${build_num}" \
@@ -192,8 +195,10 @@ jobs:
         shell: pwsh
         run: |
           $verLine = (Get-Content pubspec.yaml | Select-String '^version:' | Select-Object -First 1).ToString()
-          $ver = ($verLine -replace '^version:\s*', '' -split '\+')[0].Trim()
-          $buildNum = 120 + [int]$env:GITHUB_RUN_NUMBER
+          $verParts = ($verLine -replace '^version:\s*', '').Trim() -split '\+'
+          $ver = $verParts[0].Trim()
+          $baseBuild = if ($verParts.Count -gt 1 -and $verParts[1]) { [int]$verParts[1].Trim() } else { 200 }
+          $buildNum = $baseBuild + [int]$env:GITHUB_RUN_NUMBER
           "VER=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           flutter build windows --release `
             --build-name="$ver" `
