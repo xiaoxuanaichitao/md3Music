@@ -1054,6 +1054,7 @@ class AppTheme {
     final clamp = (TextStyle s) => s.copyWith(
           fontWeight: WindowsDefaultFont.bundledAwareFontWeight(
               s.fontWeight ?? FontWeight.w400),
+          fontFamilyFallback: WindowsDefaultFont.activeFontFamilyFallback,
         );
     return theme.copyWith(
       displayLarge: clamp(theme.displayLarge!),

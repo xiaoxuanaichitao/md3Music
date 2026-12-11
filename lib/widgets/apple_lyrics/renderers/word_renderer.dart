@@ -3181,6 +3181,7 @@ class WordRenderer {
             fontSize: fontSize * ss,
             height: rowHeight,
             fontFamily: LyricLayout.fontFamily,
+            fontFamilyFallback: LyricLayout.fontFamilyFallback,
             fontWeight: LyricLayout.fontWeight,
           ),
         )
@@ -3548,6 +3549,7 @@ class WordRenderer {
             fontSize: fontSize,
             height: LyricLayout.lineHeight,
             fontFamily: LyricLayout.fontFamily,
+            fontFamilyFallback: LyricLayout.fontFamilyFallback,
             fontWeight: LyricLayout.fontWeight,
           ),
         ),
@@ -3731,6 +3733,7 @@ class WordRenderer {
             // 显式注入歌词 fontFamily，必须与 paintLine 渲染路径一致，
             // 否则 word 宽度测量会出错导致换行错位
             fontFamily: LyricLayout.fontFamily,
+            fontFamilyFallback: LyricLayout.fontFamilyFallback,
             fontWeight: LyricLayout.fontWeight,
           ),
         )
@@ -3757,6 +3760,7 @@ class WordRenderer {
               fontSize: fontSize,
               height: LyricLayout.lineHeight,
               fontFamily: LyricLayout.fontFamily,
+              fontFamilyFallback: LyricLayout.fontFamilyFallback,
               fontWeight: LyricLayout.fontWeight,
             ),
           );

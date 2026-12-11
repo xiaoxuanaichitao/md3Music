@@ -72,6 +72,10 @@ class LyricLayout {
   /// （bundled 为废弃遗留值，行为等同 system；非 Windows 恒走系统字体链）
   static String? get fontFamily => LyricPreferences.instance.effectiveFontFamily;
 
+  /// Windows 现代无衬线字体回退链：生僻字/繁日字符自动回退至 PingFang/Noto/微软雅黑，绝不掉回宋体。
+  static List<String>? get fontFamilyFallback =>
+      WindowsDefaultFont.activeFontFamilyFallback;
+
   /// 歌词字重：返回用户偏好的字重。
   ///
   /// 所有歌词渲染/测量路径的 [TextStyle] 必须显式传入此值，
@@ -133,6 +137,7 @@ class LyricLayout {
     fontSize: fontSize,
     height: lineHeight,
     fontFamily: fontFamily,
+    fontFamilyFallback: fontFamilyFallback,
     fontWeight: fontWeight,
   );
 
@@ -141,6 +146,7 @@ class LyricLayout {
     fontSize: translationFontSize(fontSize),
     height: translationLineHeight,
     fontFamily: fontFamily,
+    fontFamilyFallback: fontFamilyFallback,
     fontWeight: fontWeight,
   );
 
@@ -175,6 +181,7 @@ class LyricLayout {
       fontSize: fontSize,
       height: height,
       fontFamily: fontFamily,
+      fontFamilyFallback: fontFamilyFallback,
       fontWeight: fontWeight,
     );
     if (!softEdgeAntiAlias) return base.copyWith(color: color);

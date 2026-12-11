@@ -533,7 +533,7 @@ try {
         # 暂存整目录拷贝会把它们混进 zip。在暂存副本上剔除所有非当前安装名单的字体。
         # 注意保留随字体分发的授权文本（OFL.txt）：SIL OFL 条件 2 要求授权文件与
         # 字体一同分发，剔除逻辑不能把它当"旧残留"删掉。
-        $keepEntries = @('MD3MusicSans.ttf', 'OFL.txt')
+        $keepEntries = @('MD3MusicSans.ttf', 'MD3MusicSans-Bold.ttf', 'OFL.txt')
         foreach ($stale in @(Get-ChildItem -Path (Join-Path $appDir 'data/fonts/*') -File -ErrorAction SilentlyContinue)) {
             if ($keepEntries -notcontains $stale.Name) { Remove-ItemBypass $stale.FullName }
         }

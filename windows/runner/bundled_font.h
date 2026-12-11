@@ -14,10 +14,12 @@ namespace md3_bundled_font {
 /// 字体族名（与 .ttf 内部 nameID 1、FontLoader 注册名一致）。
 constexpr wchar_t kFamily[] = L"MD3MusicSans";
 
-/// 相对 exe 目录的字体文件路径：\data\fonts\MD3MusicSans.ttf。
+/// 相对 exe 目录的字体文件路径：\data\fonts\MD3MusicSans.ttf（Medium 500）
+/// 与 \data\fonts\MD3MusicSans-Bold.ttf（Bold 700）。
 constexpr wchar_t kRelativePath[] = L"\\data\\fonts\\MD3MusicSans.ttf";
+constexpr wchar_t kBoldRelativePath[] = L"\\data\\fonts\\MD3MusicSans-Bold.ttf";
 
-/// 把字体加载进当前进程（FR_PRIVATE，仅本进程可见；幂等）。
+/// 把双字重内嵌字体加载进当前进程（FR_PRIVATE，仅本进程可见；幂等）。
 ///
 /// 在每个原生窗口第一次绘制前调用一次即可。失败（无 exe 目录 / 文件缺失）
 /// 时静默：CreateFontW 会按族名找不到字体并回落到系统默认，不影响可用性。
@@ -28,11 +30,13 @@ inline void EnsureLoaded() {
   wchar_t exe_path[MAX_PATH]{};
   const DWORD n = GetModuleFileNameW(nullptr, exe_path, MAX_PATH);
   if (n == 0 || n >= MAX_PATH) return;
-  std::wstring font_path(exe_path);
-  const size_t slash = font_path.find_last_of(L"\\/");
-  if (slash != std::wstring::npos) font_path.resize(slash);
-  font_path += kRelativePath;
-  AddFontResourceExW(font_path.c_str(), FR_PRIVATE, nullptr);
+  std::wstring base_dir(exe_path);
+  const size_t slash = base_dir.find_last_of(L"\\/");
+  if (slash != std::wstring::npos) base_dir.resize(slash);
+  const std::wstring regular_path = base_dir + kRelativePath;
+  const std::wstring bold_path = base_dir + kBoldRelativePath;
+  AddFontResourceExW(regular_path.c_str(), FR_PRIVATE, nullptr);
+  AddFontResourceExW(bold_path.c_str(), FR_PRIVATE, nullptr);
 }
 
 }  // namespace md3_bundled_font

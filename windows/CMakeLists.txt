@@ -288,6 +288,7 @@ set(INSTALL_BUNDLE_LIB_DIR "${CMAKE_INSTALL_PREFIX}")
 # 按 OFL 条件 3 改名，不使用保留字体名 Source），全局 UI / 歌词 / 原生悬浮窗共用。
 install(FILES
   "${CMAKE_SOURCE_DIR}/runner/fonts/MD3MusicSans.ttf"
+  "${CMAKE_SOURCE_DIR}/runner/fonts/MD3MusicSans-Bold.ttf"
   "${CMAKE_SOURCE_DIR}/runner/fonts/OFL.txt"
   DESTINATION "${INSTALL_BUNDLE_DATA_DIR}/fonts" COMPONENT Runtime)
 

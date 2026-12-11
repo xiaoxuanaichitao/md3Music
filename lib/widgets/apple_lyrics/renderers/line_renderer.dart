@@ -972,6 +972,7 @@ class LineRenderer {
             fontSize: fontSize,
             height: LyricLayout.lineHeight,
             fontFamily: LyricLayout.fontFamily,
+            fontFamilyFallback: LyricLayout.fontFamilyFallback,
             fontWeight: LyricLayout.fontWeight,
           ),
         ),

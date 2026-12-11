@@ -318,7 +318,7 @@ class LyricPreferences extends ChangeNotifier {
   static int get maxFontWeightForCurrentPlatform =>
       Platform.isWindows ? 900 : maxFontWeight;
   static int get defaultFontWeightForCurrentPlatform =>
-      Platform.isWindows ? 900 : _deviceDefaultFontWeight;
+      Platform.isWindows ? 700 : _deviceDefaultFontWeight;
 
   /// 行间距（默认 0.8×，范围 0.4~1.2 关于 0.8 对称）。
   ///

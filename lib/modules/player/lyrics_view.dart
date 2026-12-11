@@ -575,12 +575,14 @@ class LyricsViewState extends State<LyricsView> {
       // 用当前行字重测量（当前行字重 >= 非当前行，可保证所有行不截断）
       fontWeight: clampedWeight,
       fontFamily: fontFamily,
+      fontFamilyFallback: WindowsDefaultFont.activeFontFamilyFallback,
     );
     final TextStyle auxStyle = TextStyle(
       fontSize: _auxiliaryFontSize(fontSize),
       height: _auxiliaryLineHeight,
       fontWeight: clampedOther,
       fontFamily: fontFamily,
+      fontFamilyFallback: WindowsDefaultFont.activeFontFamilyFallback,
     );
     // 平衡开关开启时，把 DP 断点落成硬换行；关闭时保持原文交给 Text 自动换行
     _displayTexts = List<String>.generate(n, (i) {
@@ -895,6 +897,8 @@ class LyricsViewState extends State<LyricsView> {
                                 : WindowsDefaultFont.bundledAwareFontWeight(
                                     prefs.otherFontWeight),
                             fontFamily: fontFamily,
+                            fontFamilyFallback:
+                                WindowsDefaultFont.activeFontFamilyFallback,
                             color: lyricTextColor == null
                                 ? (isCurrent
                                     ? colorScheme.primary
@@ -931,6 +935,8 @@ class LyricsViewState extends State<LyricsView> {
                                     WindowsDefaultFont.bundledAwareFontWeight(
                                   prefs.otherFontWeight),
                                 fontFamily: fontFamily,
+                                fontFamilyFallback:
+                                    WindowsDefaultFont.activeFontFamilyFallback,
                                 color: lyricTextColor == null
                                     ? (isCurrent
                                         ? colorScheme.primary.withValues(alpha: 0.7)

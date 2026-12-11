@@ -297,7 +297,7 @@ void DrawGradientText(HDC dc, const std::wstring& text, RECT rect,
                       int font_height) {
   if (text.empty()) return;
   SetBkMode(dc, TRANSPARENT);
-  HFONT font = CreateFontW(font_height, 0, 0, 0, FW_MEDIUM, FALSE, FALSE,
+  HFONT font = CreateFontW(font_height, 0, 0, 0, FW_BOLD, FALSE, FALSE,
                            FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                            CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
                            DEFAULT_PITCH, kFontFamily);
@@ -353,7 +353,7 @@ void DrawWrappedText(HDC dc, const std::wstring& text, RECT rect,
                      std::uint32_t color, int font_height) {
   if (text.empty()) return;
   SetBkMode(dc, TRANSPARENT);
-  HFONT font = CreateFontW(font_height, 0, 0, 0, FW_MEDIUM, FALSE, FALSE,
+  HFONT font = CreateFontW(font_height, 0, 0, 0, FW_BOLD, FALSE, FALSE,
                            FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                            CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
                            DEFAULT_PITCH, kFontFamily);
@@ -456,7 +456,7 @@ void DrawTimedWords(HDC dc, const std::wstring& full_text,
   }
 
   SetBkMode(dc, TRANSPARENT);
-  HFONT font = CreateFontW(font_height, 0, 0, 0, FW_MEDIUM, FALSE, FALSE,
+  HFONT font = CreateFontW(font_height, 0, 0, 0, FW_BOLD, FALSE, FALSE,
                            FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                            CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
                            DEFAULT_PITCH, kFontFamily);

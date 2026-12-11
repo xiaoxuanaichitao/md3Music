@@ -6119,6 +6119,7 @@ class _AppleLyricsViewState extends State<AppleLyricsView>
           // 显式注入歌词 fontFamily，与清晰层保持一致，
           // 否则模糊层尺寸与清晰层不匹配
           fontFamily: LyricLayout.fontFamily,
+          fontFamilyFallback: LyricLayout.fontFamilyFallback,
           fontWeight: LyricLayout.fontWeight,
         ),
       );
@@ -6277,6 +6278,7 @@ class _AppleLyricsViewState extends State<AppleLyricsView>
           fontSize: LyricLayout.translationFontSize(fontSize),
           height: LyricLayout.translationLineHeight,
           fontFamily: LyricLayout.fontFamily,
+          fontFamilyFallback: LyricLayout.fontFamilyFallback,
           fontWeight: LyricLayout.fontWeight,
         ),
       );

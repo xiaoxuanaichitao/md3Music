@@ -1,11 +1,12 @@
 Copyright (c) 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'.
 Copyright (c) 2014-2021 Google LLC (http://www.google.com/).
 
-This Font Software is a modified version of Noto Sans SC / Source Han Sans,
-subset to cover GB2312 CJK plus Japanese kana and Korean Hangul, and renamed
-to "MD3MusicSans" (the Reserved Font Name "Source" is not used, per OFL 1.1
-condition 3). The modification and redistribution are licensed under the
-SIL Open Font License, Version 1.1.
+This Font Software is a modified version of Noto Sans SC / Source Han Sans
+(Medium 500 & Bold 700), subset to cover Simplified Chinese (GB2312), common
+Traditional Chinese (Big5), Japanese Kanji & Kana (JIS X 0208), Korean Hangul,
+and Latin/Symbols, and renamed to "MD3MusicSans" (the Reserved Font Name
+"Source" is not used, per OFL 1.1 condition 3). The modification and
+redistribution are licensed under the SIL Open Font License, Version 1.1.
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:
