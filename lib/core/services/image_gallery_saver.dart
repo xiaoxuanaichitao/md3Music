@@ -175,7 +175,7 @@ class ImageGallerySaver {
     if (bytes.length > maxVideoBytes) throw const ImageSaveException('视频文件过大');
 
     final rawName = fileName ??
-        'TianLe_dycover_${(now ?? DateTime.now()).millisecondsSinceEpoch}.mp4';
+        'TaoTone_dycover_${(now ?? DateTime.now()).millisecondsSinceEpoch}.mp4';
     final name =
         rawName.toLowerCase().endsWith('.mp4') ? rawName : '$rawName.mp4';
     final dir = await (tempDir ?? getTemporaryDirectory)();
@@ -217,10 +217,10 @@ class ImageGallerySaver {
     final userProfile = Platform.environment['USERPROFILE'];
     Directory saveDir;
     if (userProfile != null && userProfile.isNotEmpty) {
-      saveDir = Directory('$userProfile\\Pictures\\天乐');
+      saveDir = Directory('$userProfile\\Pictures\\桃音TaoTone');
     } else {
       final docDir = await getApplicationDocumentsDirectory();
-      saveDir = Directory('${docDir.path}\\天乐');
+      saveDir = Directory('${docDir.path}\\桃音TaoTone');
     }
     if (!saveDir.existsSync()) {
       await saveDir.create(recursive: true);
@@ -239,7 +239,7 @@ class ImageGallerySaver {
     try {
       await saveImageToGallery(url);
       if (defaultTargetPlatform == TargetPlatform.windows) {
-        showToast('已保存到相册 (Pictures/天乐)');
+        showToast('已保存到相册 (Pictures/桃音TaoTone)');
       } else {
         showToast('已保存到相册');
       }
@@ -264,7 +264,7 @@ class ImageGallerySaver {
     try {
       await saveBytesToGallery(bytes, fileName: fileName);
       if (defaultTargetPlatform == TargetPlatform.windows) {
-        showToast('已保存到相册 (Pictures/天乐)');
+        showToast('已保存到相册 (Pictures/桃音TaoTone)');
       } else {
         showToast('已保存到相册');
       }

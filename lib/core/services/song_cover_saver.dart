@@ -39,7 +39,7 @@ class SongCoverSaver {
     final salt = (DateTime.now().millisecondsSinceEpoch % 10000)
         .toString()
         .padLeft(4, '0');
-    return 'TianLe_${name}_$salt.$extension';
+    return 'TaoTone_${name}_$salt.$extension';
   }
 
   /// 解析歌曲对应的 albumAudioId（优先自身字段，其次匹配缓存，最后在线查询详情）。
@@ -93,9 +93,9 @@ class SongCoverSaver {
       final success = await saveSongCover(context, song);
       if (success) {
         if (defaultTargetPlatform == TargetPlatform.windows) {
-          showToast('封面已保存到相册 (Pictures/天乐)');
+          showToast('封面已保存到相册 (Pictures/桃音TaoTone)');
         } else {
-          showToast('封面已保存到系统相册 (Pictures/天乐)');
+          showToast('封面已保存到系统相册 (Pictures/桃音TaoTone)');
         }
         return true;
       } else {
@@ -122,9 +122,9 @@ class SongCoverSaver {
       final success = await saveDynamicCover(context, song);
       if (success) {
         if (defaultTargetPlatform == TargetPlatform.windows) {
-          showToast('动态封面已保存到相册 (Pictures/天乐)');
+          showToast('动态封面已保存到相册 (Pictures/桃音TaoTone)');
         } else {
-          showToast('动态封面已保存到系统相册 (Movies/天乐)');
+          showToast('动态封面已保存到系统相册 (Movies/桃音TaoTone)');
         }
         return true;
       } else {

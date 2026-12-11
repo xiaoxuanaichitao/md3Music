@@ -66,9 +66,6 @@ import '../../widgets/player_seek_bar.dart';
 import '../../widgets/tv_dropdown_menu.dart';
 import '../../core/theme/app_dimens.dart';
 import '../../core/theme/app_theme.dart';
-import '../../core/theme/crystal_ui_theme.dart';
-import '../../core/widgets/crystal_ui_elements.dart';
-import '../crystal_ui/crystal_ui_kit.dart';
 import '../../core/theme/motion_constants.dart';
 import '../../data/repositories/settings_repository.dart';
 import '../../data/repositories/song_match_repository.dart';
@@ -2376,7 +2373,6 @@ class _SettingsPageState extends State<SettingsPage>
   /// 清除键全部沿用原 `TextField` 真身。关闭玻璃时逐像素沿用原样式。
   Widget _buildSearchField(ColorScheme colorScheme) {
     final bool glass = kLiquidGlassSupported && kLiquidGlassEnabled.value;
-    final bool crystal = isCrystalUi(context);
     final Widget field = TextField(
       controller: _searchController,
       focusNode: _searchFocusNode,
@@ -2385,14 +2381,7 @@ class _SettingsPageState extends State<SettingsPage>
       textInputAction: TextInputAction.search,
       decoration: InputDecoration(
         hintText: '搜索设置项',
-        hintStyle: crystal
-            ? TextStyle(
-                fontSize: 13.5,
-                letterSpacing: 0.45,
-                color: colorScheme.onSurfaceVariant,
-              )
-            : null,
-        prefixIcon: Icon(Icons.search, size: crystal ? 18 : 20),
+        prefixIcon: const Icon(Icons.search, size: 20),
         suffixIcon: _searchQuery.isEmpty
             ? null
             : AppIconButton(
@@ -2404,12 +2393,11 @@ class _SettingsPageState extends State<SettingsPage>
               ),
         isDense: true,
         filled: true,
-        // 玻璃与绯晶模式填充改透明：交由外层壳层呈现。
-        fillColor: (glass || crystal)
+        fillColor: glass
             ? Colors.transparent
             : colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
         border: OutlineInputBorder(
-          borderRadius: crystal && !glass ? BorderRadius.zero : AppRadius.xlAll,
+          borderRadius: AppRadius.xlAll,
           borderSide: BorderSide.none,
         ),
       ),
@@ -2435,12 +2423,6 @@ class _SettingsPageState extends State<SettingsPage>
                   child: field,
                 ),
               ),
-            )
-          : crystal
-          ? CrystalSearchFieldShell(
-              focused: _searchFocusNode.hasFocus,
-              height: 42,
-              child: field,
             )
           : field,
     );
@@ -3583,33 +3565,14 @@ class _SettingsPageState extends State<SettingsPage>
                               ? '跟随系统壁纸取色'
                               : '手动选择种子色')),
             ),
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (themeProvider.crystalUiEnabled &&
-                    themeProvider.manualSeedColor != null &&
-                    !themeProvider.useDynamicColor &&
-                    !themeProvider.useCoverSeedColor &&
-                    !(themeProvider.isBackgroundImageEffective &&
-                        themeProvider.useBackgroundMonet))
-                  AppIconButton(
-                    tooltip: '恢复默认绯红',
-                    icon: const Icon(Icons.restart_alt, size: 18),
-                    onPressed: () => themeProvider.setManualSeedColor(null),
-                  ),
-                Container(
-                  width: 24,
-                  height: 24,
-                  decoration: BoxDecoration(
-                    color: themeProvider.crystalUiEnabled
-                        ? (themeProvider.crystalAccentSeedColor ??
-                              CrystalPalette.lightCrimson)
-                        : themeProvider.effectiveSeedColor,
-                    shape: BoxShape.circle,
-                    border: Border.all(color: colorScheme.outline, width: 1.5),
-                  ),
-                ),
-              ],
+            trailing: Container(
+              width: 24,
+              height: 24,
+              decoration: BoxDecoration(
+                color: themeProvider.effectiveSeedColor,
+                shape: BoxShape.circle,
+                border: Border.all(color: colorScheme.outline, width: 1.5),
+              ),
             ),
             onTap: () => _showSeedColorPicker(themeProvider),
           ),
@@ -3682,41 +3645,6 @@ class _SettingsPageState extends State<SettingsPage>
             ),
           ),
         ),
-        // 绯晶雅韵 UI：高雅切面晶石 + 绯红宝石 + 细线星轨（全平台可用，浅深双色自适应）
-        // search: 绯晶雅韵 绯晶 晶石 菱形 高雅 UI 皮肤 风格 crystal crimson
-        _buildGroupLabel('绯晶雅韵', colorScheme),
-        Builder(
-          builder: (context) {
-            final crystalEnabled =
-                context.watch<ThemeProvider>().crystalUiEnabled;
-            Future<void> toggleCrystal(bool value) async {
-              AppHaptics.lightImpact(HapticCategory.control);
-              if (value && kLiquidGlassSupported && kLiquidGlassEnabled.value) {
-                await applyLiquidGlassEnabled(false, _settingsRepository);
-              }
-              if (!context.mounted) return;
-              await context.read<ThemeProvider>().setCrystalUiEnabled(value);
-            }
-
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                CrystalUiPreviewCard(
-                  enabled: crystalEnabled,
-                  onToggle: () => toggleCrystal(!crystalEnabled),
-                ),
-                AppSwitchTile(
-                  title: const Text('绯晶雅韵 UI'),
-                  subtitle: const Text(
-                    '雪花石膏 / 曜石晶簇画布 + 绯红切面菱形底栏 + 细线切角卡片',
-                  ),
-                  value: crystalEnabled,
-                  onChanged: toggleCrystal,
-                ),
-              ],
-            );
-          },
-        ),
         // 液态玻璃外观：Android 手机版与 Windows 桌面版显示（TV 不出现）。
         // search: 液态玻璃 玻璃 UI 液态 玻璃 悬浮底栏 悬浮播放器 liquid glass prism
         if (kLiquidGlassSupported) ...[
@@ -3728,9 +3656,6 @@ class _SettingsPageState extends State<SettingsPage>
               subtitle: const Text('悬浮玻璃底栏 + 悬浮播放器 + 玻璃按钮'),
               value: enabled,
               onChanged: (value) async {
-                if (value && context.read<ThemeProvider>().crystalUiEnabled) {
-                  await context.read<ThemeProvider>().setCrystalUiEnabled(false);
-                }
                 await applyLiquidGlassEnabled(value, _settingsRepository);
               },
             ),
@@ -6031,27 +5956,10 @@ class _SettingsPageState extends State<SettingsPage>
       context: context,
       showDragHandle: true,
       builder: (ctx) => SeedColorPicker(
-        currentColor: themeProvider.crystalUiEnabled
-            ? (themeProvider.manualSeedColor ?? CrystalPalette.lightCrimson)
-            : (themeProvider.manualSeedColor ?? AppTheme.defaultSeedColor),
-        presetColors: themeProvider.crystalUiEnabled
-            ? const [
-                CrystalPalette.lightCrimson, // 绯红默认
-                Color(0xFF0061A4), // 蓝
-                Color(0xFF6750A4), // 紫
-                Color(0xFF006A6A), // 青绿
-                Color(0xFF386A20), // 绿
-                Color(0xFF7E5700), // 金琥珀
-                Color(0xFF984061), // 蔷薇
-              ]
-            : null,
+        currentColor:
+            themeProvider.manualSeedColor ?? AppTheme.defaultSeedColor,
         onSelected: (color) {
-          if (themeProvider.crystalUiEnabled &&
-              color.toARGB32() == CrystalPalette.lightCrimson.toARGB32()) {
-            themeProvider.setManualSeedColor(null);
-          } else {
-            themeProvider.setManualSeedColor(color);
-          }
+          themeProvider.setManualSeedColor(color);
           Navigator.pop(ctx);
         },
       ),
@@ -7951,8 +7859,8 @@ class _SettingsPageState extends State<SettingsPage>
           title: const Text('新版本提醒'),
           subtitle: Text(
             Platform.isWindows
-                ? '启动时检查天乐新版本并展示更新说明'
-                : '启动时检查天乐 GitHub 发布的新版本，发现后提示一次',
+                ? '启动时检查桃音TaoTone新版本并展示更新说明'
+                : '启动时检查桃音TaoTone GitHub 发布的新版本，发现后提示一次',
           ),
           value: _updateReminderEnabled,
           onChanged: (value) {
@@ -7980,13 +7888,13 @@ class _SettingsPageState extends State<SettingsPage>
                 ? (_isCheckingWindowsUpdate
                       ? '正在检查 GitHub Release…'
                       : (pendingVersion.isEmpty
-                            ? '检查并下载天乐 Windows 更新'
+                            ? '检查并下载桃音TaoTone Windows 更新'
                             : '有新版 v$pendingVersion 可用，点击更新'))
                 : (_isCheckingAndroidUpdate
-                      ? '正在检查天乐最新版本…'
+                      ? '正在检查桃音TaoTone最新版本…'
                       : (pendingVersion.isEmpty
-                            ? '点击检查天乐新版本 (xiaoxuanaichitao/md3Music)'
-                            : '发现天乐新版 v$pendingVersion，点击前往下载')),
+                            ? '点击检查桃音TaoTone新版本 (xiaoxuanaichitao/md3Music)'
+                            : '发现桃音TaoTone新版 v$pendingVersion，点击前往下载')),
           ),
           leading: const Icon(Icons.system_update_outlined),
           trailing: (Platform.isWindows
@@ -8113,7 +8021,7 @@ class _SettingsPageState extends State<SettingsPage>
           onTap: () {
             showLicensePage(
               context: context,
-              applicationName: '天乐',
+              applicationName: '桃音TaoTone',
               applicationVersion: _appVersion.isEmpty
                   ? kBuildAppVersion
                   : _appVersion,
@@ -8145,7 +8053,7 @@ class _SettingsPageState extends State<SettingsPage>
         return;
       }
       if (!result.hasUpdate) {
-        showToast('当前已是天乐最新版本 (v${result.currentVersion})', long: true);
+        showToast('当前已是桃音TaoTone最新版本 (v${result.currentVersion})', long: true);
         return;
       }
       setState(() => _pendingUpdateVersion = release.version);
@@ -8160,7 +8068,7 @@ class _SettingsPageState extends State<SettingsPage>
       await showDialog<void>(
         context: context,
         builder: (dialogCtx) => AlertDialog(
-          title: Text('发现天乐新版本 ${release.tagName}'),
+          title: Text('发现桃音TaoTone新版本 ${release.tagName}'),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,

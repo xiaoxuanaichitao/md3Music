@@ -540,17 +540,14 @@ class SettingsRepository {
     await prefs.setBool(_keyMd3eComponentTheme, value);
   }
 
-  /// 「绯晶雅韵 UI」开关（新用户默认开启）：高雅切面晶石 + 细线星轨外观风格，支持自定义换色。
+  /// 「绯晶雅韵 UI」已移除，保留键名仅用于清理旧版残留偏好。
   static const String _keyCrystalUiEnabled = 'settings_crystal_ui_enabled';
 
-  Future<bool> getCrystalUiEnabled() async {
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getBool(_keyCrystalUiEnabled) ?? true;
-  }
+  Future<bool> getCrystalUiEnabled() async => false;
 
   Future<void> setCrystalUiEnabled(bool value) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(_keyCrystalUiEnabled, value);
+    await prefs.remove(_keyCrystalUiEnabled);
   }
 
   /// 「我的收藏」双列显示开关（默认关闭，用户可一键在单列 / 双列间切换并持久化）。

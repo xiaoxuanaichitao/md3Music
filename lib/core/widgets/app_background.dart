@@ -6,7 +6,6 @@ import 'package:provider/provider.dart';
 
 import '../build_flags.dart';
 import '../../providers/theme_provider.dart';
-import 'crystal_ui_elements.dart';
 
 /// 内置保底壁纸：用户未选择自定义背景图（或清除后）时作为默认背景。
 const String kDefaultWallpaperAsset = 'assets/images/default_wallpaper.jpg';
@@ -54,9 +53,6 @@ class AppBackground extends StatelessWidget {
     // 页面回到不透明纯色。色带问题应在**渲染层**解决（各页顶部区域与主体
     // 用同一 provider / 同一 opacity），不该拿"不渲染"当解法。
     if (!tp.useBackgroundImage) {
-      if (tp.crystalUiEnabled) {
-        return const CrystalAmbientBackground();
-      }
       return const SizedBox.shrink();
     }
     final colorScheme = Theme.of(context).colorScheme;

@@ -133,7 +133,7 @@ class UpdateCheckService {
 
   void _notify(ReleaseInfo release, String current) {
     final currentPart = current.isEmpty ? '' : '（当前 $current）';
-    _notifier('天乐发现新版本 ${release.tagName}$currentPart，可在「设置 → 关于」中更新');
+    _notifier('桃音TaoTone发现新版本 ${release.tagName}$currentPart，可在「设置 → 关于」中更新');
   }
 
   /// 手动检查更新（忽略 12 小时冷却与已提醒记录），返回最新 Release 信息。

@@ -130,8 +130,8 @@ class ThemeProvider extends ChangeNotifier {
   bool _emphasizedTypography = true;
   // MD3E 表现力组件样式（胶囊按钮/新版弹层/开关主题）：默认关闭，保留经典风格
   bool _md3eComponentTheme = false;
-  // 绯晶雅韵 UI（雪花石膏/曜石晶簇画布 + 切面菱形底栏 + 细线星轨）：新用户默认开启
-  bool _crystalUiEnabled = true;
+  // 绯晶雅韵（结晶）UI 已全面移除，恒为 false。
+  bool get crystalUiEnabled => false;
 
   ThemeMode get themeMode => _themeMode;
   bool get useDynamicColor => _useDynamicColor;
@@ -188,7 +188,6 @@ class ThemeProvider extends ChangeNotifier {
   Color? get backgroundSeedColor => _backgroundSeedColor;
   bool get emphasizedTypographyEnabled => _emphasizedTypography;
   bool get md3eComponentThemeEnabled => _md3eComponentTheme;
-  bool get crystalUiEnabled => _crystalUiEnabled;
 
   /// 文字阴影是否实际生效：开关本身开启 **且** 已启用自定义背景图片。
   /// 未启用背景图时纯色主题自带足够对比度，阴影只会让文字发虚，故不生效。
@@ -588,18 +587,14 @@ class ThemeProvider extends ChangeNotifier {
     await SettingsRepository().setMd3eComponentThemeEnabled(enabled);
   }
 
-  /// 加载「绯晶雅韵 UI」开关（默认关闭）。
+  /// 清理历史「绯晶雅韵 UI」持久化状态，确保旧版升级用户自动恢复默认风格。
   Future<void> _loadCrystalUi() async {
-    _crystalUiEnabled = await SettingsRepository().getCrystalUiEnabled();
-    notifyListeners();
+    await SettingsRepository().setCrystalUiEnabled(false);
   }
 
-  /// 切换「绯晶雅韵 UI」开关并持久化。
+  /// 绯晶雅韵 UI 已移除，始终保持关闭。
   Future<void> setCrystalUiEnabled(bool enabled) async {
-    if (_crystalUiEnabled == enabled) return;
-    _crystalUiEnabled = enabled;
-    notifyListeners();
-    await SettingsRepository().setCrystalUiEnabled(enabled);
+    await SettingsRepository().setCrystalUiEnabled(false);
   }
 
   /// MD3E 配色风格（`DynamicSchemeVariant`）。

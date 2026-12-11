@@ -70,7 +70,6 @@ import 'main.dart'
         pendingShortcutType,
         shortcutTabRequest;
 import 'modules/discover/discover_page.dart';
-import 'modules/crystal_ui/crystal_app_shell.dart';
 import 'modules/mcp/mcp_app_features.dart';
 import 'modules/mcp/mcp_confirm_dialog.dart';
 import 'modules/mcp/mcp_local_library.dart';
@@ -902,7 +901,7 @@ class _AppViewState extends State<_AppView> {
     final predictiveBack = kPredictiveBackEnabled.value;
 
     return MaterialApp(
-      title: '天乐',
+      title: '桃音TaoTone',
       debugShowCheckedModeBanner: false,
       scrollBehavior: isWindowsDesktop ? const _DesktopScrollBehavior() : null,
       // prism（液态玻璃）组件自带文案（搜索框 / 上下文菜单等）必须能取到
@@ -925,8 +924,6 @@ class _AppViewState extends State<_AppView> {
           predictiveBack: predictiveBack,
           schemeVariant: themeProvider.colorSchemeVariant,
           md3eComponents: themeProvider.md3eComponentThemeEnabled,
-          crystalUi: themeProvider.crystalUiEnabled,
-          crystalAccentSeed: themeProvider.crystalAccentSeedColor,
         ),
         themeProvider,
       ),
@@ -941,8 +938,6 @@ class _AppViewState extends State<_AppView> {
           predictiveBack: predictiveBack,
           schemeVariant: themeProvider.colorSchemeVariant,
           md3eComponents: themeProvider.md3eComponentThemeEnabled,
-          crystalUi: themeProvider.crystalUiEnabled,
-          crystalAccentSeed: themeProvider.crystalAccentSeedColor,
         ),
         themeProvider,
       ),
@@ -1170,10 +1165,6 @@ class _AppViewState extends State<_AppView> {
     ThemeProvider themeProvider,
   ) {
     if (!themeProvider.useBackgroundImage) {
-      if (themeProvider.crystalUiEnabled) {
-        // 绯晶雅韵模式：Scaffold 透明以便底层 CrystalAmbientBackground 矢量星轨/晶屑底纹透出
-        return base.copyWith(scaffoldBackgroundColor: Colors.transparent);
-      }
       return base;
     }
     final cs = base.colorScheme;
@@ -1189,21 +1180,10 @@ class _AppViewState extends State<_AppView> {
       navigationBarTheme: base.navigationBarTheme.copyWith(
         backgroundColor: cs.surface.withValues(alpha: 0.2),
         indicatorColor: Colors.transparent,
-        iconTheme: themeProvider.crystalUiEnabled
-            ? WidgetStateProperty.resolveWith((states) {
-                if (states.contains(WidgetState.selected)) {
-                  return IconThemeData(color: cs.primary, size: 22);
-                }
-                return IconThemeData(color: cs.onSurfaceVariant, size: 22);
-              })
-            : base.navigationBarTheme.iconTheme,
       ),
       navigationRailTheme: base.navigationRailTheme.copyWith(
         backgroundColor: cs.surface.withValues(alpha: 0.2),
         indicatorColor: Colors.transparent,
-        selectedIconTheme: themeProvider.crystalUiEnabled
-            ? IconThemeData(color: cs.primary, size: 22)
-            : base.navigationRailTheme.selectedIconTheme,
       ),
       drawerTheme: base.drawerTheme.copyWith(
         backgroundColor: cs.surface.withValues(alpha: 0.96),
@@ -1387,8 +1367,6 @@ class _MainLayoutState extends State<_MainLayout>
   /// 先回退当前 Tab 的中央内容栈（见横屏平板重设计计划 4.4 / 六）。
   final GlobalKey<DesktopShellState> _desktopShellKey =
       GlobalKey<DesktopShellState>();
-  final GlobalKey<CrystalAppShellState> _crystalShellKey =
-      GlobalKey<CrystalAppShellState>();
 
   /// 注册给 [DesktopInputRouter] 的两个出口（dispose 时按 identical 只清自己那份）。
   Future<bool> Function()? _desktopBackHandler;
@@ -3114,20 +3092,7 @@ class _MainLayoutState extends State<_MainLayout>
               ),
             );
           },
-          child: context.watch<ThemeProvider>().crystalUiEnabled && !kTvBuild
-              ? CrystalAppShell(
-                  key: _crystalShellKey,
-                  visibleTabs: visibleTabs,
-                  selectedIndex: _selectedIndex,
-                  pageBuilder: _buildPageForTab,
-                  onDestinationSelected: (index) {
-                    if (isFullPlayerOnTop) return;
-                    setState(() {
-                      _selectedIndex = index;
-                    });
-                  },
-                )
-              : isDesktopLayout(context)
+          child: isDesktopLayout(context)
               ? DesktopShell(
                   key: _desktopShellKey,
                   visibleTabs: visibleTabs,
@@ -3277,10 +3242,6 @@ class _MainLayoutState extends State<_MainLayout>
     if (rootNav != null && rootNav.canPop()) {
       // ignore: discarded_futures
       await rootNav.maybePop();
-      return true;
-    }
-    // 绯晶雅韵外壳：若不在殿堂首页，返回键先回到绯晶殿堂首页。
-    if (_crystalShellKey.currentState?.handleBackPressed() ?? false) {
       return true;
     }
     // 桌面布局：先回退当前 Tab 的中央内容栈（详情页返回），空栈才继续。

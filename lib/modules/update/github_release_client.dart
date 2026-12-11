@@ -41,12 +41,12 @@ class GithubReleaseClient implements ReleaseSource {
             ),
           );
 
-  /// 检测目标（天乐专属仓库；换仓库只改这两行）
+  /// 检测目标（桃音TaoTone专属仓库；换仓库只改这两行）
   static const String owner = 'xiaoxuanaichitao';
   static const String repo = 'md3Music';
 
   /// GitHub 要求 User-Agent 非空，显式声明产品标识避免被拒。
-  static const String userAgent = 'TianLe';
+  static const String userAgent = 'TaoTone';
 
   static final Uri apiLatestUri = Uri.parse(
     'https://api.github.com/repos/$owner/$repo/releases/latest',

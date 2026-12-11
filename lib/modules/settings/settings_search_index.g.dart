@@ -13,7 +13,6 @@ const List<({String label, String category, String subpage, String aliases})>
   (label: '封面动态取色', category: '外观', subpage: '主题与配色', aliases: '动态取色 封面'),
   (label: '主题色', category: '外观', subpage: '主题与配色', aliases: '主题 颜色 换肤 hex 十六进制 色号 取色'),
   (label: '配色风格', category: '外观', subpage: '主题与配色', aliases: '配色风格 配色 色彩 主题色 变体 expressive 饱和 表现力 取色'),
-  (label: '绯晶雅韵 UI', category: '外观', subpage: '主题与配色', aliases: '绯晶雅韵 绯晶 晶石 菱形 高雅 UI 皮肤 风格 crystal crimson'),
   (label: '液态玻璃 UI（Beta）', category: '外观', subpage: '主题与配色', aliases: '液态玻璃 玻璃 UI 液态 玻璃 悬浮底栏 悬浮播放器 liquid glass prism'),
   (label: '自定义调节', category: '外观', subpage: '主题与配色', aliases: '自定义调节 参数 折射 高光 磨砂 着色 liquid glass custom settings'),
   (label: '主题与配色', category: '外观', subpage: '主题与配色', aliases: ''),

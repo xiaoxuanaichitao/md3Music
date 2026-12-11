@@ -100,12 +100,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "com.md3music" "\0"
-            VALUE "FileDescription", "TianLe" "\0"
+            VALUE "FileDescription", "TaoTone" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "TianLe" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 TianLe. All rights reserved." "\0"
+            VALUE "InternalName", "TaoTone" "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 TaoTone. All rights reserved." "\0"
             VALUE "OriginalFilename", "md3Music.exe" "\0"
-            VALUE "ProductName", "TianLe" "\0"
+            VALUE "ProductName", "TaoTone" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

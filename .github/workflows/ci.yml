@@ -119,14 +119,14 @@ jobs:
           apk_dir="build/app/outputs/flutter-apk"
           ver="$(grep -m1 '^version:' pubspec.yaml | sed 's/^version:[[:space:]]*//' | cut -d+ -f1)"
           echo "VER=${ver}" >> "$GITHUB_ENV"
-          mv "$apk_dir/app-arm64-v8a-lite-release.apk" "$apk_dir/TianLe-${ver}.apk"
+          mv "$apk_dir/app-arm64-v8a-lite-release.apk" "$apk_dir/TaoTone-${ver}.apk"
           ls -lh "$apk_dir"/
 
       - name: Upload standard APK (arm64-v8a, Skia)
         uses: actions/upload-artifact@v4
         with:
-          name: 天乐-标准版-64位
-          path: build/app/outputs/flutter-apk/TianLe-${{ env.VER }}.apk
+          name: 桃音TaoTone-标准版-64位
+          path: build/app/outputs/flutter-apk/TaoTone-${{ env.VER }}.apk
           if-no-files-found: error
           retention-days: 7
 
@@ -221,20 +221,20 @@ jobs:
           ./scripts/tasks/windows.ps1 -PackageOnly -NoPause -OutDir .
           $zip = Get-ChildItem -Filter "md3music-windows-*.zip" | Select-Object -First 1
           if (-not $zip) { throw "未找到打包产出的 zip" }
-          $targetName = "TianLe-Windows-$($env:VER).zip"
+          $targetName = "TaoTone-Windows-$($env:VER).zip"
           Move-Item -Force $zip.FullName $targetName
           Get-Item $targetName | Select-Object Name, Length
 
       - name: Upload Windows portable zip
         uses: actions/upload-artifact@v4
         with:
-          name: 天乐-Windows电脑版
-          path: TianLe-Windows-${{ env.VER }}.zip
+          name: 桃音TaoTone-Windows电脑版
+          path: TaoTone-Windows-${{ env.VER }}.zip
           if-no-files-found: error
           retention-days: 7
 
   publish-release:
-    name: Publish TianLe Release
+    name: Publish TaoTone Release
     needs: [build-android, build-windows]
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
@@ -251,47 +251,41 @@ jobs:
       - name: Download Android APK artifact
         uses: actions/download-artifact@v4
         with:
-          name: 天乐-标准版-64位
+          name: 桃音TaoTone-标准版-64位
           path: release-assets
 
       - name: Download Windows ZIP artifact
         uses: actions/download-artifact@v4
         with:
-          name: 天乐-Windows电脑版
+          name: 桃音TaoTone-Windows电脑版
           path: release-assets
 
       - name: List release assets
         run: ls -lh release-assets/
 
-      - name: Create TianLe Release
+      - name: Create TaoTone Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.VER }}-b${{ github.run_number }}
-          name: 天乐 v${{ env.VER }}
+          name: 桃音TaoTone v${{ env.VER }}
           body: |
-            ## 天乐 v${{ env.VER }}（个人专版）
+            ## 桃音TaoTone v${{ env.VER }}（个人专版）
 
             ### 📥 下载安装
-            - **TianLe-${{ env.VER }}.apk** — Android 标准版 64位（arm64-v8a，Skia 渲染引擎，支持覆盖更新）
-            - **TianLe-Windows-${{ env.VER }}.zip** — Windows 64位桌面便携版（自带 VC++ 运行库与本地 Rust 服务，解压后直接双击运行 `md3Music.exe`）
+            - **TaoTone-${{ env.VER }}.apk** — Android 标准版 64位（arm64-v8a，Skia 渲染引擎，支持覆盖更新）
+            - **TaoTone-Windows-${{ env.VER }}.zip** — Windows 64位桌面便携版（自带 VC++ 运行库与本地 Rust 服务，解压后直接双击运行 `md3Music.exe`）
 
             ### ✨ 核心亮点
-            - **电脑版歌词字体重塑（苹果 / 安卓默认现代无衬线粗体风格）**：
-              - 升级内置双字重现代无衬线字族（Noto Sans SC 同源 Medium 500 + Bold 700，字符集扩展至 12,296 字形，全面覆盖简/繁中文、日文汉字假名、韩文及拉丁符号），彻底告别残缺字掉回宋体（SimSun）与单薄字重问题
-              - 解除高字重钳制，歌词默认启用苹果/安卓同款 Bold 700 粗体，并加入 `PingFang SC / SF Pro Display / Noto Sans SC / HarmonyOS Sans SC / MiSans / Microsoft YaHei UI` 无衬线回退链，覆盖应用内 AM/MD3 歌词与 Windows 桌面悬浮歌词
-            - **Windows 电脑版 UI 与交互全面重塑（仅 Windows 默认启用，设置可切回旧版，不影响安卓端）**：
-              - **一体化桌面顶栏**：融合「天乐」品牌标识、侧栏折叠开关、浏览器式后退/前进、全局搜索框（支持 `Ctrl+K` / `Ctrl+F` 聚焦）、可拖动窗口区、主题切换、独立**真全屏按钮 (F11)** 与系统窗口三键
-              - **现代左侧侧边栏**：告别居中留白，顶部主导航 + 快捷「我的歌单」列表（缓存秒开 + 云端自动同步）+ 底部账号状态卡片，支持拖拽调宽与一键折叠
-              - **完整桌面底部播放条**：常驻稳态底栏，新增应用内**静音/常驻音量条（支持滚轮微调）**、**右侧滑出播放队列抽屉**、**桌面歌词一键开关（「词」）**、实时音质徽章与拖动预览不卡顿的进度条
-              - **修复 Windows 真全屏与窗口 Bug**：原生 `WS_POPUP` + `ITaskbarList2::MarkFullscreenWindow` 彻底隐藏任务栏实现真正 100% 边缘全屏，全屏时隐藏顶栏（鼠标触顶自动平滑浮现控制条，支持 `F11` / `Esc` 退出），并修复托盘还原取消最大化、全屏状态不同步、重复回调等原生 Bug
-              - **原生键鼠交互升级**：歌曲行悬停高亮与鼠标位置就地右键菜单、宽屏弹层居中限宽（告别满屏拉宽手机弹窗）、启用鼠标拖拽横向列表、`Ctrl+M` 静音快捷键
-            - **天乐专属更新检测**：手机端与 Windows 桌面端均指向咱们自己仓库，自动检测新版并一键下载
-            - **下载与封面保存**：五档音质下载 + 实时进度 + 同名 `.lrc` 歌词 + 歌单/专辑批量下载 + 1000px 静态/动态封面保存
+            - **全新品牌与图标「桃音TaoTone」**：Android 与 Windows 双端全面换新图标与品牌名称（应用名、窗口标题栏、系统托盘、桌面歌词、下载目录与关于页）
+            - **彻底移除绯晶（结晶）风格 UI**：安卓端与电脑端均彻底删除绯晶 UI 外壳与设置入口，升级后自动清理旧配置，电脑端默认直达现代桌面布局，安卓端回归清爽经典 MD3 风格
+            - **电脑版歌词字体升级（苹果 / 安卓默认无衬线粗体风格）**：内置双字重现代无衬线字体（Medium 500 + Bold 700，12,296 字形全覆盖简繁中日韩拉丁）+ 无衬线回退链，告别宋体
+            - **Windows 电脑版 UI 排版与交互重塑**：一体化顶栏（后退/前进、全局搜索 `Ctrl+K`、独立真全屏 `F11`）、左侧导航+快捷歌单、完整底部播放栏（静音/音量滑块、侧滑播放队列、桌面歌词开关）、歌曲行悬停与光标右键菜单、真全屏无边框彻底隐藏任务栏
+            - **专属更新检测、五档音质下载与高清静/动态封面保存**
           prerelease: false
           make_latest: true
           generate_release_notes: false
           files: |
-            release-assets/TianLe-${{ env.VER }}.apk
-            release-assets/TianLe-Windows-${{ env.VER }}.zip
+            release-assets/TaoTone-${{ env.VER }}.apk
+            release-assets/TaoTone-Windows-${{ env.VER }}.zip
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

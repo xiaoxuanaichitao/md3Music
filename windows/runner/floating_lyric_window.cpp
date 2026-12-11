@@ -572,7 +572,7 @@ bool FloatingLyricWindow::Start(HWND owner, const std::wstring& lyric,
     // 表现为"点悬浮窗毫无反应"。改用 WS_EX_TOOLWINDOW（不进任务栏/Alt-Tab）。
     window_ = CreateWindowExW(
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED, kWindowClass,
-        L"天乐 桌面歌词", WS_POPUP, 0, 0, 800, 96, nullptr, nullptr,
+        L"桃音TaoTone 桌面歌词", WS_POPUP, 0, 0, 800, 96, nullptr, nullptr,
         GetModuleHandleW(nullptr), this);
     if (!window_) return false;
     SetTimer(window_, 1, 16, nullptr);
