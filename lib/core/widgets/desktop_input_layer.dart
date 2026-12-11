@@ -7,6 +7,8 @@ import '../../main.dart' show appNavigatorKey;
 import '../../modules/player/full_player_route.dart' show openFullPlayer;
 import '../../providers/player_provider.dart';
 import '../platform_capabilities.dart';
+import '../services/windows_fullscreen.dart';
+import '../utils/app_toast.dart' show showToast;
 
 /// 桌面「返回 / 前进」的路由出口。
 ///
@@ -26,22 +28,40 @@ abstract final class DesktopInputRouter {
   /// 宿主注册的「前进」。返回 true = 前进历史里有东西并被重建。
   static bool Function()? forwardHandler;
 
+  /// 桌面顶栏全局搜索框聚焦回调（Ctrl+F / Ctrl+K）。
+  static VoidCallback? searchFocusHandler;
+
+  /// 静音前音量记忆，供 Ctrl+M 静音切换恢复。
+  static double _volumeBeforeMute = 1.0;
+
   /// 后退一级（Esc / Alt+← / 鼠标侧键「后退」共用这一条链路）。
   ///
-  /// 宿主已注册时**完全交给宿主**：宿主走到根路由会返回 false，此时本函数什么
-  /// 都不做——桌面端 `Esc` 落到「再按一次退出」会经 `showToast` 弹出原生
-  /// `MessageBoxW` 模态框（Windows 的 Toast 实现，见
-  /// `windows/runner/flutter_window.cpp`），用户在输入框/菜单里按 Esc 绝不该
-  /// 撞上模态框。只有宿主不在场（引导页 / 协议页）才回落根 Navigator。
-  static Future<void> dispatchBack() async {
+  /// 宿主已注册时**完全交给宿主**：宿主走到根路由会返回 false；若当前处于
+  /// Windows 真全屏态则由 Esc 优雅退出全屏，否则什么都不做（不触发 Android
+  /// 双击返回退出）。只有宿主不在场（引导页 / 协议页）才回落根 Navigator。
+  static Future<void> dispatchBack({bool exitFullscreenAtRoot = false}) async {
     final host = backHandler;
     if (host != null) {
-      // ignore: discarded_futures
-      await host();
+      final handled = await host();
+      if (!handled && exitFullscreenAtRoot && WindowsFullscreen.active.value) {
+        await WindowsFullscreen.setActive(false);
+      }
+      return;
+    }
+    if (exitFullscreenAtRoot && WindowsFullscreen.active.value) {
+      await WindowsFullscreen.setActive(false);
       return;
     }
     // ignore: discarded_futures
     appNavigatorKey.currentState?.maybePop();
+  }
+
+  /// 聚焦全局搜索框。返回 true = 已注册并触发。
+  static bool focusSearch() {
+    final handler = searchFocusHandler;
+    if (handler == null) return false;
+    handler();
+    return true;
   }
 
   /// 前进一级（侧键「前进」/ Alt+→）。无前进历史时不动作。
@@ -194,10 +214,23 @@ class DesktopInputLayer extends StatelessWidget {
     final int mods = desktopModifierMask(kb);
     if (key == LogicalKeyboardKey.escape) {
       // ignore: discarded_futures
-      DesktopInputRouter.dispatchBack();
+      DesktopInputRouter.dispatchBack(exitFullscreenAtRoot: true);
       // 恒消费：走到这里说明弹层与页面都没接住 Esc，绝不能再落到
       // 「双击返回退出」那条 Android 语义上（见 DesktopInputRouter.dispatchBack）。
       return KeyEventResult.handled;
+    }
+    // Ctrl+F / Ctrl+K 聚焦桌面顶栏全局搜索框。
+    if (mods == _kCtrlMask &&
+        (key == LogicalKeyboardKey.keyF || key == LogicalKeyboardKey.keyK)) {
+      if (DesktopInputRouter.focusSearch()) {
+        return KeyEventResult.handled;
+      }
+    }
+    // Ctrl+M 快捷静音 / 恢复音量。
+    if (mods == _kCtrlMask && key == LogicalKeyboardKey.keyM) {
+      return _toggleMute(context)
+          ? KeyEventResult.handled
+          : KeyEventResult.ignored;
     }
     if (key == LogicalKeyboardKey.space && mods == 0) {
       return _togglePlay(context)
@@ -250,6 +283,27 @@ class DesktopInputLayer extends StatelessWidget {
     if (player == null || player.currentSong == null) return false;
     // ignore: discarded_futures
     next ? player.next() : player.previous();
+    return true;
+  }
+
+  /// Ctrl+M：静音 / 恢复静音前音量。
+  bool _toggleMute(BuildContext context) {
+    final PlayerProvider? player = _playerOf(context);
+    if (player == null) return false;
+    final current = player.volume;
+    if (current > 0.001) {
+      DesktopInputRouter._volumeBeforeMute = current;
+      // ignore: discarded_futures
+      player.setVolume(0.0);
+      showToast('已静音');
+    } else {
+      final restored = DesktopInputRouter._volumeBeforeMute > 0.05
+          ? DesktopInputRouter._volumeBeforeMute
+          : 0.7;
+      // ignore: discarded_futures
+      player.setVolume(restored);
+      showToast('音量 ${(restored * 100).round()}%');
+    }
     return true;
   }
 

@@ -1,38 +1,46 @@
+import 'dart:async';
 import 'dart:io' show Platform;
 
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../data/repositories/favorite_lists_cache.dart';
 import '../../data/repositories/settings_repository.dart';
+import '../../modules/login/login_page.dart';
 import '../../modules/player/now_playing_bar.dart';
+import '../../modules/playlist/playlist_page.dart';
 import '../../modules/search/search_page.dart';
+import '../../modules/settings/settings_page.dart';
+import '../../modules/user/user_center_page.dart';
+import '../../providers/kugou_provider.dart';
 import '../../providers/tab_config_provider.dart';
 import '../../providers/theme_provider.dart';
+import '../../services/kugou_api/kugou_api_client.dart';
+import '../../services/kugou_api/kugou_models.dart';
 import '../../widgets/resizable_splitter.dart';
+import '../../widgets/smart_artwork_image.dart';
+import '../platform_capabilities.dart' show isWindowsDesktop;
+import '../services/windows_fullscreen.dart';
+import '../services/windows_window_controls.dart';
 import '../utils/app_text_context_menu.dart';
+import '../widgets/desktop_input_layer.dart';
+import '../widgets/windows_caption_buttons.dart';
+import '../widgets/windows_window_frame.dart';
 import 'adaptive_navigator.dart';
 import 'page_layout.dart';
 
-/// 桌面音乐软件式外壳（横屏平板，见横屏平板重设计计划 4.1）。
+/// 现代桌面音乐播放器外壳（天乐电脑版默认外壳）。
 ///
 /// 结构：
 /// ```
 /// Column [
+///   一体化顶部工作栏（品牌/侧栏折叠 + 后退/前进 + 全局搜索 + 拖动区 + 主题/设置/全屏/三键）,
 ///   (可选) header 提示条,
-///   Expanded( Row [ 侧栏, 分隔条, Expanded(内容区) ] ),
-///   NowPlayingBar                       // 全宽底部播放栏
+///   Expanded( Row [ 现代左侧栏（主导航 + 我的歌单 + 底部账号）, 分隔条, Expanded(内容区) ] ),
+///   NowPlayingBar（全宽底部播放栏：封面/信息/收藏 + 播控/进度 + 词/音量/队列/全屏）
 /// ]
-/// 内容区 = Column [ 顶部工具栏, Expanded(每 Tab 一个懒建嵌套 Navigator) ]
 /// ```
-///
-/// - **侧栏**：复用 [TabConfigProvider] 的可见 Tab（`railDestinations` 直接取
-///   图标/文字，零新增映射），固定宽度由 [ResizableSplitter] 拖拽调整并持久化
-///   （[SettingsRepository.setDesktopSidebarWidth]）。
-/// - **内容区**：每个 Tab 一个懒建的嵌套 [Navigator]（首次访问才构建，之后由
-///   [IndexedStack] 保活）。详情页原有的 `Navigator.of(context).push(...)` 因此
-///   自动落进当前 Tab 的中央内容区，无需改各调用点（见计划 4.4 A 类）。
-/// - **返回**：顶部工具栏返回键与系统返回都驱动当前 Tab 的嵌套 Navigator；切换
-///   Tab 时把离开的 Tab 栈复位到根（计划 4.4）。
 class DesktopShell extends StatefulWidget {
   const DesktopShell({
     super.key,
@@ -51,10 +59,10 @@ class DesktopShell extends StatefulWidget {
   /// 由 tabId 构建该 Tab 的根页面（复用 `_MainLayout._buildPageForTab`）。
   final Widget Function(String tabId) pageBuilder;
 
-  /// 复用主布局的 rail 目标（图标 + 文字），侧栏据此渲染，零新增映射。
+  /// 复用主布局的 rail 目标（图标 + 文字），侧栏据此渲染。
   final List<NavigationRailDestination> railDestinations;
 
-  /// 顶部横幅（如本地服务器未启动提示），置于整个 shell 最上方。
+  /// 顶部横幅（如本地服务器未启动提示），置于顶栏之下。
   final Widget? header;
 
   @override
@@ -62,13 +70,12 @@ class DesktopShell extends StatefulWidget {
 }
 
 class DesktopShellState extends State<DesktopShell> {
-  static const double _kMinSidebar = 200.0;
-  static const double _kMaxSidebar = 380.0;
-  static const double _kDefaultSidebar = 240.0;
+  static const double _kMinSidebar = 196.0;
+  static const double _kMaxSidebar = 340.0;
+  static const double _kDefaultSidebar = 236.0;
+  static const double _kCollapsedSidebar = 70.0;
+  static const double _kTopBarHeight = 48.0;
 
-  /// 走双栏 Master-Detail 的 Tab（计划 4.4 B 类）：选一项在右侧详情面板打开。
-  /// 其余 Tab 走中央内容区导航（A 类），详情整屏 push 进中央栈。
-  // 桌面版保留既有装配范围，共享形态表只作为能力来源。
   static final Set<String> _kTwoPaneTabs = kTwoPaneTabs.intersection({
     'library',
     'favorites',
@@ -80,60 +87,91 @@ class DesktopShellState extends State<DesktopShell> {
   final Map<String, GlobalKey<NavigatorState>> _navKeys = {};
 
   /// 每个 Tab 内容栈自己的框架 Hero 控制器（与 [_navKeys] 一一对应）。
-  ///
-  /// **为什么必须逐个 Tab 单独挂**（与 `responsive_shell.dart` 的 `_buildTab`
-  /// 同一理由）：MaterialApp 的 HeroController 只订阅根 Navigator，且 Navigator
-  /// 会用 `HeroControllerScope.none` 包住自己的路由子树，拦住下级 Navigator 再
-  /// 取用同一个控制器（Flutter `navigator.dart` 的 `_updateHeroController` 与
-  /// `_overlay`）。桌面外壳的 Tab 内容栈正是这种下级嵌套 Navigator —— 没有本
-  /// 控制器时，「搜索页点专辑 / 单栏几何下 push 详情」的框架 Hero 永远不飞
-  /// （Windows 桌面布局实测：手机壳层有动画、桌面壳层没有）。
-  ///
-  /// 双栏 Tab 的详情面板 Navigator 会被 Tab 栈这一层继续挡住、同样拿不到控制器：
-  /// 它本来就走 `PlaylistCoverFlightBus` 的自绘路径，互不干涉，也不会「一个封面
-  /// 飞两次」。控制器与 Navigator 同生命周期，在 [dispose] 里统一释放。
   final Map<String, HeroController> _tabHeroControllers = {};
 
   /// 双栏 Tab 的右侧详情面板 Navigator（按 tabId 保存），供返回键驱动。
   final Map<String, GlobalKey<NavigatorState>> _detailKeys = {};
 
-  /// 双栏 Tab 详情面板的前进历史（按 tabId 保存），供工具栏「前进」。
-  final Map<String, ForwardHistory> _forwardHistories = {};
+  /// 每个 Tab 中央栈的前进历史（所有 Tab 均支持前进/后退）。
+  final Map<String, ForwardHistory> _navForwardHistories = {};
+
+  /// 双栏 Tab 详情面板的前进历史（按 tabId 保存），供顶栏「前进」。
+  final Map<String, ForwardHistory> _detailForwardHistories = {};
 
   /// 已访问过的 Tab（首次访问才构建其 Navigator，之后 IndexedStack 保活）。
   final Set<String> _visited = {};
 
+  /// 顶栏全局搜索框焦点与控制器。
+  final FocusNode _searchFocusNode = FocusNode();
+  final TextEditingController _searchController = TextEditingController();
+  late final VoidCallback _searchFocusCallback;
+
   double _sidebarWidth = _kDefaultSidebar;
+  bool _sidebarCollapsed = false;
   int _sidebarWidthLoadVersion = 0;
+
+  /// 侧栏快捷「我的歌单」列表（从缓存快速呈现，登录态变化后静默刷新）。
+  List<KugouPlaylistBrief> _sidebarPlaylists = const [];
+  bool _loadingPlaylists = false;
+  bool? _lastLoggedInState;
 
   @override
   void initState() {
     super.initState();
     _markVisited();
+    _searchFocusCallback = _focusGlobalSearch;
+    DesktopInputRouter.searchFocusHandler = _searchFocusCallback;
     if (Platform.isWindows) {
       SettingsRepository.windowsSettingsResetRevision.addListener(
         _onWindowsSettingsReset,
       );
     }
+    if (isWindowsDesktop) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          WindowsWindowFrame.integratedTitleBarActive.value = true;
+        }
+      });
+    }
     _loadSidebarWidth();
+    unawaited(_loadSidebarPlaylists(fromNetwork: false));
   }
 
   @override
   void dispose() {
+    if (identical(DesktopInputRouter.searchFocusHandler, _searchFocusCallback)) {
+      DesktopInputRouter.searchFocusHandler = null;
+    }
+    if (isWindowsDesktop) {
+      WindowsWindowFrame.integratedTitleBarActive.value = false;
+    }
     if (Platform.isWindows) {
       SettingsRepository.windowsSettingsResetRevision.removeListener(
         _onWindowsSettingsReset,
       );
     }
-    // 每个 Tab 内容栈的框架 Hero 控制器与本 State 同生命周期（见 [_tabHeroControllers]）。
+    _searchFocusNode.dispose();
+    _searchController.dispose();
     for (final controller in _tabHeroControllers.values) {
       controller.dispose();
     }
     _tabHeroControllers.clear();
-    for (final h in _forwardHistories.values) {
+    for (final h in _navForwardHistories.values) {
+      h.dispose();
+    }
+    for (final h in _detailForwardHistories.values) {
       h.dispose();
     }
     super.dispose();
+  }
+
+  void _focusGlobalSearch() {
+    if (!mounted) return;
+    _searchFocusNode.requestFocus();
+    _searchController.selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: _searchController.text.length,
+    );
   }
 
   void _onWindowsSettingsReset() {
@@ -155,6 +193,49 @@ class DesktopShellState extends State<DesktopShell> {
     );
   }
 
+  Future<void> _loadSidebarPlaylists({required bool fromNetwork}) async {
+    if (_loadingPlaylists) return;
+    if (!fromNetwork) {
+      try {
+        final cached = await FavoriteListsCache.readPlaylists();
+        if (mounted && cached.isNotEmpty) {
+          setState(() => _sidebarPlaylists = cached);
+        }
+      } catch (_) {}
+      return;
+    }
+
+    setState(() => _loadingPlaylists = true);
+    try {
+      final resp = await KugouApiClient().getUserPlaylist(pagesize: 50);
+      final data = resp?['data'];
+      final info = data is Map ? data['info'] as List<dynamic>? : null;
+      if (info != null) {
+        final parsed = <KugouPlaylistBrief>[];
+        for (final item in info) {
+          if (item is Map<String, dynamic>) {
+            final brief = KugouPlaylistBrief.fromJson(item);
+            if (brief.source != 2) {
+              parsed.add(brief);
+            }
+          }
+        }
+        if (parsed.isNotEmpty) {
+          unawaited(FavoriteListsCache.savePlaylists(parsed));
+          if (mounted) {
+            setState(() => _sidebarPlaylists = parsed);
+          }
+        }
+      }
+    } catch (_) {
+      // 网络失败时保留缓存列表，不打扰用户。
+    } finally {
+      if (mounted) {
+        setState(() => _loadingPlaylists = false);
+      }
+    }
+  }
+
   void _markVisited() {
     final idx = widget.selectedIndex;
     if (idx >= 0 && idx < widget.visibleTabs.length) {
@@ -165,27 +246,43 @@ class DesktopShellState extends State<DesktopShell> {
   @override
   void didUpdateWidget(covariant DesktopShell oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // 切换 Tab：把离开的 Tab 栈复位到根（计划 4.4），并标记新 Tab 已访问。
     if (oldWidget.selectedIndex != widget.selectedIndex) {
       final leaving = oldWidget.visibleTabs;
       if (oldWidget.selectedIndex >= 0 &&
           oldWidget.selectedIndex < leaving.length) {
         final leftId = leaving[oldWidget.selectedIndex].id;
-        // 复位期间抑制前进历史记录（popUntil 的 pop 不应记入前进栈），并清空。
-        final hist = _forwardHistories[leftId];
-        hist?.suppressRecord = true;
-        hist?.invalidate();
-        // 推迟到帧末：didUpdateWidget 处于 build 阶段，直接 pop 会触发
-        // Navigator 在 build 期间 setState 的断言。
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          _navKeys[leftId]?.currentState?.popUntil((r) => r.isFirst);
-          // 双栏 Tab：同时复位右侧详情面板栈（计划 4.4）。
-          _detailKeys[leftId]?.currentState?.popUntil((r) => r.isFirst);
-          hist?.suppressRecord = false;
-        });
+        _resetTabStacksDeferred(leftId);
       }
       _markVisited();
     }
+  }
+
+  void _resetTabStacksDeferred(String tabId) {
+    final navHist = _navForwardHistories[tabId];
+    final detailHist = _detailForwardHistories[tabId];
+    navHist?.suppressRecord = true;
+    navHist?.invalidate();
+    detailHist?.suppressRecord = true;
+    detailHist?.invalidate();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _navKeys[tabId]?.currentState?.popUntil((r) => r.isFirst);
+      _detailKeys[tabId]?.currentState?.popUntil((r) => r.isFirst);
+      navHist?.suppressRecord = false;
+      detailHist?.suppressRecord = false;
+      _onNavChanged();
+    });
+  }
+
+  void _handleSidebarTabTap(int index) {
+    if (index == widget.selectedIndex) {
+      // 再次点击当前选中的侧栏 Tab：平滑回到该 Tab 的根页面。
+      final tabId = _currentTabId();
+      if (tabId != null) {
+        _resetTabStacksDeferred(tabId);
+      }
+      return;
+    }
+    widget.onDestinationSelected(index);
   }
 
   GlobalKey<NavigatorState> _navKey(String tabId) =>
@@ -194,8 +291,11 @@ class DesktopShellState extends State<DesktopShell> {
   GlobalKey<NavigatorState> _detailKey(String tabId) =>
       _detailKeys.putIfAbsent(tabId, () => GlobalKey<NavigatorState>());
 
-  ForwardHistory _forwardHistory(String tabId) =>
-      _forwardHistories.putIfAbsent(tabId, () => ForwardHistory());
+  ForwardHistory _navForwardHistory(String tabId) =>
+      _navForwardHistories.putIfAbsent(tabId, ForwardHistory.new);
+
+  ForwardHistory _detailForwardHistory(String tabId) =>
+      _detailForwardHistories.putIfAbsent(tabId, ForwardHistory.new);
 
   String? _currentTabId() {
     final idx = widget.selectedIndex;
@@ -203,18 +303,20 @@ class DesktopShellState extends State<DesktopShell> {
     return widget.visibleTabs[idx].id;
   }
 
-  /// 供根 [PopScope] 调用与工具栏返回键：优先回退当前 Tab 的详情面板栈
-  /// （双栏），其次回退中央内容栈。可回退则回退并返回 true。
+  /// 供根 [PopScope] 与顶栏后退按钮调用：优先回退详情面板栈，其次中央内容栈。
   Future<bool> maybePop() async {
     final tabId = _currentTabId();
     final detail = tabId == null ? null : _detailKeys[tabId]?.currentState;
-    if (detail != null && await detail.maybePop()) return true;
+    if (detail != null && await detail.maybePop()) {
+      _onNavChanged();
+      return true;
+    }
     final nav = _activeNav();
-    // 初始路由中的设置子页也有 PopScope，不能只看路由栈数量。
-    return await nav?.maybePop() ?? false;
+    final popped = await nav?.maybePop() ?? false;
+    if (popped) _onNavChanged();
+    return popped;
   }
 
-  /// 当前 Tab 是否存在可回退历史（详情面板栈或中央内容栈）。
   bool _activeCanPop() {
     final tabId = _currentTabId();
     final detail = tabId == null ? null : _detailKeys[tabId]?.currentState;
@@ -222,37 +324,57 @@ class DesktopShellState extends State<DesktopShell> {
     return _activeNav()?.canPop() ?? false;
   }
 
-  /// 当前 Tab 是否有可「前进」的详情历史（仅双栏 Tab 的详情面板参与）。
   bool _activeCanGoForward() {
     final tabId = _currentTabId();
-    if (tabId == null || !_kTwoPaneTabs.contains(tabId)) return false;
-    return _forwardHistories[tabId]?.canGoForward ?? false;
+    if (tabId == null) return false;
+    if (_kTwoPaneTabs.contains(tabId) &&
+        (_detailForwardHistories[tabId]?.canGoForward ?? false)) {
+      return true;
+    }
+    return _navForwardHistories[tabId]?.canGoForward ?? false;
   }
 
-  /// 工具栏「前进」：把最近一次「后退」弹出的详情页原样重建（重放期间抑制
-  /// 观察者清栈），使浏览器式前进/后退闭环。
-  ///
-  /// 公开给 `app.dart` 的 `_MainLayout` 注册进
-  /// [DesktopInputRouter.forwardHandler]（鼠标侧键「前进」/ Alt+→）。
-  ///
-  /// 返回 true = 前进历史里有待重建的详情页并已 push。
+  /// 顶栏「前进」/ 鼠标侧键前进 / Alt+→：同时支持双栏详情栈与普通 Tab 中央栈。
   bool goForward() {
     final tabId = _currentTabId();
-    if (tabId == null || !_kTwoPaneTabs.contains(tabId)) return false;
-    final hist = _forwardHistories[tabId];
-    final detail = _detailKeys[tabId]?.currentState;
-    if (hist == null || detail == null) return false;
-    final builder = hist.takeNext();
+    if (tabId == null) return false;
+    if (_kTwoPaneTabs.contains(tabId)) {
+      final detailHist = _detailForwardHistories[tabId];
+      final detail = _detailKeys[tabId]?.currentState;
+      if (detailHist != null && detail != null && detailHist.canGoForward) {
+        final builder = detailHist.takeNext();
+        if (builder != null) {
+          detailHist.replaying = true;
+          detail.push(
+            MaterialPageRoute(
+              builder: builder,
+              settings: RouteSettings(arguments: ForwardTag(builder)),
+            ),
+          );
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            detailHist.replaying = false;
+            _onNavChanged();
+          });
+          return true;
+        }
+      }
+    }
+    final navHist = _navForwardHistories[tabId];
+    final nav = _activeNav();
+    if (navHist == null || nav == null || !navHist.canGoForward) return false;
+    final builder = navHist.takeNext();
     if (builder == null) return false;
-    hist.replaying = true;
-    detail.push(
+    navHist.replaying = true;
+    nav.push(
       MaterialPageRoute(
         builder: builder,
         settings: RouteSettings(arguments: ForwardTag(builder)),
       ),
     );
-    // didPush 在 push 调用栈内同步触发；帧末复位 replaying 兜底多级前进。
-    WidgetsBinding.instance.addPostFrameCallback((_) => hist.replaying = false);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      navHist.replaying = false;
+      _onNavChanged();
+    });
     return true;
   }
 
@@ -273,54 +395,205 @@ class DesktopShellState extends State<DesktopShell> {
     _settings.setDesktopSidebarWidth(_sidebarWidth);
   }
 
+  void _pushInCurrentTab(WidgetBuilder builder, {String? routeName}) {
+    final nav = _activeNav();
+    if (nav == null) return;
+    nav.push(
+      MaterialPageRoute(
+        builder: builder,
+        settings: RouteSettings(
+          name: routeName,
+          arguments: ForwardTag(builder),
+        ),
+      ),
+    );
+  }
+
+  /// 全局搜索框提交：若当前已在顶栏触发的搜索页，则平滑替换，避免无限堆叠搜索栈。
+  void _submitSearch(String query) {
+    final q = query.trim();
+    if (q.isEmpty) return;
+    final nav = _activeNav();
+    if (nav == null) return;
+    Widget builder(BuildContext _) => SearchPage(initialQuery: q);
+    final route = MaterialPageRoute(
+      builder: builder,
+      settings: RouteSettings(
+        name: 'desktop_global_search',
+        arguments: ForwardTag(builder),
+      ),
+    );
+    bool topIsGlobalSearch = false;
+    nav.popUntil((r) {
+      topIsGlobalSearch = r.settings.name == 'desktop_global_search';
+      return true;
+    });
+    if (topIsGlobalSearch) {
+      nav.pushReplacement(route);
+    } else {
+      nav.push(route);
+    }
+  }
+
+  void _openSidebarPlaylist(KugouPlaylistBrief playlist) {
+    final nav = _activeNav();
+    if (nav == null) return;
+    Widget builder(BuildContext _) => PlaylistPage(
+      playlist: playlist.toPlaylist(),
+      isInMyFavorites: true,
+      isUserCreated: playlist.type == 0,
+      isDefaultFavorite: playlist.name == '我喜欢',
+    );
+    final route = MaterialPageRoute(
+      builder: builder,
+      settings: RouteSettings(
+        name: 'desktop_sidebar_playlist_${playlist.id}',
+        arguments: ForwardTag(builder),
+      ),
+    );
+    bool topIsSidebarPlaylist = false;
+    nav.popUntil((r) {
+      final name = r.settings.name ?? '';
+      topIsSidebarPlaylist = name.startsWith('desktop_sidebar_playlist_');
+      return true;
+    });
+    if (topIsSidebarPlaylist) {
+      nav.pushReplacement(route);
+    } else {
+      nav.push(route);
+    }
+  }
+
+  void _openSettings() {
+    final idx = widget.visibleTabs.indexWhere((t) => t.id == 'settings');
+    if (idx >= 0) {
+      _handleSidebarTabTap(idx);
+      return;
+    }
+    _pushInCurrentTab(
+      (_) => const SettingsPage(),
+      routeName: 'desktop_settings',
+    );
+  }
+
+  void _openAccount(bool isLoggedIn) {
+    final idx = widget.visibleTabs.indexWhere((t) => t.id == 'user');
+    if (idx >= 0) {
+      _handleSidebarTabTap(idx);
+      return;
+    }
+    _pushInCurrentTab(
+      (_) => isLoggedIn ? const UserCenterPage() : const LoginPage(),
+      routeName: 'desktop_account',
+    );
+  }
+
+  void _cycleThemeMode(ThemeProvider theme) {
+    final next = switch (theme.themeMode) {
+      ThemeMode.system => ThemeMode.light,
+      ThemeMode.light => ThemeMode.dark,
+      ThemeMode.dark => ThemeMode.system,
+    };
+    unawaited(theme.setThemeMode(next));
+  }
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    // 壁纸模式下这层必须透明，否则会整窗盖住 app.dart 里 `Positioned.fill`
-    // 的 AppBackground 壁纸层 —— 表现为"开了自定义壁纸却完全看不到"。
-    //
-    // 背景模式判定用 `useBackgroundImage`（用户开关本身）：
-    // `backgroundImageProvider` 在无用户图时会回落到内置默认壁纸，
-    // 所以"开关开 + 未选图"仍属壁纸模式，照样该透出默认壁纸。
     final theme = context.watch<ThemeProvider>();
+    final kugou = context.watch<KugouProvider?>();
+    final loggedIn = kugou?.isLoggedIn ?? false;
+    if (_lastLoggedInState != loggedIn) {
+      _lastLoggedInState = loggedIn;
+      if (loggedIn) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) unawaited(_loadSidebarPlaylists(fromNetwork: true));
+        });
+      }
+    }
+
     final wallpaperOn = theme.useBackgroundImage;
-    final sidebarWidth = _sidebarWidth + theme.railWidthAdjustment;
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final autoCompact = screenWidth < 840;
+    final effectiveCollapsed = _sidebarCollapsed || autoCompact;
+    final sidebarWidth = effectiveCollapsed
+        ? _kCollapsedSidebar
+        : (_sidebarWidth + theme.railWidthAdjustment).clamp(
+            _kMinSidebar,
+            _kMaxSidebar + 40,
+          );
+
     return Material(
       color: wallpaperOn ? Colors.transparent : cs.surface,
-      // 键鼠快捷键**不在此层**：收口到 `core/widgets/desktop_input_layer.dart`
-      // （挂在 MaterialApp 之外）。原先这里挂一层 CallbackShortcuts 时，本层比
-      // 框架的 `DefaultTextEditingShortcuts` 更靠近焦点，空格会被「播放/暂停」
-      // 抢先消费，桌面布局开着时搜索框里打不出空格；挂在最外层才能让文本框与
-      // 聚焦按钮先消费，两者都不接时才轮到播放控制。
       child: SafeArea(
-        // 横屏左右安全区：侧栏 / 内容 / 底部播放栏避开异形屏/圆角屏的左右
-        // cutout。上下不占用，交给内部工具栏与页面自身处理。
         top: false,
         bottom: false,
         child: Column(
           children: [
+            // 真全屏模式下隐藏一体化顶栏（由 WindowsWindowFrame 顶部悬停条按需唤出），实现真正的边缘到边缘全屏。
+            ValueListenableBuilder<bool>(
+              valueListenable: WindowsFullscreen.active,
+              builder: (context, fullscreen, _) {
+                if (isWindowsDesktop && fullscreen) {
+                  return const SizedBox.shrink();
+                }
+                return _DesktopTopBar(
+                  height: _kTopBarHeight,
+                  wallpaperOn: wallpaperOn,
+                  sidebarCollapsed: effectiveCollapsed,
+                  onToggleSidebar: () {
+                    setState(() => _sidebarCollapsed = !_sidebarCollapsed);
+                  },
+                  canPop: _activeCanPop(),
+                  canGoForward: _activeCanGoForward(),
+                  onBack: maybePop,
+                  onForward: goForward,
+                  searchController: _searchController,
+                  searchFocusNode: _searchFocusNode,
+                  onSubmitSearch: _submitSearch,
+                  themeMode: theme.themeMode,
+                  onCycleTheme: () => _cycleThemeMode(theme),
+                  onOpenSettings: _openSettings,
+                );
+              },
+            ),
             if (widget.header != null) widget.header!,
             Expanded(
               child: Row(
                 children: [
-                  SizedBox(
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 180),
+                    curve: Curves.easeOutCubic,
                     width: sidebarWidth,
                     child: _DesktopSidebar(
+                      collapsed: effectiveCollapsed,
+                      wallpaperOn: wallpaperOn,
                       railDestinations: widget.railDestinations,
                       selectedIndex: widget.selectedIndex,
-                      onDestinationSelected: widget.onDestinationSelected,
+                      onDestinationSelected: _handleSidebarTabTap,
+                      playlists: _sidebarPlaylists,
+                      loadingPlaylists: _loadingPlaylists,
+                      isLoggedIn: loggedIn,
+                      userInfo: kugou?.userInfo,
+                      onRefreshPlaylists: () =>
+                          _loadSidebarPlaylists(fromNetwork: true),
+                      onOpenPlaylist: _openSidebarPlaylist,
+                      onOpenAccount: () => _openAccount(loggedIn),
                     ),
                   ),
-                  ResizableSplitter(
-                    onDelta: _onSidebarDelta,
-                    onDragEnd: _persistSidebarWidth,
-                    // 壁纸模式下分隔线也透明，避免侧栏与内容区之间出现色带。
-                    color: wallpaperOn ? Colors.transparent : null,
-                  ),
-                  // `_buildContentRegion` 自己返回 Expanded：这里不要再包一层，
-                  // 否则两个 ParentDataWidget 会同时写同一个 RenderObject，
-                  // debug 下直接报「Competing ParentDataWidgets」。
-                  _buildContentRegion(context),
+                  if (!effectiveCollapsed)
+                    ResizableSplitter(
+                      onDelta: _onSidebarDelta,
+                      onDragEnd: _persistSidebarWidth,
+                      color: wallpaperOn ? Colors.transparent : null,
+                    )
+                  else if (!wallpaperOn)
+                    VerticalDivider(
+                      width: 1,
+                      thickness: 1,
+                      color: cs.outlineVariant.withValues(alpha: 0.45),
+                    ),
+                  _buildContentRegion(context, wallpaperOn: wallpaperOn),
                 ],
               ),
             ),
@@ -331,41 +604,40 @@ class DesktopShellState extends State<DesktopShell> {
     );
   }
 
-  Widget _buildContentRegion(BuildContext context) {
+  Widget _buildContentRegion(BuildContext context, {required bool wallpaperOn}) {
     final tabCount = widget.visibleTabs.length;
-    // 顶部工具栏整块移除：它是一条独立的 56px 色带（surface + 下边框），
-    // 与内容区背景割裂；而它承载的两项能力都已有更好的入口——
-    //   · 前进/后退：双栏详情面板自带返回，页面级路由另有系统返回语义；
-    //   · 全局搜索：各 Tab 自己的 AppBar 都有搜索入口（发现页右上角 🔍），
-    //     且最终都跳同一个 `SearchPage`（见 _submitSearch 的实现）。
-    // 原实现保留注释，需要时按 _DesktopToolbar 的参数恢复即可。
-    //
-    // _DesktopToolbar(
-    //   canPop: _activeCanPop(),
-    //   canGoForward: _activeCanGoForward(),
-    //   onBack: maybePop,
-    //   onForward: _goForward,
-    //   onSubmitSearch: _submitSearch,
-    // ),
+    final cs = Theme.of(context).colorScheme;
+    final content = tabCount == 0
+        ? const SizedBox.shrink()
+        : IndexedStack(
+            index: widget.selectedIndex.clamp(0, tabCount - 1),
+            children: [
+              for (final tab in widget.visibleTabs)
+                _visited.contains(tab.id)
+                    ? _buildTabNavigator(tab.id)
+                    : const SizedBox.shrink(),
+            ],
+          );
+
     return Expanded(
-      child: tabCount == 0
-          ? const SizedBox.shrink()
-          : IndexedStack(
-              index: widget.selectedIndex.clamp(0, tabCount - 1),
-              children: [
-                for (final tab in widget.visibleTabs)
-                  _visited.contains(tab.id)
-                      ? _buildTabNavigator(tab.id)
-                      : const SizedBox.shrink(),
-              ],
+      child: wallpaperOn
+          ? content
+          : Container(
+              decoration: BoxDecoration(
+                color: cs.surface,
+                border: Border(
+                  top: BorderSide(
+                    color: cs.outlineVariant.withValues(alpha: 0.35),
+                    width: 1,
+                  ),
+                ),
+              ),
+              child: ClipRect(child: content),
             ),
     );
   }
 
   Widget _buildTabNavigator(String tabId) {
-    // 每个 Tab 内容栈自带框架 Hero 控制器（理由见 [_tabHeroControllers]）。
-    // 控制器只服务这一个 Navigator：一个 HeroController 不能被多个 Navigator
-    // 共用（`navigator.dart` 的 assert），故按 tabId 各建一个并长期复用。
     return HeroControllerScope(
       controller: _tabHeroControllers.putIfAbsent(
         tabId,
@@ -373,21 +645,23 @@ class DesktopShellState extends State<DesktopShell> {
       ),
       child: Navigator(
         key: _navKey(tabId),
-        observers: [ForwardHistoryObserver(onChanged: _onNavChanged)],
+        observers: [
+          ForwardHistoryObserver(
+            onChanged: _onNavChanged,
+            history: _navForwardHistory(tabId),
+          ),
+        ],
         onGenerateRoute: (settings) => MaterialPageRoute(
           settings: settings,
           builder: (_) => _kTwoPaneTabs.contains(tabId)
-              // B 类：主列表装进双栏，详情落右侧面板（计划 4.4 B）。详情面板栈
-              // 由外壳注入的 key 驱动返回键，前进历史观察者刷新可用态并记录
-              // 前进历史（供侧键「前进」）。
               ? DesktopTwoPane(
                   master: widget.pageBuilder(tabId),
                   detailKey: _detailKey(tabId),
-                  history: _forwardHistory(tabId),
+                  history: _detailForwardHistory(tabId),
                   detailObservers: [
                     ForwardHistoryObserver(
                       onChanged: _onNavChanged,
-                      history: _forwardHistory(tabId),
+                      history: _detailForwardHistory(tabId),
                     ),
                   ],
                 )
@@ -397,86 +671,544 @@ class DesktopShellState extends State<DesktopShell> {
     );
   }
 
-  /// Navigator 栈变化后刷新工具栏返回键可用态（延迟到帧末，避免导航期 setState）。
   void _onNavChanged() {
     if (mounted) setState(() {});
   }
-
-  /// 顶部工具栏搜索框即全局搜索入口（计划 4.3）：提交查询后在当前 Tab 的
-  /// 中央内容区 push 搜索页并立即执行搜索（预填 query）。
-  void _submitSearch(String query) {
-    final q = query.trim();
-    if (q.isEmpty) return;
-    _activeNav()?.push(
-      MaterialPageRoute(builder: (_) => SearchPage(initialQuery: q)),
-    );
-  }
 }
 
-/// 桌面侧栏：复用 rail 目标渲染的可见 Tab 列表（图标 + 文字）。
-class _DesktopSidebar extends StatelessWidget {
-  const _DesktopSidebar({
-    required this.railDestinations,
-    required this.selectedIndex,
-    required this.onDestinationSelected,
+/// 桌面一体化顶部工作栏：
+/// 品牌 & 侧栏切换 + 浏览器式后退/前进 + 全局搜索框 + 窗口拖动区 + 主题/设置/全屏/系统三键。
+class _DesktopTopBar extends StatelessWidget {
+  const _DesktopTopBar({
+    required this.height,
+    required this.wallpaperOn,
+    required this.sidebarCollapsed,
+    required this.onToggleSidebar,
+    required this.canPop,
+    required this.canGoForward,
+    required this.onBack,
+    required this.onForward,
+    required this.searchController,
+    required this.searchFocusNode,
+    required this.onSubmitSearch,
+    required this.themeMode,
+    required this.onCycleTheme,
+    required this.onOpenSettings,
   });
 
-  final List<NavigationRailDestination> railDestinations;
-  final int selectedIndex;
-  final ValueChanged<int> onDestinationSelected;
+  final double height;
+  final bool wallpaperOn;
+  final bool sidebarCollapsed;
+  final VoidCallback onToggleSidebar;
+  final bool canPop;
+  final bool canGoForward;
+  final VoidCallback onBack;
+  final VoidCallback onForward;
+  final TextEditingController searchController;
+  final FocusNode searchFocusNode;
+  final ValueChanged<String> onSubmitSearch;
+  final ThemeMode themeMode;
+  final VoidCallback onCycleTheme;
+  final VoidCallback onOpenSettings;
+
+  IconData _themeIcon() {
+    return switch (themeMode) {
+      ThemeMode.light => Icons.light_mode_outlined,
+      ThemeMode.dark => Icons.dark_mode_outlined,
+      ThemeMode.system => Icons.brightness_auto_outlined,
+    };
+  }
+
+  String _themeTooltip() {
+    return switch (themeMode) {
+      ThemeMode.light => '浅色主题（点击切换）',
+      ThemeMode.dark => '深色主题（点击切换）',
+      ThemeMode.system => '跟随系统主题（点击切换）',
+    };
+  }
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
-    // 壁纸模式下不叠加侧栏底色，避免壁纸在侧栏形成明显的色块边界。
-    final wallpaperOn = context.watch<ThemeProvider>().useBackgroundImage;
+    final width = MediaQuery.sizeOf(context).width;
+    final compact = width < 760;
+
+    return SizedBox(
+      height: height,
+      child: Material(
+        color: wallpaperOn
+            ? cs.surface.withValues(alpha: 0.35)
+            : cs.surfaceContainerLow,
+        child: Row(
+          children: [
+            // 左侧：品牌标识 + 侧栏折叠开关（同时支持拖动窗口）
+            const SizedBox(width: 12),
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onPanStart: isWindowsDesktop
+                  ? (_) => WindowsWindowControls.startDrag()
+                  : null,
+              onDoubleTap: isWindowsDesktop
+                  ? () => WindowsWindowControls.toggleMaximize()
+                  : null,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(6),
+                    child: Image.asset(
+                      'assets/images/app_icon.webp',
+                      width: 24,
+                      height: 24,
+                      cacheWidth: 64,
+                    ),
+                  ),
+                  if (!compact) ...[
+                    const SizedBox(width: 8),
+                    Text(
+                      '天乐',
+                      style: textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.4,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(width: 6),
+            IconButton(
+              iconSize: 19,
+              visualDensity: VisualDensity.compact,
+              tooltip: sidebarCollapsed ? '展开侧边栏' : '折叠侧边栏',
+              icon: Icon(
+                sidebarCollapsed
+                    ? Icons.menu_rounded
+                    : Icons.menu_open_rounded,
+                color: cs.onSurfaceVariant,
+              ),
+              onPressed: onToggleSidebar,
+            ),
+            const SizedBox(width: 4),
+            // 浏览器式后退 / 前进导航
+            IconButton(
+              iconSize: 20,
+              visualDensity: VisualDensity.compact,
+              tooltip: '后退 (Alt+←)',
+              icon: Icon(
+                Icons.chevron_left_rounded,
+                color: canPop
+                    ? cs.onSurface
+                    : cs.onSurface.withValues(alpha: 0.28),
+              ),
+              onPressed: canPop ? onBack : null,
+            ),
+            IconButton(
+              iconSize: 20,
+              visualDensity: VisualDensity.compact,
+              tooltip: '前进 (Alt+→)',
+              icon: Icon(
+                Icons.chevron_right_rounded,
+                color: canGoForward
+                    ? cs.onSurface
+                    : cs.onSurface.withValues(alpha: 0.28),
+              ),
+              onPressed: canGoForward ? onForward : null,
+            ),
+            const SizedBox(width: 8),
+            // 全局搜索框
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                minWidth: compact ? 150 : 220,
+                maxWidth: compact ? 220 : 320,
+              ),
+              child: _DesktopSearchBox(
+                controller: searchController,
+                focusNode: searchFocusNode,
+                onSubmit: onSubmitSearch,
+              ),
+            ),
+            // 中间可拖拽窗口标题区
+            Expanded(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onPanStart: isWindowsDesktop
+                    ? (_) => WindowsWindowControls.startDrag()
+                    : null,
+                onDoubleTap: isWindowsDesktop
+                    ? () => WindowsWindowControls.toggleMaximize()
+                    : null,
+                child: const SizedBox.expand(),
+              ),
+            ),
+            // 右侧快捷功能区
+            IconButton(
+              iconSize: 18,
+              visualDensity: VisualDensity.compact,
+              tooltip: _themeTooltip(),
+              icon: Icon(_themeIcon(), color: cs.onSurfaceVariant),
+              onPressed: onCycleTheme,
+            ),
+            IconButton(
+              iconSize: 18,
+              visualDensity: VisualDensity.compact,
+              tooltip: '设置',
+              icon: Icon(Icons.settings_outlined, color: cs.onSurfaceVariant),
+              onPressed: onOpenSettings,
+            ),
+            if (isWindowsDesktop) ...[
+              Container(
+                width: 1,
+                height: 18,
+                margin: const EdgeInsets.symmetric(horizontal: 6),
+                color: cs.outlineVariant.withValues(alpha: 0.5),
+              ),
+              WindowsFullscreenCaptionButton(
+                height: height,
+                foreground: cs.onSurface,
+              ),
+              WindowsCaptionButtonRow(
+                keyPrefix: 'desktop_top',
+                height: height,
+                foreground: cs.onSurface,
+              ),
+            ] else
+              const SizedBox(width: 8),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 顶部全局搜索胶囊输入框（支持 Ctrl+K / Ctrl+F 聚焦与一键清空）。
+class _DesktopSearchBox extends StatefulWidget {
+  const _DesktopSearchBox({
+    required this.controller,
+    required this.focusNode,
+    required this.onSubmit,
+  });
+
+  final TextEditingController controller;
+  final FocusNode focusNode;
+  final ValueChanged<String> onSubmit;
+
+  @override
+  State<_DesktopSearchBox> createState() => _DesktopSearchBoxState();
+}
+
+class _DesktopSearchBoxState extends State<_DesktopSearchBox> {
+  bool _focused = false;
+  bool _hasText = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _hasText = widget.controller.text.isNotEmpty;
+    widget.focusNode.addListener(_onFocusChange);
+    widget.controller.addListener(_onTextChange);
+  }
+
+  @override
+  void dispose() {
+    widget.focusNode.removeListener(_onFocusChange);
+    widget.controller.removeListener(_onTextChange);
+    super.dispose();
+  }
+
+  void _onFocusChange() {
+    if (mounted && _focused != widget.focusNode.hasFocus) {
+      setState(() => _focused = widget.focusNode.hasFocus);
+    }
+  }
+
+  void _onTextChange() {
+    final next = widget.controller.text.isNotEmpty;
+    if (mounted && _hasText != next) {
+      setState(() => _hasText = next);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 140),
+      height: 32,
+      decoration: BoxDecoration(
+        color: _focused
+            ? cs.surfaceContainerHighest
+            : cs.surfaceContainerHigh.withValues(alpha: 0.85),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: _focused
+              ? cs.primary.withValues(alpha: 0.7)
+              : cs.outlineVariant.withValues(alpha: 0.45),
+          width: _focused ? 1.2 : 1,
+        ),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      child: Row(
+        children: [
+          Icon(
+            Icons.search_rounded,
+            size: 16,
+            color: _focused ? cs.primary : cs.onSurfaceVariant,
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: TextField(
+              controller: widget.controller,
+              focusNode: widget.focusNode,
+              contextMenuBuilder: buildAppTextContextMenu,
+              textInputAction: TextInputAction.search,
+              onSubmitted: widget.onSubmit,
+              style: textTheme.bodySmall?.copyWith(
+                fontSize: 13,
+                color: cs.onSurface,
+              ),
+              decoration: InputDecoration(
+                isDense: true,
+                isCollapsed: true,
+                border: InputBorder.none,
+                hintText: '搜索歌曲、歌手、歌单…',
+                hintStyle: textTheme.bodySmall?.copyWith(
+                  fontSize: 12.5,
+                  color: cs.onSurfaceVariant.withValues(alpha: 0.78),
+                ),
+              ),
+            ),
+          ),
+          if (_hasText)
+            MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: GestureDetector(
+                onTap: () {
+                  widget.controller.clear();
+                  widget.focusNode.requestFocus();
+                },
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 4),
+                  child: Icon(
+                    Icons.close_rounded,
+                    size: 15,
+                    color: cs.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            )
+          else if (!_focused)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+              decoration: BoxDecoration(
+                color: cs.surface.withValues(alpha: 0.7),
+                borderRadius: BorderRadius.circular(4),
+                border: Border.all(
+                  color: cs.outlineVariant.withValues(alpha: 0.5),
+                ),
+              ),
+              child: Text(
+                'Ctrl+K',
+                style: TextStyle(
+                  fontSize: 10,
+                  color: cs.onSurfaceVariant.withValues(alpha: 0.8),
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 现代桌面左侧导航栏：主导航 + 快捷「我的歌单」+ 底部账号状态卡片。
+class _DesktopSidebar extends StatelessWidget {
+  const _DesktopSidebar({
+    required this.collapsed,
+    required this.wallpaperOn,
+    required this.railDestinations,
+    required this.selectedIndex,
+    required this.onDestinationSelected,
+    required this.playlists,
+    required this.loadingPlaylists,
+    required this.isLoggedIn,
+    required this.userInfo,
+    required this.onRefreshPlaylists,
+    required this.onOpenPlaylist,
+    required this.onOpenAccount,
+  });
+
+  final bool collapsed;
+  final bool wallpaperOn;
+  final List<NavigationRailDestination> railDestinations;
+  final int selectedIndex;
+  final ValueChanged<int> onDestinationSelected;
+  final List<KugouPlaylistBrief> playlists;
+  final bool loadingPlaylists;
+  final bool isLoggedIn;
+  final KugouUserDetail? userInfo;
+  final VoidCallback onRefreshPlaylists;
+  final ValueChanged<KugouPlaylistBrief> onOpenPlaylist;
+  final VoidCallback onOpenAccount;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+
     return Material(
       color: wallpaperOn
-          ? Colors.transparent
+          ? cs.surface.withValues(alpha: 0.18)
           : cs.surfaceContainerLow,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
-            child: Row(
+          Expanded(
+            child: ListView(
+              padding: EdgeInsets.fromLTRB(
+                collapsed ? 8 : 10,
+                10,
+                collapsed ? 8 : 10,
+                12,
+              ),
               children: [
-                Icon(Icons.music_note, color: cs.primary),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'MD3Music',
-                    style: textTheme.titleMedium,
-                    overflow: TextOverflow.ellipsis,
+                if (!collapsed)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 2, 12, 6),
+                    child: Text(
+                      '导航',
+                      style: textTheme.labelSmall?.copyWith(
+                        color: cs.onSurfaceVariant.withValues(alpha: 0.72),
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: 0.8,
+                      ),
+                    ),
                   ),
-                ),
+                for (int i = 0; i < railDestinations.length; i++)
+                  _SidebarNavItem(
+                    icon: i == selectedIndex
+                        ? railDestinations[i].selectedIcon
+                        : railDestinations[i].icon,
+                    label: railDestinations[i].label,
+                    selected: i == selectedIndex,
+                    collapsed: collapsed,
+                    onTap: () => onDestinationSelected(i),
+                  ),
+                if (!collapsed) ...[
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 16, 4, 6),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '我的歌单',
+                            style: textTheme.labelSmall?.copyWith(
+                              color: cs.onSurfaceVariant.withValues(alpha: 0.72),
+                              fontWeight: FontWeight.w600,
+                              letterSpacing: 0.8,
+                            ),
+                          ),
+                        ),
+                        if (isLoggedIn)
+                          Tooltip(
+                            message: '刷新歌单',
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(12),
+                              onTap: loadingPlaylists
+                                  ? null
+                                  : onRefreshPlaylists,
+                              child: Padding(
+                                padding: const EdgeInsets.all(4),
+                                child: loadingPlaylists
+                                    ? SizedBox(
+                                        width: 13,
+                                        height: 13,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 1.6,
+                                          color: cs.primary,
+                                        ),
+                                      )
+                                    : Icon(
+                                        Icons.refresh_rounded,
+                                        size: 15,
+                                        color: cs.onSurfaceVariant,
+                                      ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  if (playlists.isNotEmpty)
+                    for (final playlist in playlists.take(24))
+                      _SidebarPlaylistItem(
+                        playlist: playlist,
+                        onTap: () => onOpenPlaylist(playlist),
+                      )
+                  else
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
+                      ),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: isLoggedIn ? onRefreshPlaylists : onOpenAccount,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 10,
+                          ),
+                          decoration: BoxDecoration(
+                            color: cs.surfaceContainerHighest.withValues(
+                              alpha: 0.4,
+                            ),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                isLoggedIn
+                                    ? Icons.queue_music_rounded
+                                    : Icons.login_rounded,
+                                size: 16,
+                                color: cs.onSurfaceVariant,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  isLoggedIn ? '点击同步云端歌单' : '登录同步云端歌单',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: textTheme.bodySmall?.copyWith(
+                                    color: cs.onSurfaceVariant,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
               ],
             ),
           ),
-          Expanded(
-            // 导航项整组在侧栏内**垂直居中**：侧栏顶部是 App 名称、底部紧接
-            // 迷你播放器（NowPlayingBar 在外层整宽条），若列表贴顶，下方会留下
-            // 一大段空白、整列明显偏上。Center + shrinkWrap 让这组条目居中于
-            // 「标题之下、播放条之上」的可用高度；条目多到放不下时 ListView
-            // 仍会正常滚动（shrinkWrap 被 max 高度钳制）。
-            child: Center(
-              child: ListView.builder(
-                shrinkWrap: true,
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                itemCount: railDestinations.length,
-                itemBuilder: (context, i) {
-                  final selected = i == selectedIndex;
-                  final dest = railDestinations[i];
-                  return _SidebarItem(
-                    icon: selected ? dest.selectedIcon : dest.icon,
-                    label: dest.label,
-                    selected: selected,
-                    onTap: () => onDestinationSelected(i),
-                  );
-                },
-              ),
-            ),
+          // 底部账号状态区
+          Divider(
+            height: 1,
+            thickness: 1,
+            color: cs.outlineVariant.withValues(alpha: 0.35),
+          ),
+          _SidebarAccountFooter(
+            collapsed: collapsed,
+            isLoggedIn: isLoggedIn,
+            userInfo: userInfo,
+            onTap: onOpenAccount,
           ),
         ],
       ),
@@ -484,52 +1216,201 @@ class _DesktopSidebar extends StatelessWidget {
   }
 }
 
-class _SidebarItem extends StatelessWidget {
-  const _SidebarItem({
+class _SidebarNavItem extends StatefulWidget {
+  const _SidebarNavItem({
     required this.icon,
     required this.label,
     required this.selected,
+    required this.collapsed,
     required this.onTap,
   });
 
   final Widget icon;
   final Widget label;
   final bool selected;
+  final bool collapsed;
   final VoidCallback onTap;
+
+  @override
+  State<_SidebarNavItem> createState() => _SidebarNavItemState();
+}
+
+class _SidebarNavItemState extends State<_SidebarNavItem> {
+  bool _hovered = false;
+
+  String _extractLabelText() {
+    final l = widget.label;
+    if (l is Text && l.data != null) return l.data!;
+    return '';
+  }
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final fg = selected ? cs.onSecondaryContainer : cs.onSurfaceVariant;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      child: Material(
-        color: selected ? cs.secondaryContainer : Colors.transparent,
-        borderRadius: BorderRadius.circular(24),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            child: Row(
-              children: [
-                IconTheme.merge(
-                  data: IconThemeData(color: fg),
-                  child: icon,
-                ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: DefaultTextStyle.merge(
-                    style: TextStyle(
-                      color: selected ? cs.onSecondaryContainer : cs.onSurface,
-                      fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+    final fg = widget.selected ? cs.onSecondaryContainer : cs.onSurfaceVariant;
+    final bg = widget.selected
+        ? cs.secondaryContainer
+        : (_hovered
+              ? cs.onSurface.withValues(alpha: 0.06)
+              : Colors.transparent);
+
+    final content = MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Material(
+          color: bg,
+          borderRadius: BorderRadius.circular(12),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: widget.onTap,
+            child: SizedBox(
+              height: 40,
+              child: widget.collapsed
+                  ? Center(
+                      child: IconTheme.merge(
+                        data: IconThemeData(color: fg, size: 21),
+                        child: widget.icon,
+                      ),
+                    )
+                  : Row(
+                      children: [
+                        AnimatedContainer(
+                          duration: const Duration(milliseconds: 160),
+                          width: 3,
+                          height: widget.selected ? 18 : 0,
+                          margin: const EdgeInsets.only(left: 4, right: 9),
+                          decoration: BoxDecoration(
+                            color: cs.primary,
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
+                        IconTheme.merge(
+                          data: IconThemeData(color: fg, size: 20),
+                          child: widget.icon,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: DefaultTextStyle.merge(
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              color: widget.selected
+                                  ? cs.onSecondaryContainer
+                                  : cs.onSurface,
+                              fontWeight: widget.selected
+                                  ? FontWeight.w600
+                                  : FontWeight.w400,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            child: widget.label,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                      ],
                     ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    child: label,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    if (widget.collapsed) {
+      final tip = _extractLabelText();
+      if (tip.isNotEmpty) {
+        return Tooltip(message: tip, child: content);
+      }
+    }
+    return content;
+  }
+}
+
+class _SidebarPlaylistItem extends StatefulWidget {
+  const _SidebarPlaylistItem({
+    required this.playlist,
+    required this.onTap,
+  });
+
+  final KugouPlaylistBrief playlist;
+  final VoidCallback onTap;
+
+  @override
+  State<_SidebarPlaylistItem> createState() => _SidebarPlaylistItemState();
+}
+
+class _SidebarPlaylistItemState extends State<_SidebarPlaylistItem> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final isFav = widget.playlist.name == '我喜欢';
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 1.5),
+        child: Material(
+          color: _hovered
+              ? cs.onSurface.withValues(alpha: 0.06)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: widget.onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              child: Row(
+                children: [
+                  if (isFav)
+                    Container(
+                      width: 26,
+                      height: 26,
+                      decoration: BoxDecoration(
+                        color: cs.primaryContainer,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Icon(
+                        Icons.favorite_rounded,
+                        size: 14,
+                        color: cs.primary,
+                      ),
+                    )
+                  else
+                    SmartArtworkImage(
+                      artworkUri: widget.playlist.coverUrl,
+                      size: 26,
+                      borderRadius: 6,
+                    ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      widget.playlist.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.bodySmall?.copyWith(
+                        fontSize: 13,
+                        color: cs.onSurface.withValues(alpha: 0.9),
+                      ),
+                    ),
                   ),
-                ),
-              ],
+                  if (widget.playlist.songCount > 0) ...[
+                    const SizedBox(width: 6),
+                    Text(
+                      '${widget.playlist.songCount}',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: cs.onSurfaceVariant.withValues(alpha: 0.65),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
             ),
           ),
         ),
@@ -538,113 +1419,96 @@ class _SidebarItem extends StatelessWidget {
   }
 }
 
-/// 顶部工具栏：后退/前进 + 标题 + 全局搜索框（计划 4.3）。
-class _DesktopToolbar extends StatelessWidget {
-  const _DesktopToolbar({
-    required this.canPop,
-    required this.canGoForward,
-    required this.onBack,
-    required this.onForward,
-    required this.onSubmitSearch,
+class _SidebarAccountFooter extends StatelessWidget {
+  const _SidebarAccountFooter({
+    required this.collapsed,
+    required this.isLoggedIn,
+    required this.userInfo,
+    required this.onTap,
   });
 
-  final bool canPop;
-  final bool canGoForward;
-  final VoidCallback onBack;
-  final VoidCallback onForward;
-  final ValueChanged<String> onSubmitSearch;
+  final bool collapsed;
+  final bool isLoggedIn;
+  final KugouUserDetail? userInfo;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    return Container(
-      height: 56,
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      decoration: BoxDecoration(
-        color: cs.surface,
-        border: Border(bottom: BorderSide(color: cs.outlineVariant, width: 1)),
-      ),
-      child: Row(
-        children: [
-          // 后退 / 前进箭头已移除（用户反馈在桌面布局下多余且占位）：
-          // 双栏详情面板本身有返回入口，页面级路由另有系统返回语义，
-          // 工具栏再挂一对浏览器式箭头既冗余又把搜索框挤到右侧。
-          // 原实现保留注释，需要时按canPop / canGoForward 恢复。
-          //
-          // IconButton(
-          //   icon: const Icon(Icons.arrow_back),
-          //   tooltip: '后退',
-          //   onPressed: canPop ? onBack : null,
-          // ),
-          // IconButton(
-          //   icon: const Icon(Icons.arrow_forward),
-          //   tooltip: '前进',
-          //   onPressed: canGoForward ? onForward : null,
-          // ),
-          // 不再在工具栏显示标题：各 Tab 页自带 AppBar 已提供标题，
-          // 工具栏再显示一份会与页面标题重复（问题⑤）。留白撑开搜索框到右侧。
-          const Spacer(),
-          SizedBox(width: 260, child: _SearchField(onSubmit: onSubmitSearch)),
-        ],
-      ),
+    final textTheme = Theme.of(context).textTheme;
+    final avatarUrl = userInfo?.avatar;
+    final displayName = isLoggedIn
+        ? (userInfo?.nickname?.trim().isNotEmpty == true
+              ? userInfo!.nickname!.trim()
+              : '已登录账号')
+        : '点击登录账号';
+
+    final avatar = CircleAvatar(
+      radius: 15,
+      backgroundColor: cs.primaryContainer,
+      backgroundImage: (avatarUrl != null && avatarUrl.isNotEmpty)
+          ? CachedNetworkImageProvider(avatarUrl)
+          : null,
+      child: (avatarUrl == null || avatarUrl.isEmpty)
+          ? Icon(
+              isLoggedIn ? Icons.person_rounded : Icons.person_outline_rounded,
+              size: 16,
+              color: cs.onPrimaryContainer,
+            )
+          : null,
     );
-  }
-}
 
-/// 顶部工具栏可编辑搜索框：输入后回车提交，在中央内容区展示搜索结果。
-class _SearchField extends StatefulWidget {
-  const _SearchField({required this.onSubmit});
-  final ValueChanged<String> onSubmit;
+    if (collapsed) {
+      return Tooltip(
+        message: displayName,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            child: Center(child: avatar),
+          ),
+        ),
+      );
+    }
 
-  @override
-  State<_SearchField> createState() => _SearchFieldState();
-}
-
-class _SearchFieldState extends State<_SearchField> {
-  final TextEditingController _controller = TextEditingController();
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  void _submit() {
-    final q = _controller.text.trim();
-    if (q.isEmpty) return;
-    widget.onSubmit(q);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return Material(
-      color: cs.surfaceContainerHigh,
-      borderRadius: BorderRadius.circular(20),
-      clipBehavior: Clip.antiAlias,
+    return InkWell(
+      onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         child: Row(
           children: [
-            Icon(Icons.search, size: 20, color: cs.onSurfaceVariant),
-            const SizedBox(width: 8),
+            avatar,
+            const SizedBox(width: 10),
             Expanded(
-              child: TextField(
-                controller: _controller,
-                contextMenuBuilder: buildAppTextContextMenu,
-                textInputAction: TextInputAction.search,
-                onSubmitted: (_) => _submit(),
-                style: Theme.of(context).textTheme.bodyMedium,
-                decoration: InputDecoration(
-                  isCollapsed: true,
-                  contentPadding: const EdgeInsets.symmetric(vertical: 10),
-                  border: InputBorder.none,
-                  hintText: '搜索音乐、歌手、歌单',
-                  hintStyle: Theme.of(
-                    context,
-                  ).textTheme.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
-                ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    displayName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.bodySmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: cs.onSurface,
+                    ),
+                  ),
+                  Text(
+                    isLoggedIn ? '个人中心与云端同步' : '同步收藏歌单与VIP音质',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: cs.onSurfaceVariant.withValues(alpha: 0.75),
+                    ),
+                  ),
+                ],
               ),
+            ),
+            Icon(
+              Icons.chevron_right_rounded,
+              size: 16,
+              color: cs.onSurfaceVariant.withValues(alpha: 0.6),
             ),
           ],
         ),

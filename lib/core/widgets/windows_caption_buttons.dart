@@ -383,10 +383,15 @@ class _WindowsCaptionButtonRowState extends State<WindowsCaptionButtonRow>
 
   Future<void> _invoke(String method) async {
     try {
+      final wasFullscreen = _fullscreen;
       final value = await _channel.invokeMethod<bool>(method);
       // 原生 toggleMaximize 返回操作后的 IsZoomed，可直接回填按钮形态。
       if (mounted && value != null && method == 'toggleMaximize') {
         setState(() => _maximized = value);
+      }
+      if (method == 'toggleMaximize' && wasFullscreen) {
+        // 同步原生全屏态，防止旧版或测试通道未广播 onFullscreenChanged 时卡死在全屏态。
+        WindowsFullscreen.active.value = false;
       }
     } on MissingPluginException {
       // 同上：无原生实现时静默降级。
@@ -434,6 +439,80 @@ class _WindowsCaptionButtonRowState extends State<WindowsCaptionButtonRow>
         ),
         _button('closeWindow', '关闭', WindowsCaptionGlyph.close, 'closeWindow'),
       ],
+    );
+  }
+}
+
+/// 独立的 Windows 真全屏切换按钮（F11）：放在三键组左侧，不干扰最大化键的 Win11 Snap 命中矩形。
+class WindowsFullscreenCaptionButton extends StatefulWidget {
+  const WindowsFullscreenCaptionButton({
+    super.key,
+    this.height = 32,
+    this.width = 40,
+    this.foreground,
+    this.onToggle,
+  });
+
+  final double height;
+  final double width;
+  final Color? foreground;
+
+  /// 可选自定义回调（例如播放页里切换真全屏/Zen）；为空时默认切换窗口真全屏。
+  final VoidCallback? onToggle;
+
+  @override
+  State<WindowsFullscreenCaptionButton> createState() =>
+      _WindowsFullscreenCaptionButtonState();
+}
+
+class _WindowsFullscreenCaptionButtonState
+    extends State<WindowsFullscreenCaptionButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = widget.foreground ?? Theme.of(context).colorScheme.onSurface;
+    return ValueListenableBuilder<bool>(
+      valueListenable: WindowsFullscreen.active,
+      builder: (context, fullscreen, _) {
+        final label = fullscreen ? '退出全屏 (F11)' : '全屏 (F11)';
+        return Tooltip(
+          message: label,
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            onEnter: (_) => setState(() => _hovered = true),
+            onExit: (_) => setState(() => _hovered = false),
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () {
+                if (widget.onToggle != null) {
+                  widget.onToggle!();
+                } else {
+                  unawaited(WindowsFullscreen.toggle());
+                }
+              },
+              child: SizedBox(
+                width: widget.width,
+                height: widget.height,
+                child: ColoredBox(
+                  color: _hovered
+                      ? fg.withValues(alpha: 0.1)
+                      : Colors.transparent,
+                  child: Center(
+                    child: Icon(
+                      fullscreen
+                          ? Icons.fullscreen_exit_rounded
+                          : Icons.fullscreen_rounded,
+                      size: 16,
+                      color: fg,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }

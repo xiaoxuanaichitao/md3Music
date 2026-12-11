@@ -322,12 +322,11 @@ Future<(bool, bool, bool, ThemeMode?)> runBootstrap() async {
               SettingsRepository.navBarScrollCollapsePreferenceKey,
             ) ??
             false;
-    // 桌面外壳开关：不播种则首帧是手机导航壳、app.dart 异步载入后整树跳成
-    // 侧栏（M5）。默认 false，与 SettingsRepository.getDesktopModeEnabled 及
-    // kDesktopModeEnabled 初值三处一致。
+    // 桌面外壳开关：Windows 电脑版默认启用新版桌面布局，Android/TV 默认 false；
+    // 设置页「布局与外壳 → 桌面布局」可随时自由切换。
     kDesktopModeEnabled.value =
         prefs.getBool(SettingsRepository.desktopModeEnabledPreferenceKey) ??
-            false;
+            Platform.isWindows;
     // 双栏开关三端通用：非 Windows（含 TV）默认 true，宽屏双栏行为不回退；
     // Windows 默认关（上游 2026-10-24 起的口径）。与 SettingsRepository
     // .getWindowsTwoPaneEnabled 的回退值保持一致。

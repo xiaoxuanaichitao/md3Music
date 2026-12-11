@@ -65,6 +65,9 @@ class TaskbarControls {
   // 处理窗口消息。返回 true 表示已被本类消费。
   bool HandleWindowMessage(UINT message, WPARAM wparam, LPARAM lparam);
 
+  // 通知 Windows Shell 当前窗口进入/退出真全屏，确保任务栏完全让位。
+  void MarkFullscreenWindow(bool fullscreen);
+
  private:
   // 任务栏按钮就绪后加/换缩略图按钮。失败不致命，等下一次时机重试。
   void EnsureButtons();

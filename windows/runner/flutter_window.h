@@ -86,6 +86,9 @@ class FlutterWindow : public Win32Window {
   // 事件」两套状态错位（本地高亮被 Tooltip 撤掉、事件源却不再产生）。
   void NotifyCaptionMaxTakeover();
 
+  // 向 Dart 同步原生全屏态变化（例如点击最大化键退出全屏时，确保 Dart 镜像实时一致）。
+  void NotifyFullscreenChanged();
+
   // The project to run.
   flutter::DartProject project_;
 
@@ -141,8 +144,9 @@ class FlutterWindow : public Win32Window {
   // 非客户区命中导致 Flutter 收不到指针事件，这里把 hover/press 状态回传。
   bool caption_hovered_ = false;
   bool caption_pressed_ = false;
-  // 进入全屏前的窗口样式（GWL_STYLE）与形态/位置快照，退出全屏时原样恢复。
+  // 进入全屏前的窗口样式（GWL_STYLE / GWL_EXSTYLE）与形态/位置快照，退出全屏时原样恢复。
   LONG_PTR fullscreen_restore_style_ = 0;
+  LONG_PTR fullscreen_restore_ex_style_ = 0;
   WINDOWPLACEMENT fullscreen_restore_placement_ = {sizeof(WINDOWPLACEMENT)};
 };
 

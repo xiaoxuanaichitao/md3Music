@@ -965,29 +965,126 @@ class SongListItem extends StatelessWidget {
         ),
       );
     }
-    // Windows 鼠标右键：弹出与行尾三点**同一个**菜单（[_showMoreMenu]）。
-    //
-    // 三重门控：TV 无鼠标右键（编译期常量，TV 包里这段进不来）；平台用
-    // isWindowsDesktop（不用 Platform.isWindows —— 后者在 Windows 宿主跑
-    // `flutter test` 时同样为 true，会把宿主平台泄漏进本该跑 Android 语义的测试）；
-    // _hasMoreMenu 保证「看不见三点按钮的行」右键也不凭空给菜单（多选模式 /
-    // 每日推荐 favoriteOnly 档）。
-    //
-    // 为什么用 onSecondaryTap（抬起）而非 onSecondaryTapDown：
-    // 1) DragGestureRecognizer 不做按键过滤（只比 _initialButtons），右键拖动列表
-    //    会被拖拽识别器接管；用 Down 会出现「右键滚一下列表，菜单照弹」。
-    // 2) 与 Windows 资源管理器一致（WM_RBUTTONUP 弹菜单），指针抬起后再 push 模态路由。
-    // 3) InkWell 的 TapGestureRecognizer 按 event.buttons 过滤（次键直接拒绝），
-    //    所以右键不会误触 onTap / onLongPress，多选模式的选中切换同样免疫。
-    // 显式 opaque：只读行（onTap 为 null）也要能右键，别把命中判定托付给子级。
-    if (!kTvBuild && isWindowsDesktop && _hasMoreMenu) {
+    // Windows 桌面交互优化：
+    // 1) 细腻的鼠标悬停高亮反馈与手型光标；
+    // 2) 右键抬起（onSecondaryTapUp）在鼠标位置就地弹出原生风格桌面上下文菜单，
+    //    内置播放、下一首播放、收藏、添加到歌单、下载歌曲、保存封面、复制、更多操作。
+    if (!kTvBuild && isWindowsDesktop) {
+      final hoveredRow = _DesktopSongHoverRow(
+        enabled: !isSelectMode,
+        child: row,
+      );
+      if (!_hasMoreMenu) return hoveredRow;
       return GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onSecondaryTap: () => _showMoreMenu(context),
-        child: row,
+        onSecondaryTapUp: (details) =>
+            _showDesktopContextMenu(context, details.globalPosition),
+        child: hoveredRow,
       );
     }
     return row;
+  }
+
+  Future<void> _showDesktopContextMenu(
+    BuildContext context,
+    Offset globalPosition,
+  ) async {
+    final overlay =
+        Overlay.of(context).context.findRenderObject() as RenderBox?;
+    if (overlay == null) {
+      _showMoreMenu(context);
+      return;
+    }
+    final cs = Theme.of(context).colorScheme;
+    final favorites = context.read<FavoritesProvider>();
+    final localFavorites = context.read<LocalFavoritesProvider>();
+    final isFav = forceFavorited
+        ? true
+        : (song.isOnline
+              ? favorites.isFavorite(song.id)
+              : localFavorites.isFavorite(song.id));
+
+    PopupMenuItem<String> item(
+      String value,
+      IconData icon,
+      String label, {
+      Color? iconColor,
+    }) {
+      return PopupMenuItem<String>(
+        value: value,
+        height: 36,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 17, color: iconColor ?? cs.onSurfaceVariant),
+            const SizedBox(width: 10),
+            Text(label, style: const TextStyle(fontSize: 13)),
+          ],
+        ),
+      );
+    }
+
+    final selected = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromRect(
+        Rect.fromLTWH(globalPosition.dx, globalPosition.dy, 1, 1),
+        Offset.zero & overlay.size,
+      ),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      items: <PopupMenuEntry<String>>[
+        if (onTap != null) item('play', Icons.play_arrow_rounded, '立即播放'),
+        item('play_next', Icons.playlist_play_rounded, '下一首播放'),
+        item(
+          'favorite',
+          isFav ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+          isFav ? '取消收藏' : '收藏',
+          iconColor: isFav ? cs.primary : null,
+        ),
+        if (song.isOnline)
+          item('add_playlist', Icons.playlist_add_rounded, '添加到歌单'),
+        const PopupMenuDivider(height: 8),
+        if (song.isOnline)
+          item('download', Icons.download_rounded, '下载歌曲（选音质）'),
+        item('save_cover', Icons.image_outlined, '保存高清封面'),
+        item('copy', Icons.copy_rounded, '复制歌名与歌手'),
+        const PopupMenuDivider(height: 8),
+        item('more', Icons.more_horiz_rounded, '更多操作…'),
+      ],
+    );
+    if (selected == null || !context.mounted) return;
+    switch (selected) {
+      case 'play':
+        onTap?.call();
+        break;
+      case 'play_next':
+        context.read<PlayerProvider>().insertAfterCurrent([song]);
+        showToast('已加入下一首');
+        break;
+      case 'favorite':
+        if (song.isOnline) {
+          favorites.toggleFavorite(song);
+        } else {
+          localFavorites.toggleFavorite(song.id);
+        }
+        break;
+      case 'add_playlist':
+        showAddToPlaylistDialog(context, song);
+        break;
+      case 'download':
+        SongDownloadService.showDownloadQualityDialog(context, song);
+        break;
+      case 'save_cover':
+        SongCoverSaver.saveCoverWithFeedback(context, song);
+        break;
+      case 'copy':
+        final text = formatSongCopyText(song);
+        await Clipboard.setData(ClipboardData(text: text));
+        showToast('已复制: $text');
+        break;
+      case 'more':
+        _showMoreMenu(context);
+        break;
+    }
   }
 
   /// 本行是否有「更多菜单」（行尾三个点）。多选模式下尾部操作整体隐藏
@@ -1322,6 +1419,50 @@ class _TappableSongMetaState extends State<_TappableSongMeta> {
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: widget.style,
+    );
+  }
+}
+
+/// 桌面端歌曲行轻量悬停反馈：仅在 Windows 挂载，提供细腻底色高亮与手型光标。
+class _DesktopSongHoverRow extends StatefulWidget {
+  const _DesktopSongHoverRow({
+    required this.enabled,
+    required this.child,
+  });
+
+  final bool enabled;
+  final Widget child;
+
+  @override
+  State<_DesktopSongHoverRow> createState() => _DesktopSongHoverRowState();
+}
+
+class _DesktopSongHoverRowState extends State<_DesktopSongHoverRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return MouseRegion(
+      cursor: widget.enabled
+          ? SystemMouseCursors.click
+          : SystemMouseCursors.basic,
+      onEnter: (_) {
+        if (!_hovered) setState(() => _hovered = true);
+      },
+      onExit: (_) {
+        if (_hovered) setState(() => _hovered = false);
+      },
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 110),
+        decoration: BoxDecoration(
+          color: _hovered && widget.enabled
+              ? cs.onSurface.withValues(alpha: 0.05)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: widget.child,
+      ),
     );
   }
 }

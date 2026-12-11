@@ -9,6 +9,7 @@ import '../../core/glass/glass_mode.dart';
 import '../../core/glass/glass_style.dart';
 import '../../core/layout/glass_dock_raise.dart';
 import '../../core/layout/ime_collapse.dart';
+import '../../core/platform_capabilities.dart' show isWindowsDesktop;
 import '../../main.dart' show appNavigatorKey;
 import '../../modules/coverflow/coverflow_page.dart'
     show kCoverFlowImmersiveActive;
@@ -26,6 +27,19 @@ import '../../providers/player_provider.dart';
 /// （M3E 多 `style` / `motion`），故提供两个入口，关分支逐参数原样转发，
 /// 避免替换时误改默认行为。
 bool _glassOn() => kLiquidGlassSupported && kLiquidGlassEnabled.value;
+
+/// Windows 宽屏下给未显式指定宽度的弹层自动施加居中最大宽度约束，避免弹层拉满整块桌面屏幕。
+BoxConstraints? _resolveDesktopSheetConstraints(
+  BuildContext context,
+  BoxConstraints? callerConstraints,
+) {
+  if (callerConstraints != null || !isWindowsDesktop) {
+    return callerConstraints;
+  }
+  final width = MediaQuery.sizeOf(context).width;
+  if (width < 720) return null;
+  return const BoxConstraints(maxWidth: 560);
+}
 
 /// 原生 `showModalBottomSheet` 的玻璃替换入口。
 Future<T?> showGlassModalSheet<T>({
@@ -59,7 +73,7 @@ Future<T?> showGlassModalSheet<T>({
       elevation: elevation,
       shape: shape,
       clipBehavior: clipBehavior,
-      constraints: constraints,
+      constraints: _resolveDesktopSheetConstraints(context, constraints),
       barrierColor: barrierColor,
       isScrollControlled: isScrollControlled,
       scrollControlDisabledMaxHeightRatio: scrollControlDisabledMaxHeightRatio,
@@ -125,7 +139,7 @@ Future<T?> showGlassM3EModalSheet<T>({
       elevation: elevation,
       shape: shape,
       clipBehavior: clipBehavior,
-      constraints: constraints,
+      constraints: _resolveDesktopSheetConstraints(context, constraints),
       barrierColor: barrierColor,
       isScrollControlled: isScrollControlled,
       scrollControlDisabledMaxHeightRatio: scrollControlDisabledMaxHeightRatio,

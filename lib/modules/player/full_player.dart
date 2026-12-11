@@ -3536,12 +3536,21 @@ class _FullPlayerState extends State<FullPlayer>
               if (desktopWindowDrag && box.maxWidth >= _kTopBarCaptionMinWidth)
                 Padding(
                   padding: const EdgeInsets.only(left: 4),
-                  child: WindowsCaptionButtonRow(
-                    keyPrefix: 'player_window',
-                    // 与中段拖动区同高：按钮上下缘贴住窗口上沿，右缘贴住右缘。
-                    height: kPlayerTopBarDragZoneHeight,
-                    // MD3 播放页背景跟随主题，图标取主题 onSurface（与其它裸 chrome 一致）。
-                    foreground: Theme.of(context).colorScheme.onSurface,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      WindowsFullscreenCaptionButton(
+                        height: kPlayerTopBarDragZoneHeight,
+                        foreground: Theme.of(context).colorScheme.onSurface,
+                      ),
+                      WindowsCaptionButtonRow(
+                        keyPrefix: 'player_window',
+                        // 与中段拖动区同高：按钮上下缘贴住窗口上沿，右缘贴住右缘。
+                        height: kPlayerTopBarDragZoneHeight,
+                        // MD3 播放页背景跟随主题，图标取主题 onSurface（与其它裸 chrome 一致）。
+                        foreground: Theme.of(context).colorScheme.onSurface,
+                      ),
+                    ],
                   ),
                 ),
             ],
@@ -5002,6 +5011,22 @@ class _FullPlayerState extends State<FullPlayer>
                     onTap: () {
                       Navigator.pop(sheetContext);
                       WindowsWindowControls.minimize();
+                    },
+                  ),
+                  ListTile(
+                    leading: Icon(
+                      WindowsFullscreen.active.value
+                          ? Icons.fullscreen_exit
+                          : Icons.fullscreen,
+                    ),
+                    title: Text(
+                      WindowsFullscreen.active.value
+                          ? '退出全屏 (F11)'
+                          : '进入全屏 (F11)',
+                    ),
+                    onTap: () {
+                      Navigator.pop(sheetContext);
+                      WindowsFullscreen.toggle();
                     },
                   ),
                   ListTile(

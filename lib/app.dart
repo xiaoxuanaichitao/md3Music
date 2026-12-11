@@ -904,6 +904,7 @@ class _AppViewState extends State<_AppView> {
     return MaterialApp(
       title: '天乐',
       debugShowCheckedModeBanner: false,
+      scrollBehavior: isWindowsDesktop ? const _DesktopScrollBehavior() : null,
       // prism（液态玻璃）组件自带文案（搜索框 / 上下文菜单等）必须能取到
       // UiLocalizations，否则会 assert。Material / Widgets 默认本地化由
       // MaterialApp 自动补全，这里只补 prism 这一份。
@@ -1355,6 +1356,19 @@ class _SystemUiUpdaterState extends State<_SystemUiUpdater>
 
   @override
   Widget build(BuildContext context) => widget.child;
+}
+
+class _DesktopScrollBehavior extends MaterialScrollBehavior {
+  const _DesktopScrollBehavior();
+
+  @override
+  Set<PointerDeviceKind> get dragDevices => const {
+    PointerDeviceKind.touch,
+    PointerDeviceKind.mouse,
+    PointerDeviceKind.trackpad,
+    PointerDeviceKind.stylus,
+    PointerDeviceKind.invertedStylus,
+  };
 }
 
 class _MainLayout extends StatefulWidget {

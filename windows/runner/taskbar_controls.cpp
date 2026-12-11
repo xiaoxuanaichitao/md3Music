@@ -335,3 +335,8 @@ bool TaskbarControls::HandleWindowMessage(UINT message, WPARAM wparam,
 
   return false;
 }
+
+void TaskbarControls::MarkFullscreenWindow(bool fullscreen) {
+  if (!initialized_ || list_ == nullptr || hwnd_ == nullptr) return;
+  list_->MarkFullscreenWindow(hwnd_, fullscreen ? TRUE : FALSE);
+}

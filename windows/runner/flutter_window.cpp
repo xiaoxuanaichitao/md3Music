@@ -207,6 +207,7 @@ void FlutterWindow::SetFullscreen(bool fullscreen) {
       fullscreen_restore_placement_ = {sizeof(WINDOWPLACEMENT)};
     }
     fullscreen_restore_style_ = GetWindowLongPtrW(hwnd, GWL_STYLE);
+    fullscreen_restore_ex_style_ = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
     // 从最大化进入时必须把 Windows 内部的「已最大化」状态干净地退掉：只清
     // WS_MAXIMIZE 样式位的话内部状态不变，退出全屏时无法用 SW_SHOWMAXIMIZED
     // 直接恢复最大化（实测被当作无变化跳过）。这里先隐藏窗口再 SW_RESTORE：
@@ -223,25 +224,42 @@ void FlutterWindow::SetFullscreen(bool fullscreen) {
     if (IsZoomed(hwnd)) {
       ShowWindow(hwnd, SW_RESTORE);
     }
-    // 去掉标题栏与可缩放边框：WS_THICKFRAME 留着的话屏幕边缘那一圈像素会
-    // 继续被算成缩放热区（见 MessageHandler 的 WM_NCHITTEST 守卫）。
-    // WS_MAXIMIZE 一并清掉：上一步已退出最大化，样式里若还留着这一位，
-    // 窗口会立刻被当成「再次最大化」。
-    const LONG_PTR borderless = fullscreen_restore_style_ &
-        ~static_cast<LONG_PTR>(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX |
-                               WS_MAXIMIZEBOX | WS_SYSMENU | WS_MAXIMIZE);
+    // 去掉标题栏与可缩放边框，并切为 WS_POPUP + 清除边框扩展样式，
+    // 确保 Windows Shell / DWM 识别为真正的无边框全屏窗口并完全隐藏任务栏。
+    const LONG_PTR borderless =
+        (fullscreen_restore_style_ &
+         ~static_cast<LONG_PTR>(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX |
+                                WS_MAXIMIZEBOX | WS_SYSMENU | WS_MAXIMIZE |
+                                WS_BORDER | WS_DLGFRAME)) |
+        static_cast<LONG_PTR>(WS_POPUP);
+    const LONG_PTR borderless_ex =
+        fullscreen_restore_ex_style_ &
+        ~static_cast<LONG_PTR>(WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE |
+                               WS_EX_CLIENTEDGE | WS_EX_STATICEDGE);
     SetWindowLongPtrW(hwnd, GWL_STYLE, borderless);
+    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, borderless_ex);
     if (haveMonitor) {
       // rcMonitor 而非 rcWork：铺满整块显示器，任务栏一并覆盖。
       SetWindowPos(hwnd, HWND_TOP, monitor.rcMonitor.left,
                    monitor.rcMonitor.top,
                    monitor.rcMonitor.right - monitor.rcMonitor.left,
                    monitor.rcMonitor.bottom - monitor.rcMonitor.top,
-                   SWP_FRAMECHANGED | SWP_NOOWNERZORDER | SWP_NOACTIVATE);
+                   SWP_FRAMECHANGED | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
+    } else {
+      ShowWindow(hwnd, SW_SHOW);
     }
-    // 形态落定后再显示（SW_HIDE 丢了激活，SW_SHOW 自带激活）。
-    ShowWindow(hwnd, SW_SHOW);
+    // 通知 Shell 将本窗口标记为真全屏并置前，彻底压住任务栏（含多屏/高DPI场景）。
+    taskbar_controls_.MarkFullscreenWindow(true);
+    SetForegroundWindow(hwnd);
+    if (child_view_ != nullptr) {
+      RECT client{};
+      GetClientRect(hwnd, &client);
+      SetWindowPos(child_view_, nullptr, 0, 0, client.right - client.left,
+                   client.bottom - client.top,
+                   SWP_NOZORDER | SWP_NOACTIVATE);
+    }
   } else {
+    taskbar_controls_.MarkFullscreenWindow(false);
     // 改样式可能让 DWM 重置过渡动画属性；SetWindowPlacement 的 show-state
     // 变化是退出路径唯一的动画来源，先关一遍。
     DisableDwmTransitions(hwnd);
@@ -262,6 +280,9 @@ void FlutterWindow::SetFullscreen(bool fullscreen) {
       SetWindowLongPtrW(hwnd, GWL_STYLE,
                         fullscreen_restore_style_ &
                             ~static_cast<LONG_PTR>(WS_MAXIMIZE));
+    }
+    if (fullscreen_restore_ex_style_ != 0) {
+      SetWindowLongPtrW(hwnd, GWL_EXSTYLE, fullscreen_restore_ex_style_);
     }
     // 改样式/改形态都会让 DWM 重置过渡动画属性，show-state 变化必须在
     // 「最后一刻」前关闭才真正生效（实测：只在函数开头关一次，退出瞬间的
@@ -290,6 +311,7 @@ void FlutterWindow::SetFullscreen(bool fullscreen) {
     // 形态全部落定后再显示并拿回焦点（SW_HIDE 会丢激活）；SW_SHOW 自带激活。
     ShowWindow(hwnd, SW_SHOW);
     fullscreen_restore_style_ = 0;
+    fullscreen_restore_ex_style_ = 0;
     fullscreen_restore_placement_ = {sizeof(WINDOWPLACEMENT)};
   }
   // 圆角偏好必须按最终形态重设：Style 变更 / 快照恢复都可能让 DWM 重新计算窗口框架。
@@ -304,6 +326,8 @@ void FlutterWindow::SetFullscreen(bool fullscreen) {
     caption_pressed_ = false;
     NotifyCaptionMaxTakeover();
   }
+  // 同步通知 Dart 侧最新全屏态（覆盖点最大化键退出全屏等原生触发路径）。
+  NotifyFullscreenChanged();
   // 真机取证用：只记状态，不落任何用户数据。
   OutputDebugStringW(fullscreen ? L"[WindowsFullscreen] value=true\n"
                                 : L"[WindowsFullscreen] value=false\n");
@@ -408,6 +432,13 @@ void FlutterWindow::NotifyCaptionMaxTakeover() {
       "onCaptionMaxTakeover",
       std::make_unique<flutter::EncodableValue>(
           flutter::EncodableValue(caption_max_id_)));
+}
+
+void FlutterWindow::NotifyFullscreenChanged() {
+  if (tray_channel_ == nullptr) return;
+  tray_channel_->InvokeMethod(
+      "onFullscreenChanged",
+      std::make_unique<flutter::EncodableValue>(fullscreen_));
 }
 
 LRESULT CALLBACK FlutterWindow::ChildHitTestProc(HWND hwnd, UINT message,
@@ -726,7 +757,6 @@ bool FlutterWindow::OnCreate() {
           result->Success(flutter::EncodableValue(true));
         } else if (method == "setPlaying") {
           floating_lyric_.UpdatePlaying(BoolArg(args, "isPlaying", false));
-          result->Success(flutter::EncodableValue(true));
           result->Success(flutter::EncodableValue(true));
         } else if (method == "updateBluetoothLyric" ||
                    method == "setBluetoothLyricEnabled" ||
@@ -1269,8 +1299,11 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
   if (message == kTrayCallbackMessage) {
     if (lparam == WM_LBUTTONDBLCLK || lparam == WM_LBUTTONUP) {
-      // 全屏状态下 SW_RESTORE 会把窗口从全屏矩形里拉出来；托盘单击只做前台化。
-      if (!fullscreen_) ShowWindow(hwnd, SW_RESTORE);
+      // 全屏状态下 SW_RESTORE 会把窗口从全屏矩形里拉出来；最大化隐藏到托盘后
+      // 直接 SW_SHOW 保持最大化，仅最小化态（IsIconic）用 SW_RESTORE。
+      if (!fullscreen_) {
+        ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
+      }
       SetForegroundWindow(hwnd);
       return 0;
     }
@@ -1287,8 +1320,10 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
             nullptr);
         DestroyMenu(menu);
         if (selected == kTrayMenuShow) {
-          // 全屏下 SW_RESTORE 会掉出全屏矩形；此时只前台化。
-          if (!fullscreen_) ShowWindow(hwnd, SW_RESTORE);
+          // 全屏下 SW_RESTORE 会掉出全屏矩形；最大化隐藏态用 SW_SHOW 保留最大化。
+          if (!fullscreen_) {
+            ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
+          }
           SetForegroundWindow(hwnd);
         } else if (selected == kTrayMenuExit && !exit_requested_) {
           exit_requested_ = true;

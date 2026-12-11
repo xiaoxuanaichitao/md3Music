@@ -223,10 +223,10 @@ class SettingsRepository {
     await prefs.setBool(windowsTwoPaneEnabledPreferenceKey, enabled);
   }
 
-  /// 是否启用桌面外壳。未设置时默认 false（不使用新横屏界面）。
+  /// 是否启用桌面外壳。Windows 电脑版默认 true，Android/TV 默认 false。
   Future<bool> getDesktopModeEnabled() async {
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getBool(desktopModeEnabledPreferenceKey) ?? false;
+    return prefs.getBool(desktopModeEnabledPreferenceKey) ?? Platform.isWindows;
   }
 
   Future<void> setDesktopModeEnabled(bool enabled) async {

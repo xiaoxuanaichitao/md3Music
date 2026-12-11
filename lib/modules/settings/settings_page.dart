@@ -4356,6 +4356,9 @@ class _SettingsPageState extends State<SettingsPage>
           valueListenable: kDesktopModeEnabled,
           builder: (context, desktopEnabled, _) => AppSwitchTile(
             title: const Text('桌面布局'),
+            subtitle: isWindowsDesktop
+                ? const Text('一体化顶栏、侧边导航歌单与桌面底部播放栏（关闭可切回经典布局）')
+                : const Text('宽屏桌面式侧栏导航与全宽底部播放栏'),
             value: desktopEnabled,
             onChanged: (value) {
               // 立即切换外壳：驱动全局判定源，触发主布局重建。

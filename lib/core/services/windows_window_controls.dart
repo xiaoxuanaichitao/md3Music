@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../platform_capabilities.dart' show isWindowsDesktop;
+import 'windows_fullscreen.dart';
 
 /// 自绘最大化键的指针状态（原生 → Dart）。
 ///
@@ -112,6 +113,9 @@ class WindowsWindowControls {
         maxButtonOwner.value = (call.arguments is String)
             ? call.arguments as String
             : '';
+        return true;
+      case 'onFullscreenChanged':
+        WindowsFullscreen.active.value = call.arguments == true;
         return true;
     }
     return false;
