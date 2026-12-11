@@ -49,7 +49,7 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: stable
-          cache: false
+          cache: true
 
       - name: Cache Gradle
         uses: actions/cache@v4
@@ -155,11 +155,24 @@ jobs:
           restore-keys: |
             cargo-${{ runner.os }}-
 
-      - name: Set up Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          cache: false
+      - name: Set up Flutter (Windows reliable)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $flutterDir = 'C:\flutter'
+          if (Test-Path $flutterDir) { Remove-Item -Recurse -Force $flutterDir }
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            try {
+              git clone --depth 1 -b stable https://github.com/flutter/flutter.git $flutterDir
+              if ($LASTEXITCODE -eq 0) { break }
+            } catch {}
+            if ($attempt -eq 3) { throw "Failed to clone Flutter stable after 3 attempts" }
+            Start-Sleep -Seconds 5
+          }
+          "$flutterDir\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          "$flutterDir\bin\cache\dart-sdk\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          $env:PATH = "$flutterDir\bin;$env:PATH"
+          flutter --version --suppress-analytics
 
       - name: Build Rust desktop dll
         working-directory: kugou_api_server/rust
