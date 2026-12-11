@@ -217,10 +217,10 @@ class ImageGallerySaver {
     final userProfile = Platform.environment['USERPROFILE'];
     Directory saveDir;
     if (userProfile != null && userProfile.isNotEmpty) {
-      saveDir = Directory('$userProfile\\Pictures\\桃音TaoTone');
+      saveDir = Directory('$userProfile\\Pictures\\桃音');
     } else {
       final docDir = await getApplicationDocumentsDirectory();
-      saveDir = Directory('${docDir.path}\\桃音TaoTone');
+      saveDir = Directory('${docDir.path}\\桃音');
     }
     if (!saveDir.existsSync()) {
       await saveDir.create(recursive: true);
@@ -239,7 +239,7 @@ class ImageGallerySaver {
     try {
       await saveImageToGallery(url);
       if (defaultTargetPlatform == TargetPlatform.windows) {
-        showToast('已保存到相册 (Pictures/桃音TaoTone)');
+        showToast('已保存到相册 (Pictures/桃音)');
       } else {
         showToast('已保存到相册');
       }
@@ -264,7 +264,7 @@ class ImageGallerySaver {
     try {
       await saveBytesToGallery(bytes, fileName: fileName);
       if (defaultTargetPlatform == TargetPlatform.windows) {
-        showToast('已保存到相册 (Pictures/桃音TaoTone)');
+        showToast('已保存到相册 (Pictures/桃音)');
       } else {
         showToast('已保存到相册');
       }

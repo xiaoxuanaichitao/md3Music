@@ -30,8 +30,8 @@ class ImageSaverPlugin(private val context: Context) {
 
     companion object {
         private const val CHANNEL_NAME = "com.md3music.md3music/image_saver"
-        private const val ALBUM_NAME = "桃音TaoTone"
-        private const val MUSIC_DIR_NAME = "桃音TaoTone"
+        private const val ALBUM_NAME = "桃音"
+        private const val MUSIC_DIR_NAME = "桃音"
         private const val FALLBACK_NAME = "image.jpg"
         private const val MAX_NAME_LENGTH = 60
         private const val MAX_MEDIA_NAME_LENGTH = 90

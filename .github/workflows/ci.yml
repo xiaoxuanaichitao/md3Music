@@ -132,7 +132,7 @@ jobs:
       - name: Upload standard APK (arm64-v8a, Skia)
         uses: actions/upload-artifact@v4
         with:
-          name: 桃音TaoTone-标准版-64位
+          name: 桃音-标准版-64位
           path: build/app/outputs/flutter-apk/TaoTone-${{ env.VER }}.apk
           if-no-files-found: error
           retention-days: 7
@@ -235,7 +235,7 @@ jobs:
       - name: Upload Windows portable zip
         uses: actions/upload-artifact@v4
         with:
-          name: 桃音TaoTone-Windows电脑版
+          name: 桃音-Windows电脑版
           path: TaoTone-Windows-${{ env.VER }}.zip
           if-no-files-found: error
           retention-days: 7
@@ -258,13 +258,13 @@ jobs:
       - name: Download Android APK artifact
         uses: actions/download-artifact@v4
         with:
-          name: 桃音TaoTone-标准版-64位
+          name: 桃音-标准版-64位
           path: release-assets
 
       - name: Download Windows ZIP artifact
         uses: actions/download-artifact@v4
         with:
-          name: 桃音TaoTone-Windows电脑版
+          name: 桃音-Windows电脑版
           path: release-assets
 
       - name: List release assets
@@ -274,16 +274,16 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.VER }}-b${{ github.run_number }}
-          name: 桃音TaoTone v${{ env.VER }}
+          name: 桃音 v${{ env.VER }}
           body: |
-            ## 桃音TaoTone v${{ env.VER }}（个人专版）
+            ## 桃音 v${{ env.VER }}（个人专版）
 
             ### 📥 下载安装
             - **TaoTone-${{ env.VER }}.apk** — Android 标准版 64位（arm64-v8a，Skia 渲染引擎，支持覆盖更新）
             - **TaoTone-Windows-${{ env.VER }}.zip** — Windows 64位桌面便携版（自带 VC++ 运行库与本地 Rust 服务，解压后直接双击运行 `md3Music.exe`）
 
             ### ✨ 核心亮点
-            - **全新品牌与图标「桃音TaoTone」**：Android 与 Windows 双端全面换新图标与品牌名称（应用名、窗口标题栏、系统托盘、桌面歌词、下载目录与关于页）
+            - **全新品牌与图标「桃音」**：Android 与 Windows 双端全面换新图标与品牌名称（应用名、窗口标题栏、系统托盘、桌面歌词、下载目录与关于页）
             - **彻底移除绯晶（结晶）风格 UI**：安卓端与电脑端均彻底删除绯晶 UI 外壳与设置入口，升级后自动清理旧配置，电脑端默认直达现代桌面布局，安卓端回归清爽经典 MD3 风格
             - **电脑版歌词字体升级（苹果 / 安卓默认无衬线粗体风格）**：内置双字重现代无衬线字体（Medium 500 + Bold 700，12,296 字形全覆盖简繁中日韩拉丁）+ 无衬线回退链，告别宋体
             - **Windows 电脑版 UI 排版与交互重塑**：一体化顶栏（后退/前进、全局搜索 `Ctrl+K`、独立真全屏 `F11`）、左侧导航+快捷歌单、完整底部播放栏（静音/音量滑块、侧滑播放队列、桌面歌词开关）、歌曲行悬停与光标右键菜单、真全屏无边框彻底隐藏任务栏

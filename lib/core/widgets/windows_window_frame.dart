@@ -120,7 +120,7 @@ class _WindowsWindowFrameState extends State<WindowsWindowFrame> {
                                             const SizedBox(width: 8),
                                             Expanded(
                                               child: Text(
-                                                '桃音TaoTone',
+                                                '桃音',
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
                                                 style: TextStyle(
@@ -188,7 +188,7 @@ class _WindowsWindowFrameState extends State<WindowsWindowFrame> {
                               ),
                               const SizedBox(width: 8),
                               Text(
-                                '桃音TaoTone · 全屏模式（按 F11 或 Esc 退出）',
+                                '桃音 · 全屏模式（按 F11 或 Esc 退出）',
                                 style: TextStyle(
                                   fontSize: 12,
                                   color: colors.onSurfaceVariant,

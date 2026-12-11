@@ -93,9 +93,9 @@ class SongCoverSaver {
       final success = await saveSongCover(context, song);
       if (success) {
         if (defaultTargetPlatform == TargetPlatform.windows) {
-          showToast('封面已保存到相册 (Pictures/桃音TaoTone)');
+          showToast('封面已保存到相册 (Pictures/桃音)');
         } else {
-          showToast('封面已保存到系统相册 (Pictures/桃音TaoTone)');
+          showToast('封面已保存到系统相册 (Pictures/桃音)');
         }
         return true;
       } else {
@@ -122,9 +122,9 @@ class SongCoverSaver {
       final success = await saveDynamicCover(context, song);
       if (success) {
         if (defaultTargetPlatform == TargetPlatform.windows) {
-          showToast('动态封面已保存到相册 (Pictures/桃音TaoTone)');
+          showToast('动态封面已保存到相册 (Pictures/桃音)');
         } else {
-          showToast('动态封面已保存到系统相册 (Movies/桃音TaoTone)');
+          showToast('动态封面已保存到系统相册 (Movies/桃音)');
         }
         return true;
       } else {

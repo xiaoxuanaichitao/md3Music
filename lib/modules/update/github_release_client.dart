@@ -41,7 +41,7 @@ class GithubReleaseClient implements ReleaseSource {
             ),
           );
 
-  /// 检测目标（桃音TaoTone专属仓库；换仓库只改这两行）
+  /// 检测目标（桃音专属仓库；换仓库只改这两行）
   static const String owner = 'xiaoxuanaichitao';
   static const String repo = 'md3Music';
 

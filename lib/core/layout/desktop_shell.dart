@@ -767,7 +767,7 @@ class _DesktopTopBar extends StatelessWidget {
                   if (!compact) ...[
                     const SizedBox(width: 8),
                     Text(
-                      '桃音TaoTone',
+                      '桃音',
                       style: textTheme.titleSmall?.copyWith(
                         fontWeight: FontWeight.w700,
                         letterSpacing: 0.4,

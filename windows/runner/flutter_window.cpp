@@ -178,7 +178,7 @@ bool FlutterWindow::EnsureTrayIcon() {
   if (!tray_icon.hIcon) {
     tray_icon.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
   }
-  wcscpy_s(tray_icon.szTip, L"桃音TaoTone");
+  wcscpy_s(tray_icon.szTip, L"桃音");
   // 启动时成功不代表现在仍存在（Explorer 重启会移除图标）。
   // 先更新确认，丢失时重新添加；失败就不能继续按「已入托盘」隐藏窗口。
   tray_icon_added_ = tray_icon.hIcon &&

@@ -304,7 +304,7 @@ class SongDownloadService {
       if (defaultTargetPlatform == TargetPlatform.windows) {
         final userProfile = Platform.environment['USERPROFILE'] ?? '';
         if (userProfile.isEmpty) return false;
-        final musicDir = Directory('$userProfile\\Music\\桃音TaoTone');
+        final musicDir = Directory('$userProfile\\Music\\桃音');
         if (!await musicDir.exists()) return false;
         for (final ext in const ['flac', 'mp3', 'm4a', 'wav', 'ogg']) {
           if (await File('${musicDir.path}\\$stem.$ext').exists()) {
@@ -808,7 +808,7 @@ class SongDownloadService {
         showToast(
           '批量下载完成：成功 $successCount 首'
           '${skippedCount > 0 ? '，跳过 $skippedCount 首' : ''}'
-          '${failedCount > 0 ? '，失败 $failedCount 首' : ''}（Music/桃音TaoTone）',
+          '${failedCount > 0 ? '，失败 $failedCount 首' : ''}（Music/桃音）',
           long: true,
         );
       } else if (skippedCount == 1) {
@@ -820,8 +820,8 @@ class SongDownloadService {
         final qPart = badge.isNotEmpty ? '[$badge]' : '';
         showToast(
           defaultTargetPlatform == TargetPlatform.windows
-              ? '《${batchFirst.title}》$qPart已保存至 Music\\桃音TaoTone'
-              : '《${batchFirst.title}》$qPart已保存至系统音乐库 (Music/桃音TaoTone)',
+              ? '《${batchFirst.title}》$qPart已保存至 Music\\桃音'
+              : '《${batchFirst.title}》$qPart已保存至系统音乐库 (Music/桃音)',
           long: true,
         );
       } else {
@@ -1044,7 +1044,7 @@ class SongDownloadService {
             'album': song.album,
           });
           if (!silentToast) {
-            showToast('《${song.title}》[$actualLabel]已保存至系统音乐库 (Music/桃音TaoTone)');
+            showToast('《${song.title}》[$actualLabel]已保存至系统音乐库 (Music/桃音)');
           }
         } catch (e) {
           debugPrint('[SongDownloadService] Android saveAudio error: $e');
@@ -1062,14 +1062,14 @@ class SongDownloadService {
         }
       } else if (defaultTargetPlatform == TargetPlatform.windows) {
         final userProfile = Platform.environment['USERPROFILE'] ?? '';
-        final musicDir = Directory('$userProfile\\Music\\桃音TaoTone');
+        final musicDir = Directory('$userProfile\\Music\\桃音');
         if (!await musicDir.exists()) {
           await musicDir.create(recursive: true);
         }
         final dest = File('${musicDir.path}\\$fileName');
         await tempFile.copy(dest.path);
         if (!silentToast) {
-          showToast('《${song.title}》[$actualLabel]已下载至：Music\\桃音TaoTone\\$fileName');
+          showToast('《${song.title}》[$actualLabel]已下载至：Music\\桃音\\$fileName');
         }
       } else {
         final docDir = await getApplicationDocumentsDirectory();
@@ -1163,7 +1163,7 @@ class SongDownloadService {
         });
       } else if (defaultTargetPlatform == TargetPlatform.windows) {
         final userProfile = Platform.environment['USERPROFILE'] ?? '';
-        final musicDir = Directory('$userProfile\\Music\\桃音TaoTone');
+        final musicDir = Directory('$userProfile\\Music\\桃音');
         if (!await musicDir.exists()) {
           await musicDir.create(recursive: true);
         }

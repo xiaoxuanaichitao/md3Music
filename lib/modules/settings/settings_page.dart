@@ -7859,8 +7859,8 @@ class _SettingsPageState extends State<SettingsPage>
           title: const Text('新版本提醒'),
           subtitle: Text(
             Platform.isWindows
-                ? '启动时检查桃音TaoTone新版本并展示更新说明'
-                : '启动时检查桃音TaoTone GitHub 发布的新版本，发现后提示一次',
+                ? '启动时检查桃音新版本并展示更新说明'
+                : '启动时检查桃音 GitHub 发布的新版本，发现后提示一次',
           ),
           value: _updateReminderEnabled,
           onChanged: (value) {
@@ -7888,13 +7888,13 @@ class _SettingsPageState extends State<SettingsPage>
                 ? (_isCheckingWindowsUpdate
                       ? '正在检查 GitHub Release…'
                       : (pendingVersion.isEmpty
-                            ? '检查并下载桃音TaoTone Windows 更新'
+                            ? '检查并下载桃音 Windows 更新'
                             : '有新版 v$pendingVersion 可用，点击更新'))
                 : (_isCheckingAndroidUpdate
-                      ? '正在检查桃音TaoTone最新版本…'
+                      ? '正在检查桃音最新版本…'
                       : (pendingVersion.isEmpty
-                            ? '点击检查桃音TaoTone新版本 (xiaoxuanaichitao/md3Music)'
-                            : '发现桃音TaoTone新版 v$pendingVersion，点击前往下载')),
+                            ? '点击检查桃音新版本 (xiaoxuanaichitao/md3Music)'
+                            : '发现桃音新版 v$pendingVersion，点击前往下载')),
           ),
           leading: const Icon(Icons.system_update_outlined),
           trailing: (Platform.isWindows
@@ -8021,7 +8021,7 @@ class _SettingsPageState extends State<SettingsPage>
           onTap: () {
             showLicensePage(
               context: context,
-              applicationName: '桃音TaoTone',
+              applicationName: '桃音',
               applicationVersion: _appVersion.isEmpty
                   ? kBuildAppVersion
                   : _appVersion,
@@ -8053,7 +8053,7 @@ class _SettingsPageState extends State<SettingsPage>
         return;
       }
       if (!result.hasUpdate) {
-        showToast('当前已是桃音TaoTone最新版本 (v${result.currentVersion})', long: true);
+        showToast('当前已是桃音最新版本 (v${result.currentVersion})', long: true);
         return;
       }
       setState(() => _pendingUpdateVersion = release.version);
@@ -8068,7 +8068,7 @@ class _SettingsPageState extends State<SettingsPage>
       await showDialog<void>(
         context: context,
         builder: (dialogCtx) => AlertDialog(
-          title: Text('发现桃音TaoTone新版本 ${release.tagName}'),
+          title: Text('发现桃音新版本 ${release.tagName}'),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,

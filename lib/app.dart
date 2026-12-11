@@ -901,7 +901,7 @@ class _AppViewState extends State<_AppView> {
     final predictiveBack = kPredictiveBackEnabled.value;
 
     return MaterialApp(
-      title: '桃音TaoTone',
+      title: '桃音',
       debugShowCheckedModeBanner: false,
       scrollBehavior: isWindowsDesktop ? const _DesktopScrollBehavior() : null,
       // prism（液态玻璃）组件自带文案（搜索框 / 上下文菜单等）必须能取到
