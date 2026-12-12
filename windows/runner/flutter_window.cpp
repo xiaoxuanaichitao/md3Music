@@ -1298,13 +1298,17 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     return 0;
   }
   if (message == kTrayCallbackMessage) {
-    if (lparam == WM_LBUTTONDBLCLK || lparam == WM_LBUTTONUP) {
-      // 全屏状态下 SW_RESTORE 会把窗口从全屏矩形里拉出来；最大化隐藏到托盘后
-      // 直接 SW_SHOW 保持最大化，仅最小化态（IsIconic）用 SW_RESTORE。
-      if (!fullscreen_) {
+    const auto show_from_tray = [this, hwnd]() {
+      // 全屏隐藏后仍需显式显示；SW_RESTORE 会破坏全屏矩形。
+      if (fullscreen_) {
+        ShowWindow(hwnd, SW_SHOW);
+      } else {
         ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
       }
       SetForegroundWindow(hwnd);
+    };
+    if (lparam == WM_LBUTTONDBLCLK || lparam == WM_LBUTTONUP) {
+      show_from_tray();
       return 0;
     }
     if (lparam == WM_RBUTTONUP || lparam == WM_CONTEXTMENU) {
@@ -1320,11 +1324,7 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
             nullptr);
         DestroyMenu(menu);
         if (selected == kTrayMenuShow) {
-          // 全屏下 SW_RESTORE 会掉出全屏矩形；最大化隐藏态用 SW_SHOW 保留最大化。
-          if (!fullscreen_) {
-            ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
-          }
-          SetForegroundWindow(hwnd);
+          show_from_tray();
         } else if (selected == kTrayMenuExit && !exit_requested_) {
           exit_requested_ = true;
           if (tray_channel_) {

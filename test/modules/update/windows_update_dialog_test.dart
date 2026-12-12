@@ -58,7 +58,7 @@ void main() {
     for (final label in ['下载更新', '立即更新']) {
       final first = tester.getRect(find.widgetWithText(M3ETextButton, '项目地址'));
       final last = tester.getRect(find.widgetWithText(M3EFilledButton, label));
-      final content = tester.getRect(find.text('MD3Music v6.1.0'));
+      final content = tester.getRect(find.text('桃音 v6.1.0'));
       final offset = (first.left + last.right) / 2 - content.center.dx;
       debugPrint('ACTION_CENTER $label offset=${offset.toStringAsFixed(2)}px');
       expect(offset.abs(), lessThan(1), reason: '按钮组应与弹窗内容水平中心对齐');
@@ -89,7 +89,7 @@ void main() {
     await tester.tap(find.text('官网'));
     await tester.pumpAndSettle();
     expect(launcher.urls, [
-      'https://github.com/zzyoxml/md3Music',
+      'https://github.com/xiaoxuanaichitao/md3Music',
       'https://md3music.ccwu.cc/',
     ]);
     expect(launcher.modes, everyElement(PreferredLaunchMode.externalApplication));
@@ -109,20 +109,21 @@ void main() {
       await tester.pumpWidget(MaterialApp(home: Builder(builder: (context) =>
         TextButton(onPressed: () => showWindowsUpdateDialog(
           context,
-          ReleaseInfo.fromTag(tagName: 'v6.1.0', htmlUrl: ''),
+          ReleaseInfo.fromTag(tagName: 'v6.6.3-b31', htmlUrl: ''),
           service: installer,
           onExitForUpdate: () async { exits++; },
         ), child: const Text('打开')),
       )));
       await tester.tap(find.text('打开'));
       await tester.pumpAndSettle();
+      expect(find.text('桃音 v6.6.3-b31'), findsOneWidget);
       await tester.tap(find.text('下载更新'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('立即更新'));
       await tester.pump();
       expect(find.textContaining('正在解压并校验更新包'), findsOneWidget);
       expect(exits, 0);
-      expect(installer.version, '6.1.0');
+      expect(installer.version, '6.6.3');
       if (failed) {
         installer.ready.completeError(StateError('更新程序未能就绪'));
       } else {

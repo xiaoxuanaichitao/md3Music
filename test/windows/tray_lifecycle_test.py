@@ -1,6 +1,6 @@
 """在 VS x64 开发环境运行：python test/windows/tray_lifecycle_test.py。
 
-编译源码中实际的托盘创建、WM_CLOSE、TaskbarCreated 分支，使用可控 Shell
+编译源码中实际的托盘创建、隐藏、恢复、TaskbarCreated 分支，使用可控 Shell
 模拟任务栏重建和 API 失败；不启动 Flutter，也不重启用户的 Explorer。
 """
 
@@ -40,11 +40,18 @@ def main():
         create = source[start:end]
         ensure = ""
     close = block(source, "if (message == WM_CLOSE)")
+    tray = block(source, "if (message == kTrayCallbackMessage)")
     restart = block(source, "if (kTaskbarCreatedMessage != 0") if modern else ""
     harness = r'''
 #include <cwchar>
 #include <iostream>
+#include <memory>
 using UINT = unsigned; using HWND = int; using HICON = int;
+using HMENU = int;
+struct POINT { int x, y; };
+constexpr int WM_LBUTTONDBLCLK=515, WM_LBUTTONUP=514, WM_RBUTTONUP=517, WM_CONTEXTMENU=123;
+constexpr int SW_SHOW=5, WM_NULL=0, MF_STRING=0, TPM_RETURNCMD=256, TPM_RIGHTBUTTON=2;
+constexpr UINT kTrayMenuShow=1, kTrayMenuExit=2;
 constexpr int NIF_ICON=1, NIF_MESSAGE=2, NIF_TIP=4;
 constexpr int NIM_ADD=0, NIM_MODIFY=1, SW_HIDE=0, SW_RESTORE=9;
 constexpr int WM_CLOSE=16, kTrayCallbackMessage=1025, kTaskbarCreatedMessage=50000;
@@ -64,16 +71,32 @@ bool Shell_NotifyIconW(int op, NOTIFYICONDATAW* data) {
   present = true; return true;
 }
 bool IsWindowVisible(HWND) { return visible; }
-void ShowWindow(HWND,int cmd) { visible = cmd != SW_HIDE; }
+bool iconic=false, foreground=false;
+int last_show=SW_HIDE;
+bool IsIconic(HWND) { return iconic; }
+void ShowWindow(HWND,int cmd) { last_show=cmd; visible=cmd!=SW_HIDE; foreground=false; }
+void SetForegroundWindow(HWND) { foreground=visible; }
+void GetCursorPos(POINT*) {}
+HMENU CreatePopupMenu() { return 1; }
+void AppendMenuW(HMENU, int, UINT, const wchar_t*) {}
+UINT TrackPopupMenu(HMENU, int, int, int, int, HWND, void*) { return kTrayMenuShow; }
+void DestroyMenu(HMENU) {}
+void PostMessage(HWND, int, int, int) {}
+namespace flutter { struct EncodableValue {}; }
+struct Channel { void InvokeMethod(const char*, std::unique_ptr<flutter::EncodableValue>) {} };
 class FlutterWindow {
  public:
   bool tray_icon_added_=false;
+  bool fullscreen_=false, exit_requested_=false;
+  Channel* tray_channel_=nullptr;
+  struct { void OnTaskbarCreated() {} } taskbar_controls_;
+  void SaveWindowPlacement() {}
   HWND GetHandle() { return 1; }
   void SetQuitOnClose(bool) {}
   void Destroy() { destroyed=true; }
   bool EnsureTrayIcon();
   void Start() { {{CREATE}} }
-  int Message(int message) { HWND hwnd=GetHandle(); {{RESTART}} {{CLOSE}} return 0; }
+  int Message(int message, int lparam=0) { HWND hwnd=GetHandle(); {{RESTART}} {{CLOSE}} {{TRAY}} return 0; }
 };
 {{ENSURE}}
 int main() {
@@ -97,10 +120,29 @@ int main() {
   check("shell-unavailable-on-close", destroyed && visible);
   reset(); resource_ok=false; FlutterWindow fallback; fallback.Start();
   check("resource-fallback", present);
+  reset(); FlutterWindow restore; restore.Start();
+  auto restore_check = [&](const char* name, int event, bool fullscreen, bool minimized) {
+    restore.fullscreen_=fullscreen;
+    iconic=minimized;
+    restore.Message(WM_CLOSE);
+    const bool hidden=!visible && !destroyed;
+    restore.Message(kTrayCallbackMessage, event);
+    const int expected=(!fullscreen && minimized) ? SW_RESTORE : SW_SHOW;
+    check(name, hidden && visible && foreground && last_show==expected);
+  };
+  restore_check("fullscreen-click", WM_LBUTTONUP, true, false);
+  restore_check("fullscreen-double-click", WM_LBUTTONDBLCLK, true, true);
+  restore_check("fullscreen-menu-show", WM_RBUTTONUP, true, true);
+  restore_check("minimized-click", WM_LBUTTONUP, false, true);
+  restore_check("normal-menu-show", WM_CONTEXTMENU, false, false);
   return failures ? 1 : 0;
 }
 '''
-    harness = harness.replace("{{CREATE}}", create).replace("{{RESTART}}", restart).replace("{{CLOSE}}", close).replace("{{ENSURE}}", ensure)
+    harness = (harness.replace("{{CREATE}}", create)
+               .replace("{{RESTART}}", restart)
+               .replace("{{CLOSE}}", close)
+               .replace("{{TRAY}}", tray)
+               .replace("{{ENSURE}}", ensure))
     # 只替换占位符，不能改变 WM_CLOSE / NIM_* 等源码标识符。
     cpp = out / "tray_lifecycle_test.cpp"
     cpp.write_text(harness, encoding="utf-8")

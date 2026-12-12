@@ -53,6 +53,19 @@ class ImageSaverPluginTest {
     }
 
     @Test
+    fun `保留音频和歌词的重名序号并兼容旧文件名`() {
+        val stem = "晴天 (2)"
+        for (ext in listOf("flac", "lrc")) {
+            val name = "$stem.$ext"
+            assertEquals(name, ImageSaverPlugin.sanitizeMediaFileName(name, "audio.$ext"))
+        }
+        assertEquals(
+            listOf("晴天 (2).flac", "晴天 _2_.flac"),
+            ImageSaverPlugin.audioLookupNames(stem).filter { it.endsWith(".flac") },
+        )
+    }
+
+    @Test
     fun `音频文件名保留空格并截断时保留扩展名`() {
         assertEquals(
             "周杰伦 - 晴天.flac",

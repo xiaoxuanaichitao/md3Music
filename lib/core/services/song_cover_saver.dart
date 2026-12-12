@@ -142,7 +142,7 @@ class SongCoverSaver {
   }
 
   /// 提取静态封面字节并落盘至相册。
-  static Future<bool> saveSongCover(BuildContext context, Song song) async {
+  static Future<bool> saveSongCover(BuildContext? context, Song song) async {
     // 1. 本地歌曲：提取本地音频文件内嵌封面
     Uint8List? localBytes;
     if (!song.isOnline) {
@@ -174,7 +174,7 @@ class SongCoverSaver {
         (song.artworkUri!.startsWith('http://') ||
             song.artworkUri!.startsWith('https://'))) {
       coverUrl = song.artworkUri;
-    } else {
+    } else if (context != null && context.mounted) {
       try {
         final matchProvider =
             Provider.of<SongMatchProvider>(context, listen: false);

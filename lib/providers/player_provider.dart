@@ -3028,8 +3028,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       // 「切歌边沿」（_handleListenReportSongChange）会把它记成 `切换下一首`，
       // `completed` 语义将永久丢失（此前只有该切歌边沿一个上报点，即此缺陷）。
       // 异常结束（URL 过期 / 试听片段提前 completed）不算「完整播放」，交由下方
-      // 各分支的重试逻辑处理，故此处按同一判据排除 —— 与单曲循环分支的
-      // `isAbnormal`、末曲分支的 `isAbnormalEnd` 同式。
+      // 各分支的重试逻辑处理。末曲重试也使用这里记录的进度和判定结果。
       final posAtCompletion = _position;
       final durAtCompletion = _currentSong?.duration ?? Duration.zero;
       final bool completedAbnormally =
@@ -3116,7 +3115,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
             return;
           }
           // 清除旧 URL，从上次位置继续
-          _currentSong = _currentSong!.copyWith(url: null);
+          _currentSong = _currentSong!.copyWith(clearUrl: true);
           _playlist[_currentIndex] = _currentSong!;
           final result = await _resolveAndPlayCurrentSong(seekTo: lastPosition);
           if (result == _PlaybackRequestResult.canceled) return;
@@ -3169,32 +3168,37 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
           }
         }
       } else if (_currentIndex >= _playlist.length - 1) {
-        // 走到这里：当前是最后一首（含单首歌场景），且非 FM、非列表循环
+        // 末曲（含单首歌）优先由 FM 等外部队列接管。
         if (onPlaylistEnd != null) {
           await onPlaylistEnd!();
           if (!_isPlaybackRequestCurrent(playbackRequest)) return;
         } else {
-          // 记录当前位置与歌曲实际时长，用于判断是否异常结束
-          // （URL 过期 / 试听片段提前 completed 时，position 明显小于歌曲时长）
-          final lastPosition = _position;
-          final songDuration = _currentSong?.duration ?? Duration.zero;
-          final bool isAbnormalEnd =
-              lastPosition.inMilliseconds > 500 &&
-              songDuration.inSeconds > 0 &&
-              lastPosition.inSeconds < songDuration.inSeconds * 0.8;
-
-          // 异常结束时更新重试计数
-          if (isAbnormalEnd && _currentSong != null && _currentSong!.isOnline) {
-            final songId = _currentSong!.id;
+          final lastSong = _currentSong;
+          if (completedAbnormally && lastSong != null && lastSong.isOnline) {
+            final songId = lastSong.id;
             if (_retryingSongId != songId) {
               _retryingSongId = songId;
               _abnormalEndRetries = 0;
             }
             _abnormalEndRetries++;
-          }
+            if (_abnormalEndRetries <= _maxAbnormalRetries) {
+              // 只刷新当前末曲的链接，续播位置不能带到下一轮队首。
+              _currentSong = lastSong.copyWith(clearUrl: true);
+              _playlist[_currentIndex] = _currentSong!;
+              final result = await _resolveAndPlayCurrentSong(
+                seekTo: posAtCompletion,
+              );
+              if (result == _PlaybackRequestResult.canceled) return;
+              if (result.succeeded) {
+                _clearResolveError();
+              } else {
+                _failResolution(_currentSong, _resolveErrorText(_currentSong));
+              }
+              notifyListeners();
+              return;
+            }
 
-          // 重试次数耗尽：跳过该歌曲，不回到开头
-          if (isAbnormalEnd && _abnormalEndRetries > _maxAbnormalRetries) {
+            // 重试次数耗尽：跳过该歌曲，不回到开头
             _abnormalEndRetries = 0;
             _retryingSongId = null;
             if (_playlist.length > 1) {
@@ -3224,13 +3228,17 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
             return;
           }
 
-          // 正常结束时重置计数器
-          if (!isAbnormalEnd) {
-            _abnormalEndRetries = 0;
-            _retryingSongId = null;
+          // 走到这里属于正常播完或本地歌曲到达末尾，重置异常重试计数。
+          _abnormalEndRetries = 0;
+          _retryingSongId = null;
+          if (_loopMode == AppLoopMode.off && !_shuffleEnabled) {
+            await _audioService?.pause();
+            if (!_isPlaybackRequestCurrent(playbackRequest)) return;
+            notifyListeners();
+            return;
           }
 
-          // 非 FM：最后一曲播完回到第一曲
+          // 列表循环或随机播放从头开始，不继承末曲进度。
           if (_shuffleEnabled) {
             _queueRevision++;
             _resetCrossfadePrepared();
@@ -3249,14 +3257,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
             _currentSong = _playlist[_currentIndex];
             _recordHistory(_currentSong!);
           }
-          // 异常结束时清除旧 URL，强制重新解析（避免复用过期链接）
-          if (isAbnormalEnd && _currentSong != null && _currentSong!.isOnline) {
-            _currentSong = _currentSong!.copyWith(url: null);
-            _playlist[_currentIndex] = _currentSong!;
-          }
-          // 异常结束时从上次位置继续播放；正常播完从 0 开始
-          final seekTo = isAbnormalEnd ? lastPosition : null;
-          final result = await _resolveAndPlayCurrentSong(seekTo: seekTo);
+          final result = await _resolveAndPlayCurrentSong(seekTo: null);
           if (result == _PlaybackRequestResult.canceled) return;
           if (result.succeeded) {
             _clearResolveError();
@@ -6440,10 +6441,21 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       final start = _liveFilteredStartIndex(_playlist, index);
       if (start != index) return playSongAt(start, autoPlay: autoPlay);
     }
+    // 重置速率期间可能有新点播或队列编辑，恢复后按歌曲 ID 确认目标。
+    final targetSongId = _playlist[index].id;
+    final expectedRevision = _queueRevision;
+    final playbackRequest = _issuePlaybackRequest();
     await _audioService?.resetAutomixRate(_speed);
+    if (!_isPlaybackRequestCurrent(playbackRequest)) return;
+    if (_queueRevision != expectedRevision ||
+        index < 0 ||
+        index >= _playlist.length ||
+        _playlist[index].id != targetSongId) {
+      index = _playlist.indexWhere((song) => song.id == targetSongId);
+      if (index < 0) return;
+    }
     _automixPlan = null;
     _automixPlanSongId = null;
-    final playbackRequest = _issuePlaybackRequest();
     _logPlaybackEvent(
       'action.select_queue_item',
       request: playbackRequest,

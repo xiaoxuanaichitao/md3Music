@@ -4,6 +4,15 @@
 /// 而 pubspec/versionName 形如 `5.6.0`，两者同源（CI 用 --build-name 写入）。
 library;
 
+/// 去掉 tag 前缀、构建号和预发布后缀，保留发布版本。
+String normalizeReleaseVersion(String raw) {
+  var text = raw.trim();
+  if (text.startsWith('v') || text.startsWith('V')) {
+    text = text.substring(1);
+  }
+  return text.split('+').first.split('-').first;
+}
+
 /// 解析版本号为数字段列表。
 ///
 /// 规则：
@@ -12,12 +21,7 @@ library;
 /// - 最多取前三段，缺失段由 [compareReleaseVersions] 补 0；
 /// - 任一段不是非负整数（含空串、非数字）→ 返回 null，调用方按「无法比较」处理。
 List<int>? parseReleaseVersion(String raw) {
-  var text = raw.trim();
-  if (text.isEmpty) return null;
-  if (text.startsWith('v') || text.startsWith('V')) {
-    text = text.substring(1);
-  }
-  text = text.split('+').first.split('-').first;
+  final text = normalizeReleaseVersion(raw);
   if (text.isEmpty) return null;
 
   final segments = text.split('.');
@@ -40,6 +44,17 @@ int compareReleaseVersions(List<int> a, List<int> b) {
     if (left != right) return left < right ? -1 : 1;
   }
   return 0;
+}
+
+/// 优先按数字段比较，非数字版本只接受相同且非空的发布版本。
+bool isSameReleaseVersion(String a, String b) {
+  final left = parseReleaseVersion(a);
+  final right = parseReleaseVersion(b);
+  if (left != null && right != null) {
+    return compareReleaseVersions(left, right) == 0;
+  }
+  final normalized = normalizeReleaseVersion(a);
+  return normalized.isNotEmpty && normalized == normalizeReleaseVersion(b);
 }
 
 /// [latest] 是否比 [current] 新。任一无法解析时返回 false（宁可不提醒，也不误报）。

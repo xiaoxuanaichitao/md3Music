@@ -1,3 +1,5 @@
+import 'release_version.dart';
+
 /// 一次 Release 查询的结果（纯数据，不依赖任何网络/Flutter 类型）。
 class ReleaseInfo {
   const ReleaseInfo({
@@ -45,6 +47,8 @@ class ReleaseInfo {
 
   /// 去掉 `v` 前缀的版本号，形如 `5.6.5`。
   final String version;
+
+  String get normalizedVersion => normalizeReleaseVersion(version);
 
   /// Release 页面地址（供跳转下载）。
   final String htmlUrl;

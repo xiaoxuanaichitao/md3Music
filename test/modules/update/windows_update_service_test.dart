@@ -48,9 +48,10 @@ void _mockVersion(String version) => PackageInfo.setMockInitialValues(
 );
 
 class _MirrorAdapter implements HttpClientAdapter {
-  _MirrorAdapter(this.payload);
+  _MirrorAdapter(this.payload, {this.failures = 1});
 
   final List<int> payload;
+  final int failures;
   final requestedUrls = <String>[];
 
   @override
@@ -60,7 +61,7 @@ class _MirrorAdapter implements HttpClientAdapter {
     Future<void>? cancelFuture,
   ) async {
     requestedUrls.add(options.uri.toString());
-    if (requestedUrls.length == 1) {
+    if (requestedUrls.length <= failures) {
       return ResponseBody.fromString('mirror unavailable', 503);
     }
     return ResponseBody.fromBytes(
@@ -121,6 +122,12 @@ void main() {
     _mockVersion('6.1.0');
     await result.writeAsString(jsonEncode({'status': 'completed', 'version': '6.1.0'}));
     expect(await service.takeInstallResult(), '更新成功，当前版本 v6.1.0');
+    expect(await service.takeInstallResult(), isNull);
+    _mockVersion('6.6.3+231');
+    await result.writeAsString(
+      jsonEncode({'status': 'completed', 'version': 'v6.6.3-b31'}),
+    );
+    expect(await service.takeInstallResult(), '更新成功，当前版本 v6.6.3+231');
     expect(await service.takeInstallResult(), isNull);
     await result.writeAsString(jsonEncode({'status': 'failed', 'message': '文件被占用', 'logPath': 'update.log'}));
     expect(await service.takeInstallResult(), '更新失败：文件被占用；日志：update.log');
@@ -206,6 +213,52 @@ void main() {
           'releases/download/v6.1.0/md3music-windows-6.1.0.zip',
     ]);
     expect(await archive.readAsBytes(), payload);
+  });
+
+  test('三个镜像全部失败后才尝试 GitHub 直链，直链仍校验大小和摘要', () async {
+    final temp = await Directory.systemTemp.createTemp('md3-update-direct-');
+    final oldPathProvider = PathProviderPlatform.instance;
+    PathProviderPlatform.instance = _TemporaryPathProvider(temp.path);
+    addTearDown(() async {
+      PathProviderPlatform.instance = oldPathProvider;
+      await temp.delete(recursive: true);
+    });
+
+    const url = 'https://github.com/xiaoxuanaichitao/md3Music/releases/'
+        'download/v6.6.3-b31/TaoTone-Windows-6.6.3.zip';
+    const payload = [1, 2, 3, 4];
+    final digest = 'sha256:${sha256.convert(payload)}';
+    Future<File> download(int size, String expectedDigest) async {
+      final adapter = _MirrorAdapter(payload, failures: 3);
+      final dio = Dio()..httpClientAdapter = adapter;
+      addTearDown(dio.close);
+      final release = ReleaseInfo.fromTag(
+        tagName: 'v6.6.3-b31',
+        htmlUrl: '',
+        windowsZipUrl: url,
+        windowsZipSize: size,
+        windowsZipDigest: expectedDigest,
+      );
+      try {
+        return await WindowsUpdateService(dio: dio).download(
+          release,
+          onProgress: (_, _) {},
+        );
+      } finally {
+        expect(adapter.requestedUrls, [
+          for (final uri in WindowsUpdateService.mirrorDownloadUris(url))
+            uri.toString(),
+          url,
+        ]);
+      }
+    }
+
+    final archive = await download(payload.length, digest);
+    expect(await archive.readAsBytes(), payload);
+    await expectLater(download(payload.length + 1, digest), throwsStateError);
+    expect(await archive.exists(), isFalse);
+    await expectLater(download(payload.length, 'sha256:bad'), throwsStateError);
+    expect(await archive.exists(), isFalse);
   });
 
   test('拒绝非 GitHub HTTPS 下载地址', () {

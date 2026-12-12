@@ -24,7 +24,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * 媒体文件保存插件：MethodChannel "com.md3music.md3music/image_saver"
  *
  * 支持保存图片至系统相册、保存动态封面 MP4 至系统视频相册、
- * 保存歌曲音频至系统音乐库（Music/天乐）以及保存同名 LRC 歌词文件。
+ * 保存歌曲音频至系统音乐库（Music/桃音）以及保存同名 LRC 歌词文件。
  */
 class ImageSaverPlugin(private val context: Context) {
 
@@ -32,6 +32,7 @@ class ImageSaverPlugin(private val context: Context) {
         private const val CHANNEL_NAME = "com.md3music.md3music/image_saver"
         private const val ALBUM_NAME = "桃音"
         private const val MUSIC_DIR_NAME = "桃音"
+        private val AUDIO_LOOKUP_DIRS = listOf(MUSIC_DIR_NAME, "桃音TaoTone", "天乐")
         private const val FALLBACK_NAME = "image.jpg"
         private const val MAX_NAME_LENGTH = 60
         private const val MAX_MEDIA_NAME_LENGTH = 90
@@ -60,11 +61,11 @@ class ImageSaverPlugin(private val context: Context) {
             return stem.take((MAX_NAME_LENGTH - ext.length).coerceAtLeast(1)) + ext
         }
 
-        /** 净化音频/歌词文件名：保留空格以便 "歌手 - 歌名.flac" 更易读。 */
+        /** 音频和歌词都保留空格与重名序号，例如 "歌手 - 歌名 (2).flac"。 */
         internal fun sanitizeMediaFileName(raw: String, fallback: String): String {
             val cleaned = raw
                 .map {
-                    if (it.isLetterOrDigit() || it == '.' || it == '-' || it == '_' || it == ' ') {
+                    if (it.isLetterOrDigit() || it in ".-_ ()") {
                         it
                     } else {
                         '_'
@@ -79,6 +80,14 @@ class ImageSaverPlugin(private val context: Context) {
             val ext = cleaned.substring(dot)
             val stem = cleaned.substring(0, dot)
             return stem.take((MAX_MEDIA_NAME_LENGTH - ext.length).coerceAtLeast(1)) + ext
+        }
+
+        internal fun audioLookupNames(stem: String): List<String> {
+            // 旧版本将半角括号替换成下划线。
+            val legacy = stem.replace('(', '_').replace(')', '_')
+            return listOf(stem, legacy).distinct().flatMap { name ->
+                AUDIO_EXTENSIONS.map { ext -> sanitizeMediaFileName("$name.$ext", "audio.$ext") }
+            }
         }
 
         /** 同名时追加 -2 / -3 … 直到 [exists] 返回 false。 */
@@ -260,7 +269,7 @@ class ImageSaverPlugin(private val context: Context) {
         }
     }
 
-    /** API 29+：MediaStore 音频分区存储。写入 Music/天乐 目录并自动通知系统媒体库索引。 */
+    /** API 29+：MediaStore 音频分区存储。写入 Music/桃音 目录并自动通知系统媒体库索引。 */
     @RequiresApi(Build.VERSION_CODES.Q)
     private fun saveAudioViaMediaStore(
         src: File,
@@ -352,7 +361,7 @@ class ImageSaverPlugin(private val context: Context) {
         return target.absolutePath
     }
 
-    /** 保存同名 .lrc 歌词文件至 Music/天乐 目录（API 29+ 若被限制则降级至 Download/天乐）。 */
+    /** 保存同名 .lrc 歌词文件至 Music/桃音 目录（API 29+ 若被限制则降级至 Download/桃音）。 */
     private fun handleSaveLyric(call: MethodCall, result: MethodChannel.Result) {
         val content = call.argument<String>("content")
         val rawFileName = call.argument<String>("fileName")
@@ -415,7 +424,7 @@ class ImageSaverPlugin(private val context: Context) {
             }
         }
 
-        // 优先写到与音频相同的 Music/天乐 目录，便于本地播放器自动匹配同名 .lrc
+        // 优先写到与音频相同的 Music/桃音 目录，便于本地播放器自动匹配同名 .lrc
         return tryInsert(
             MediaStore.Files.getContentUri("external"),
             Environment.DIRECTORY_MUSIC + "/" + MUSIC_DIR_NAME,
@@ -539,7 +548,7 @@ class ImageSaverPlugin(private val context: Context) {
         return target.absolutePath
     }
 
-    /** 检查 Music/天乐 目录下是否已存在同名音频（用于下载去重）。 */
+    /** 检查当前及历史下载目录下是否已存在同名音频（用于下载去重）。 */
     private fun handleAudioExists(call: MethodCall, result: MethodChannel.Result) {
         val rawStem = call.argument<String>("stem")
         if (rawStem.isNullOrBlank()) {
@@ -563,16 +572,17 @@ class ImageSaverPlugin(private val context: Context) {
 
     @RequiresApi(Build.VERSION_CODES.Q)
     private fun audioExistsInMediaStore(rawStem: String): Boolean {
-        val candidateNames = AUDIO_EXTENSIONS.map { ext ->
-            sanitizeMediaFileName("$rawStem.$ext", "audio.$ext")
+        val candidateNames = audioLookupNames(rawStem)
+        val paths = AUDIO_LOOKUP_DIRS.flatMap { name ->
+            val path = "${Environment.DIRECTORY_MUSIC}/$name"
+            listOf(path, "$path/")
         }
-        val placeholders = candidateNames.joinToString(",") { "?" }
+        val pathArgs = paths.joinToString(",") { "?" }
+        val nameArgs = candidateNames.joinToString(",") { "?" }
         val selection =
-            "${MediaStore.Audio.Media.RELATIVE_PATH} LIKE ? AND ${MediaStore.Audio.Media.DISPLAY_NAME} IN ($placeholders)"
-        val args = arrayOf(
-            "${Environment.DIRECTORY_MUSIC}/$MUSIC_DIR_NAME%",
-            *candidateNames.toTypedArray(),
-        )
+            "${MediaStore.Audio.Media.RELATIVE_PATH} IN ($pathArgs) AND " +
+                "${MediaStore.Audio.Media.DISPLAY_NAME} IN ($nameArgs)"
+        val args = (paths + candidateNames).toTypedArray()
         context.contentResolver.query(
             MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
             arrayOf(MediaStore.Audio.Media._ID),
@@ -586,14 +596,11 @@ class ImageSaverPlugin(private val context: Context) {
     }
 
     private fun audioExistsInPublicDir(rawStem: String): Boolean {
-        val dir = File(
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC),
-            MUSIC_DIR_NAME,
-        )
-        if (!dir.isDirectory) return false
-        return AUDIO_EXTENSIONS.any { ext ->
-            val fileName = sanitizeMediaFileName("$rawStem.$ext", "audio.$ext")
-            File(dir, fileName).isFile
+        val music = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
+        val candidateNames = audioLookupNames(rawStem)
+        return AUDIO_LOOKUP_DIRS.any { name ->
+            val dir = File(music, name)
+            dir.isDirectory && candidateNames.any { File(dir, it).isFile }
         }
     }
 }

@@ -83,12 +83,12 @@ class WindowsUpdateService {
       '${updateDir.path}${Platform.pathSeparator}md3music-windows-${release.version}.zip',
     );
     Object? lastError;
-    for (final uri in mirrorUris) {
+    for (final uri in [...mirrorUris, Uri.parse(downloadUrl)]) {
       final cancelError = cancelToken?.cancelError;
       if (cancelError != null) throw cancelError;
       if (await archive.exists()) await archive.delete();
       final stopwatch = Stopwatch()..start();
-      debugPrint('[WindowsUpdate] 开始下载镜像 ${uri.host}');
+      debugPrint('[WindowsUpdate] 开始下载 ${uri.host}');
       try {
         await _dio.download(
           uri.toString(),
@@ -117,7 +117,7 @@ class WindowsUpdateService {
         final bytes = await archive.length();
         final seconds = stopwatch.elapsedMilliseconds / 1000;
         debugPrint(
-          '[WindowsUpdate] 镜像 ${uri.host} 下载完成：$bytes bytes，'
+          '[WindowsUpdate] ${uri.host} 下载完成：$bytes bytes，'
           '${seconds.toStringAsFixed(1)}s，'
           '${(bytes / (seconds <= 0 ? 1 : seconds) / (1024 * 1024)).toStringAsFixed(2)} MB/s',
         );
@@ -130,12 +130,12 @@ class WindowsUpdateService {
         }
         lastError = error;
         debugPrint(
-          '[WindowsUpdate] 镜像 ${uri.host} 失败（${stopwatch.elapsedMilliseconds}ms）：$error',
+          '[WindowsUpdate] ${uri.host} 失败（${stopwatch.elapsedMilliseconds}ms）：$error',
         );
         if (await archive.exists()) await archive.delete();
       }
     }
-    throw StateError('所有更新镜像均下载失败或校验未通过：$lastError');
+    throw StateError('所有更新源均下载失败或校验未通过：$lastError');
   }
 
   /// 启动独立 PowerShell 更新进程，并在其准备好后安全退出当前程序。
@@ -186,7 +186,7 @@ class WindowsUpdateService {
         '-TargetPath',
         targetDir.path,
         '-ExpectedVersion',
-        expectedVersion,
+        normalizeReleaseVersion(expectedVersion),
         '-StatusPath',
         statusFile.path,
         '-ReadyPath',
@@ -244,15 +244,18 @@ class WindowsUpdateService {
         if (!await file.exists()) return null;
         final status = jsonDecode(
           (await file.readAsString()).replaceFirst('\uFEFF', ''),
-        ) as Map;
+        ) as Map<String, dynamic>;
         if (status['status'] != 'completed' && status['status'] != 'failed') {
           return null;
         }
         final current = (await PackageInfo.fromPlatform()).version;
         await file.delete();
         if (status['status'] == 'completed') {
-          if (current == status['version']) return '更新成功，当前版本 v$current';
-          return '更新未生效：当前仍为 v$current，目标为 v${status['version']}';
+          final expected = (status['version'] as String?) ?? '';
+          if (isSameReleaseVersion(current, expected)) {
+            return '更新成功，当前版本 v$current';
+          }
+          return '更新未生效：当前仍为 v$current，目标为 v$expected';
         }
         return '更新失败：${status['message']}；日志：${status['logPath']}';
       } on FileSystemException catch (error) {
@@ -305,6 +308,23 @@ function Move-UpdateDirectory([string]$Source, [string]$Destination) {
     }
   }
 }
+function Copy-UpdateExtras([System.IO.DirectoryInfo]$Source, [string]$Destination) {
+  # 合并同名目录，始终以发布包为准。复制失败时保留原目录，避免丢失用户文件。
+  foreach ($Item in $Source.EnumerateFileSystemInfos()) {
+    if ($Item.Name -like '.md3-*') { continue }
+    $Path = [System.IO.Path]::Combine($Destination, $Item.Name)
+    if ([System.IO.File]::Exists($Path)) { continue }
+    if ($Item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+      throw "无法安全迁移链接，请先移出应用目录：$($Item.FullName)"
+    }
+    if ($Item -is [System.IO.DirectoryInfo]) {
+      [System.IO.Directory]::CreateDirectory($Path) | Out-Null
+      Copy-UpdateExtras $Item $Path
+    } elseif (-not [System.IO.Directory]::Exists($Path)) {
+      $Item.CopyTo($Path, $false) | Out-Null
+    }
+  }
+}
 function Show-UpdateResult([string]$Message, [bool]$Failed) {
   # 独立安装器没有 Flutter 引擎，使用 Windows 原生气泡通知，不弹阻塞式错误框。
   try {
@@ -313,7 +333,7 @@ function Show-UpdateResult([string]$Message, [bool]$Failed) {
     $Notice = New-Object System.Windows.Forms.NotifyIcon
     $Notice.Icon = if ($Failed) { [System.Drawing.SystemIcons]::Error } else { [System.Drawing.SystemIcons]::Information }
     $Notice.Visible = $true
-    $Notice.ShowBalloonTip(5000, 'MD3Music 更新', $Message, [System.Windows.Forms.ToolTipIcon]::Info)
+    $Notice.ShowBalloonTip(5000, '桃音更新', $Message, [System.Windows.Forms.ToolTipIcon]::Info)
     Start-Sleep -Seconds 6
     $Notice.Dispose()
   } catch { Write-UpdateLog "系统通知不可用：$($_.Exception.Message)" }
@@ -334,7 +354,9 @@ try {
   New-Item -ItemType Directory -Path $NewPath | Out-Null
   Copy-Item -Path (Join-Path $PayloadPath '*') -Destination $NewPath -Recurse -Force
   if (-not (Test-Path (Join-Path $NewPath 'md3Music.exe'))) { throw '更新文件复制不完整' }
-  $ActualVersion = [System.Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $NewPath 'md3Music.exe')).ProductVersion.Split('+')[0]
+  $ExpectedVersion = $ExpectedVersion.Split('+')[0].Split('-')[0]
+  $ActualVersion = [System.Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $NewPath 'md3Music.exe')).ProductVersion
+  $ActualVersion = $ActualVersion.Split('+')[0].Split('-')[0]
   if ($ActualVersion -ne $ExpectedVersion) { throw "更新包版本不匹配：预期 $ExpectedVersion，实际 $ActualVersion" }
   Write-UpdateLog "更新文件已暂存并校验为 v$ActualVersion，等待旧进程退出"
   [System.IO.File]::WriteAllText($ReadyPath, '')
@@ -343,7 +365,8 @@ try {
     if ((Get-Date) -gt $ExitDeadline) { throw '当前程序未能退出，已取消覆盖安装' }
     Start-Sleep -Milliseconds 200
   }
-  Write-UpdateLog '旧进程已退出，开始替换应用目录'
+  Write-UpdateLog '旧进程已退出，保留用户文件并替换应用目录'
+  Copy-UpdateExtras $TargetPath $NewPath
   Move-UpdateDirectory $TargetPath $BackupPath
   try {
     Move-UpdateDirectory $NewPath $TargetPath

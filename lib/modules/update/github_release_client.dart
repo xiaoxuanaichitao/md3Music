@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 
 import 'release_info.dart';
+import 'release_version.dart';
 
 /// 从 302 的 Location 头解析 tag 名。
 ///
@@ -96,31 +97,37 @@ class GithubReleaseClient implements ReleaseSource {
       }
       final htmlUrl = (response.data!['html_url'] as String?)?.trim();
       final body = (response.data!['body'] as String?) ?? '';
-      final bareVersion = tagName
-          .replaceFirst(RegExp(r'^[vV]'), '')
-          .split('+')
-          .first
-          .split('-')
-          .first;
-      final assetName = 'md3music-windows-$bareVersion.zip';
+      final bareVersion = normalizeReleaseVersion(tagName);
       final assets = response.data!['assets'];
       Map<String, dynamic>? windowsAsset;
       Map<String, dynamic>? androidApkAsset;
+      var windowsPriority = 0;
+      var androidPriority = 0;
       if (assets is List) {
-        for (final value in assets) {
-          if (value is Map<String, dynamic>) {
-            final name = (value['name'] as String?) ?? '';
-            final lower = name.toLowerCase();
-            if (name == assetName ||
-                (windowsAsset == null &&
-                    lower.endsWith('.zip') &&
-                    (lower.contains('windows') || name.contains('电脑版')))) {
+        for (final value in assets.whereType<Map<String, dynamic>>()) {
+          final name = (value['name'] as String?) ?? '';
+          final lower = name.toLowerCase();
+          if (lower.endsWith('.zip')) {
+            final priority = switch (name) {
+              _ when name == 'TaoTone-Windows-$bareVersion.zip' => 3,
+              _ when name == 'md3music-windows-$bareVersion.zip' => 2,
+              _ when lower.contains('windows') || name.contains('电脑版') => 1,
+              _ => 0,
+            };
+            if (priority > windowsPriority) {
+              windowsPriority = priority;
               windowsAsset = value;
             }
-            if (lower.endsWith('.apk')) {
-              if (androidApkAsset == null || lower.startsWith('tianle')) {
-                androidApkAsset = value;
-              }
+          } else if (lower.endsWith('.apk')) {
+            final priority = switch (name) {
+              _ when name == 'TaoTone-$bareVersion.apk' => 4,
+              _ when lower.startsWith('taotone') => 3,
+              _ when lower.startsWith('tianle') => 2,
+              _ => 1,
+            };
+            if (priority > androidPriority) {
+              androidPriority = priority;
+              androidApkAsset = value;
             }
           }
         }

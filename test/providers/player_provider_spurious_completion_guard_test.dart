@@ -54,15 +54,119 @@ void main() {
 
   Future<void> startPlaylist(
     PlayerProvider player,
-    ControlledAudioService audio,
-  ) async {
-    final play = player.playPlaylist(songs, 0);
+    ControlledAudioService audio, {
+    int startIndex = 0,
+  }) async {
+    final play = player.playPlaylist(songs, startIndex);
     await audio.waitForPlaylistLoads(1);
     await audio.completeSourceLoad(0);
     await play;
     audio.emitPlaying(true);
     await Future<void>.delayed(Duration.zero);
   }
+
+  group('队尾播放与异步选曲', () {
+    late ControlledAudioService audio;
+    late PlayerProvider player;
+    const timeout = Duration(seconds: 5);
+
+    setUp(() async {
+      SharedPreferences.setMockInitialValues({});
+      installConnectivityMocks();
+      audio = ControlledAudioService();
+      AudioServiceLoader.setTestOverride(() async => audio);
+      player = PlayerProvider(isWindowsForTest: false);
+      await player.audioReady.timeout(timeout);
+    });
+
+    tearDown(() async {
+      player.dispose();
+      await audio.dispose();
+      AudioServiceLoader.setTestOverride(null);
+    });
+
+    test('末曲提前结束只清除末曲链接，重新装载时保留进度', () async {
+      await startPlaylist(player, audio, startIndex: 2);
+      final previous = PlayerProvider.resolveLocalAudioPath;
+      addTearDown(() => PlayerProvider.resolveLocalAudioPath = previous);
+      PlayerProvider.resolveLocalAudioPath = (id, _) async => '/cache/$id.mp3';
+      const position = Duration(seconds: 15);
+      player.debugFeedPositionForTest(position);
+      audio.emitCompleted();
+      await audio.waitForPlaylistLoads(2).timeout(timeout);
+      expect(player.currentIndex, 2);
+      expect(player.currentSong?.id, 'c');
+      expect(player.currentSong?.url, isNull);
+      expect(player.playlist.last.url, isNull);
+      expect(player.playlist.first.url, songs.first.url);
+      expect(audio.sourceInitialPositions.last, position);
+      await audio.completeSourceLoad(1);
+      await Future<void>.delayed(Duration.zero);
+    });
+
+    test('不循环时末曲正常播完停在原处', () async {
+      await player.setLoopMode(AppLoopMode.off);
+      await startPlaylist(player, audio, startIndex: 2);
+      audio.pauseStarted = Completer<void>();
+      player.debugFeedPositionForTest(shortMp3);
+      audio.emitCompleted();
+      await audio.pauseStarted!.future.timeout(timeout);
+      expect(player.currentIndex, 2);
+      expect(player.currentSong?.id, 'c');
+      expect(audio.playlistLoads, hasLength(1));
+    });
+
+    for (final shuffle in [false, true]) {
+      test('${shuffle ? '随机播放' : '列表循环'}回到队首时不继承末曲进度', () async {
+        await player.setLoopMode(shuffle ? AppLoopMode.off : AppLoopMode.all);
+        await startPlaylist(player, audio, startIndex: 2);
+        if (shuffle) {
+          await player.setShuffle(true);
+          // 开启随机后当前曲位于队首，将它拖回末尾。
+          await player.reorderPlaylist(0, songs.length);
+        }
+        expect(player.currentIndex, 2);
+        player.debugFeedPositionForTest(shortMp3);
+        audio.emitCompleted();
+        await audio.waitForPlaylistLoads(2).timeout(timeout);
+        expect(player.currentIndex, 0);
+        expect(player.currentSong?.id, shuffle ? 'c' : 'a');
+        expect(audio.sourceInitialPositions.last, isNull);
+        await audio.completeSourceLoad(1);
+        await Future<void>.delayed(Duration.zero);
+      });
+    }
+
+    test('选曲等待 AutoMix 重置时暂停，旧选曲不能重新起播', () async {
+      await startPlaylist(player, audio);
+      final select = player.playSongAt(2);
+      await player.pause();
+      await select.timeout(timeout);
+      expect(player.currentSong?.id, 'a');
+      expect(audio.playlistLoads, hasLength(1));
+      expect(audio.playing, isFalse);
+    });
+
+    test('选曲等待 AutoMix 重置时重排队列，按歌曲 ID 继续', () async {
+      await startPlaylist(player, audio);
+      final select = player.playSongAt(2);
+      await player.reorderPlaylist(2, 1);
+      await audio.waitForPlaylistLoads(2).timeout(timeout);
+      await audio.completeSourceLoad(1);
+      await select;
+      expect(player.currentIndex, 1);
+      expect(player.currentSong?.id, 'c');
+    });
+
+    test('选曲等待 AutoMix 重置时目标被删除，安全取消', () async {
+      await startPlaylist(player, audio);
+      final select = player.playSongAt(2);
+      await player.removeFromPlaylist(2);
+      await select.timeout(timeout);
+      expect(player.currentSong?.id, 'a');
+      expect(audio.playlistLoads, hasLength(1));
+    });
+  });
 
   group('R1 completed 误报防护的平台分流', () {
     test('Android：曲尾重载后 3s 内真实播完，completed 必须切歌', () async {

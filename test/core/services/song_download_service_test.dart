@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -43,6 +46,90 @@ void main() {
       );
       expect(SongDownloadService.buildFileStem(withArtist), '周杰伦 - 晴天');
       expect(SongDownloadService.buildFileStem(noArtist), '纯音乐 _ Live');
+    });
+
+    group('local audio files', () {
+      late Directory dir;
+
+      File file(String name) =>
+          File('${dir.path}${Platform.pathSeparator}$name');
+
+      setUp(() async {
+        dir = await Directory.systemTemp.createTemp('song_download_');
+      });
+
+      tearDown(() async {
+        await dir.delete(recursive: true);
+      });
+
+      test('resolveUniqueFileStem selects the first free version', () async {
+        Future<String> resolve() =>
+            SongDownloadService.resolveUniqueFileStem(dir, '晴天', 'flac');
+
+        expect(await resolve(), '晴天');
+        expect(await dir.list().isEmpty, isTrue);
+        await file('晴天.flac').create();
+        expect(await resolve(), '晴天 (2)');
+        await file('晴天 (2).flac').create();
+        expect(await resolve(), '晴天 (3)');
+      });
+
+      test('other audio formats and lyrics reserve their stems', () async {
+        await file('晴天.mp3').create();
+        await file('晴天 (2).lrc').create();
+        expect(
+          await SongDownloadService.resolveUniqueFileStem(dir, '晴天', 'flac'),
+          '晴天 (3)',
+        );
+      });
+
+      test('atomic save cleans up after a failed rename', () async {
+        final source = await file('source').writeAsBytes([1, 2, 3]);
+        await SongDownloadService.saveAudioAtomically(source, dir, 'song.mp3');
+        expect(await file('song.mp3').readAsBytes(), [1, 2, 3]);
+
+        // 同名目录使最后一步重命名失败，已复制的临时文件应被清理。
+        await Directory(file('blocked.mp3').path).create();
+        await expectLater(
+          SongDownloadService.saveAudioAtomically(source, dir, 'blocked.mp3'),
+          throwsA(isA<FileSystemException>()),
+        );
+        expect(
+          await dir.list().where((file) => file.path.contains('.tmp-')).isEmpty,
+          isTrue,
+        );
+      });
+    });
+
+    test('withStemLock serializes case variants but not other stems', () async {
+      final started = Completer<void>();
+      final release = Completer<void>();
+      final order = <String>[];
+      final first = SongDownloadService.withStemLock('Song', () async {
+        started.complete();
+        await release.future;
+        order.add('first');
+      });
+      await started.future;
+      final second = SongDownloadService.withStemLock('SONG', () async {
+        order.add('second');
+      });
+      await SongDownloadService.withStemLock('other', () async {
+        order.add('other');
+      });
+      expect(order, ['other']);
+      release.complete();
+      await Future.wait([first, second]);
+      expect(order, ['other', 'first', 'second']);
+    });
+
+    test('withStemLock releases queued work after a failure', () async {
+      final first = SongDownloadService.withStemLock<void>('song', () async {
+        throw StateError('failed save');
+      });
+      final second = SongDownloadService.withStemLock('song', () async => 42);
+      await expectLater(first, throwsStateError);
+      expect(await second, 42);
     });
 
     test('formatBytes formats byte sizes cleanly', () {

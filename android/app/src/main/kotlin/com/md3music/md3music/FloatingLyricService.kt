@@ -648,7 +648,7 @@ class FloatingLyricService : Service() {
         val lockText = if (locked) "解锁歌词" else "锁定歌词"
 
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle(if (statusBarMode) "MD3Music 状态栏位置歌词" else "MD3Music 桌面歌词")
+            .setContentTitle(if (statusBarMode) "桃音 状态栏位置歌词" else "桃音 桌面歌词")
             .setContentText(
                 if (statusBarMode) "已开启 · 顶部单行 · 点击穿透"
                 else if (locked) "已锁定 · 点击穿透"

@@ -95,7 +95,7 @@ class _WindowsUpdateDialogState extends State<_WindowsUpdateDialog> {
     try {
       await widget.service.installAndExit(
         archive,
-        expectedVersion: widget.release.version,
+        expectedVersion: widget.release.normalizedVersion,
       );
       await widget.onExitForUpdate();
     } catch (error) {
@@ -143,7 +143,7 @@ class _WindowsUpdateDialogState extends State<_WindowsUpdateDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('MD3Music v${widget.release.version}'),
+            Text('桃音 v${widget.release.version}'),
             const SizedBox(height: 8),
             Container(
               height: 250,

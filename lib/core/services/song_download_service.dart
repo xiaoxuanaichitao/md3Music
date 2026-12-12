@@ -52,12 +52,14 @@ class _SingleDownloadResult {
   final bool skipped;
   final String? errorMessage;
   final String? qualityBadge;
+  final String? savedLocation;
 
   const _SingleDownloadResult({
     required this.ok,
     this.skipped = false,
     this.errorMessage,
     this.qualityBadge,
+    this.savedLocation,
   });
 }
 
@@ -172,6 +174,24 @@ class SongDownloadService {
 
   /// 正在下载中的歌曲 ID 集合，避免重复点击多次下载
   static final Set<String> _downloadingIds = <String>{};
+
+  // 不同歌曲 ID 可能生成同一文件名，每个主名只保留队尾的完成信号。
+  static final Map<String, Future<void>> _stemLocks = {};
+
+  @visibleForTesting
+  static Future<T> withStemLock<T>(String stem, Future<T> Function() run) async {
+    final key = stem.toLowerCase();
+    final previous = _stemLocks[key];
+    final done = Completer<void>();
+    _stemLocks[key] = done.future;
+    try {
+      if (previous != null) await previous;
+      return await run();
+    } finally {
+      if (identical(_stemLocks[key], done.future)) _stemLocks.remove(key);
+      done.complete();
+    }
+  }
 
   /// 记录用户上次选择的下载音质（默认无损音质）
   static String _lastSelectedQuality = KugouQuality.lossless;
@@ -290,32 +310,118 @@ class SongDownloadService {
     return cleanTitle.isNotEmpty ? cleanTitle : sanitizeFileName(song.id);
   }
 
-  /// 检查 Music/天乐 目录下是否已存在同名音频（mp3/flac/m4a/wav/ogg）
+  static const _audioExtensions = ['flac', 'mp3', 'm4a', 'wav', 'ogg'];
+
+  static Future<bool> _hasFile(
+    Directory dir,
+    String stem,
+    Iterable<String> extensions,
+  ) async {
+    final path = '${dir.path}${Platform.pathSeparator}$stem';
+    for (final ext in extensions) {
+      if (await File('$path.$ext').exists()) return true;
+    }
+    return false;
+  }
+
+  /// 仅探测文件，不创建占位文件。不同音质的音频也不能共用同一个歌词文件。
+  static Future<String> resolveUniqueFileStem(
+    Directory dir,
+    String baseStem,
+    String ext,
+  ) async {
+    final extensions = {ext, ..._audioExtensions, 'lrc'};
+    var candidate = baseStem;
+    for (var i = 2; await _hasFile(dir, candidate, extensions); i++) {
+      candidate = '$baseStem ($i)';
+    }
+    return candidate;
+  }
+
+  static Future<bool> _androidAudioExists(String stem) async {
+    final exists = await _channel.invokeMethod<bool>('audioExists', {
+      'stem': stem,
+    });
+    return exists == true;
+  }
+
+  // Android 公共目录由 MediaStore 管理，不能直接用 File.exists 探测。
+  static Future<String> _resolveAndroidStem(String stem, String ext) async {
+    // 与 ImageSaverPlugin 的 90 字符上限一致，预留序号和扩展名。
+    for (var i = 1; ; i++) {
+      final suffix = i == 1 ? '' : ' ($i)';
+      final limit = 90 - ext.length - 1 - suffix.length;
+      final base = stem.length > limit ? stem.substring(0, limit) : stem;
+      final candidate = '$base$suffix';
+      if (!await _androidAudioExists(candidate)) return candidate;
+    }
+  }
+
+  /// 可直接写入的目录。Android 仅在系统音乐库保存失败时写入这里。
+  static Future<Directory> _localMusicDirectory() async {
+    if (defaultTargetPlatform == TargetPlatform.windows) {
+      final userProfile = Platform.environment['USERPROFILE'] ?? '';
+      return Directory('$userProfile\\Music\\桃音');
+    }
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      final dirs = await getExternalStorageDirectories(
+        type: StorageDirectory.music,
+      );
+      if (dirs != null && dirs.isNotEmpty) return dirs.first;
+    }
+    return getApplicationDocumentsDirectory();
+  }
+
+  /// 检查当前及历史下载目录下是否已存在同名音频。
   static Future<bool> isSongAlreadyDownloaded(Song song) async {
     final stem = buildFileStem(song);
     if (stem.isEmpty) return false;
     try {
-      if (defaultTargetPlatform == TargetPlatform.android) {
-        final exists = await _channel.invokeMethod<bool>('audioExists', {
-          'stem': stem,
-        });
-        return exists == true;
+      if (defaultTargetPlatform == TargetPlatform.android &&
+          await _androidAudioExists(stem)) {
+        return true;
       }
       if (defaultTargetPlatform == TargetPlatform.windows) {
         final userProfile = Platform.environment['USERPROFILE'] ?? '';
         if (userProfile.isEmpty) return false;
-        final musicDir = Directory('$userProfile\\Music\\桃音');
-        if (!await musicDir.exists()) return false;
-        for (final ext in const ['flac', 'mp3', 'm4a', 'wav', 'ogg']) {
-          if (await File('${musicDir.path}\\$stem.$ext').exists()) {
-            return true;
-          }
+        for (final name in const ['桃音', '桃音TaoTone', '天乐']) {
+          final musicDir = Directory('$userProfile\\Music\\$name');
+          if (!await musicDir.exists()) continue;
+          if (await _hasFile(musicDir, stem, _audioExtensions)) return true;
         }
+      } else {
+        final dir = await _localMusicDirectory();
+        return await _hasFile(dir, stem, _audioExtensions);
       }
     } catch (e) {
       debugPrint('[SongDownloadService] 检查已下载文件失败: $e');
     }
     return false;
+  }
+
+  /// 先在目标目录完成复制，再通过同目录重命名提交完整文件。
+  @visibleForTesting
+  static Future<void> saveAudioAtomically(
+    File source,
+    Directory dir,
+    String fileName,
+  ) async {
+    await dir.create(recursive: true);
+    final prefix = '${dir.path}${Platform.pathSeparator}';
+    final partial = File(
+      '$prefix.$fileName.tmp-${DateTime.now().microsecondsSinceEpoch}',
+    );
+    try {
+      await source.copy(partial.path);
+      await partial.rename('$prefix$fileName');
+    } catch (_) {
+      try {
+        if (await partial.exists()) await partial.delete();
+      } on FileSystemException catch (e) {
+        debugPrint('[SongDownloadService] 清理未完成的音频文件失败: $e');
+      }
+      rethrow;
+    }
   }
 
   /// 格式化文件大小展示
@@ -657,6 +763,7 @@ class SongDownloadService {
       int startedCount = 0;
       String? lastErrorMessage;
       String lastSuccessBadge = '';
+      final savedLocations = <String>{};
       final failedSongs = <Song>[];
       var lastProgressEmit = DateTime.fromMillisecondsSinceEpoch(0);
       var lastStatusText = '';
@@ -740,17 +847,19 @@ class SongDownloadService {
           );
 
           activeCancelTokens.remove(token);
-          if (cancelled) break;
 
+          // 取消可能发生在音频已写入、仍在保存歌词或封面时。
           if (result.skipped) {
             skippedCount++;
           } else if (result.ok) {
             successCount++;
+            final location = result.savedLocation;
+            if (location != null) savedLocations.add(location);
             if (result.qualityBadge != null &&
                 result.qualityBadge!.isNotEmpty) {
               lastSuccessBadge = result.qualityBadge!;
             }
-          } else {
+          } else if (!cancelled) {
             failedCount++;
             failedSongs.add(song);
             if (result.errorMessage != null &&
@@ -764,14 +873,18 @@ class SongDownloadService {
             failedCount: failedCount,
             skippedCount: skippedCount,
           );
+          if (cancelled) break;
         }
       }
 
       await Future.wait(List.generate(workerCount, (_) => runWorker()));
       activeCancelTokens.clear();
 
+      final locations = savedLocations.join('、');
+      final locationInfo = locations.isEmpty ? '' : '（$locations）';
       final summaryText = cancelled
-          ? '已取消下载（已完成 $successCount 首）'
+          ? '已取消下载，已保存 $successCount 首'
+                '${skippedCount > 0 ? '，跳过 $skippedCount 首' : ''}'
           : (currentBatch.length == 1
                 ? (skippedCount == 1
                       ? '本地已存在同名歌曲，已跳过'
@@ -803,14 +916,9 @@ class SongDownloadService {
       }
 
       if (cancelled) {
-        showToast('已取消下载${successCount > 0 ? '，已保存 $successCount 首' : ''}');
+        showToast('$summaryText$locationInfo');
       } else if (currentBatch.length > 1) {
-        showToast(
-          '批量下载完成：成功 $successCount 首'
-          '${skippedCount > 0 ? '，跳过 $skippedCount 首' : ''}'
-          '${failedCount > 0 ? '，失败 $failedCount 首' : ''}（Music/桃音）',
-          long: true,
-        );
+        showToast('$summaryText$locationInfo', long: true);
       } else if (skippedCount == 1) {
         showToast('《${batchFirst.title}》本地已存在，已跳过下载');
       } else if (successCount == 1) {
@@ -818,12 +926,7 @@ class SongDownloadService {
             ? lastSuccessBadge
             : progressNotifier.value.qualityBadge;
         final qPart = badge.isNotEmpty ? '[$badge]' : '';
-        showToast(
-          defaultTargetPlatform == TargetPlatform.windows
-              ? '《${batchFirst.title}》$qPart已保存至 Music\\桃音'
-              : '《${batchFirst.title}》$qPart已保存至系统音乐库 (Music/桃音)',
-          long: true,
-        );
+        showToast('《${batchFirst.title}》${qPart}已保存至 $locations', long: true);
       } else {
         // 单曲下载失败时弹出具体原因，避免闪关后不知原因
         showToast(
@@ -924,13 +1027,17 @@ class SongDownloadService {
     _downloadingIds.add(song.id);
     File? tempFile;
 
+    _SingleDownloadResult skipped() {
+      onProgress?.call(1, 1, '本地已存在，已跳过', null);
+      if (!silentToast) showToast('《${song.title}》已存在于本地音乐库，跳过下载');
+      return const _SingleDownloadResult(ok: true, skipped: true);
+    }
+
     try {
       await loadPreferences();
 
       if (skipExisting && await isSongAlreadyDownloaded(song)) {
-        onProgress?.call(1, 1, '本地已存在，已跳过', null);
-        if (!silentToast) showToast('《${song.title}》已存在于本地音乐库，跳过下载');
-        return const _SingleDownloadResult(ok: true, skipped: true);
+        return skipped();
       }
 
       if (cancelToken?.isCancelled == true) {
@@ -1033,65 +1140,51 @@ class SongDownloadService {
         actualLabel,
       );
 
-      // 保存至目标系统音乐库
-      if (defaultTargetPlatform == TargetPlatform.android) {
-        try {
-          await _channel.invokeMethod<String>('saveAudio', {
-            'path': tempFile.path,
-            'fileName': fileName,
-            'title': song.title,
-            'artist': song.artist,
-            'album': song.album,
-          });
-          if (!silentToast) {
-            showToast('《${song.title}》[$actualLabel]已保存至系统音乐库 (Music/桃音)');
-          }
-        } catch (e) {
-          debugPrint('[SongDownloadService] Android saveAudio error: $e');
-          final extDirs = await getExternalStorageDirectories(
-            type: StorageDirectory.music,
-          );
-          final baseDir = (extDirs != null && extDirs.isNotEmpty)
-              ? extDirs.first
-              : await getApplicationDocumentsDirectory();
-          final dest = File(
-            '${baseDir.path}${Platform.pathSeparator}$fileName',
-          );
-          await tempFile.copy(dest.path);
-          if (!silentToast) showToast('《${song.title}》已下载至：${dest.path}');
+      // 下载期间其他任务可能已提交同名文件，在锁内重新检查并确定最终主名。
+      final File source = tempFile;
+      final result = await withStemLock(stem, () async {
+        if (cancelToken?.isCancelled == true) {
+          return const _SingleDownloadResult(ok: false);
         }
-      } else if (defaultTargetPlatform == TargetPlatform.windows) {
-        final userProfile = Platform.environment['USERPROFILE'] ?? '';
-        final musicDir = Directory('$userProfile\\Music\\桃音');
-        if (!await musicDir.exists()) {
-          await musicDir.create(recursive: true);
+        if (skipExisting && await isSongAlreadyDownloaded(song)) {
+          return skipped();
         }
-        final dest = File('${musicDir.path}\\$fileName');
-        await tempFile.copy(dest.path);
+        if (cancelToken?.isCancelled == true) {
+          return const _SingleDownloadResult(ok: false);
+        }
+        final (effectiveStem, directory) = await _saveAudio(
+          source,
+          song,
+          stem,
+          ext,
+        );
+        final location = directory?.path ?? 'Music/桃音';
         if (!silentToast) {
-          showToast('《${song.title}》[$actualLabel]已下载至：Music\\桃音\\$fileName');
+          showToast('《${song.title}》[$actualLabel]已保存至 $location');
         }
-      } else {
-        final docDir = await getApplicationDocumentsDirectory();
-        final dest = File('${docDir.path}${Platform.pathSeparator}$fileName');
-        await tempFile.copy(dest.path);
-        if (!silentToast) showToast('《${song.title}》已下载完成');
-      }
 
-      // 可选：同步保存同名 LRC 歌词
-      if (saveLyric && cancelToken?.isCancelled != true) {
-        onProgress?.call(1, 1, '正在保存同名歌词 (.lrc)…', actualLabel);
-        await _saveCompanionLyric(song, stem);
-      }
+        if (saveLyric && cancelToken?.isCancelled != true) {
+          onProgress?.call(1, 1, '正在保存同名歌词 (.lrc)…', actualLabel);
+          await _saveCompanionLyric(song, effectiveStem, directory);
+        }
+        return _SingleDownloadResult(
+          ok: true,
+          qualityBadge: actualLabel,
+          savedLocation: location,
+        );
+      });
+      if (!result.ok || result.skipped) return result;
 
       // 可选：同步保存高清封面至相册
-      if (saveCover &&
-          contextForCover != null &&
-          contextForCover.mounted &&
-          cancelToken?.isCancelled != true) {
+      if (saveCover && cancelToken?.isCancelled != true) {
         onProgress?.call(1, 1, '正在保存高清封面…', actualLabel);
         try {
-          await SongCoverSaver.saveSongCover(contextForCover, song);
+          await SongCoverSaver.saveSongCover(
+            (contextForCover != null && contextForCover.mounted)
+                ? contextForCover
+                : null,
+            song,
+          );
         } catch (e) {
           debugPrint('[SongDownloadService] 附带保存封面失败: $e');
         }
@@ -1114,7 +1207,7 @@ class SongDownloadService {
         } catch (_) {}
       }
 
-      return _SingleDownloadResult(ok: true, qualityBadge: actualLabel);
+      return result;
     } on DioException catch (e) {
       if (CancelToken.isCancel(e)) {
         debugPrint('[SongDownloadService] download cancelled: ${song.title}');
@@ -1141,8 +1234,40 @@ class SongDownloadService {
     }
   }
 
+  /// 返回音频和歌词共用的主名与目录。目录为空时使用 Android 公共媒体库。
+  static Future<(String, Directory?)> _saveAudio(
+    File source,
+    Song song,
+    String stem,
+    String ext,
+  ) async {
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      try {
+        final effectiveStem = await _resolveAndroidStem(stem, ext);
+        await _channel.invokeMethod<String>('saveAudio', {
+          'path': source.path,
+          'fileName': '$effectiveStem.$ext',
+          'title': song.title,
+          'artist': song.artist,
+          'album': song.album,
+        });
+        return (effectiveStem, null);
+      } catch (e) {
+        debugPrint('[SongDownloadService] Android saveAudio error: $e');
+      }
+    }
+    final dir = await _localMusicDirectory();
+    final effectiveStem = await resolveUniqueFileStem(dir, stem, ext);
+    await saveAudioAtomically(source, dir, '$effectiveStem.$ext');
+    return (effectiveStem, dir);
+  }
+
   /// 获取并保存同名 LRC 歌词文件
-  static Future<void> _saveCompanionLyric(Song song, String fileStem) async {
+  static Future<void> _saveCompanionLyric(
+    Song song,
+    String fileStem,
+    Directory? directory,
+  ) async {
     try {
       final lyric = await KugouApiClient().getLyric(
         song.id,
@@ -1156,18 +1281,15 @@ class SongDownloadService {
       if (lrcText.isEmpty) return;
 
       final lrcFileName = '$fileStem.lrc';
-      if (defaultTargetPlatform == TargetPlatform.android) {
+      if (directory == null) {
         await _channel.invokeMethod<String>('saveLyric', {
           'content': lrcText,
           'fileName': lrcFileName,
         });
-      } else if (defaultTargetPlatform == TargetPlatform.windows) {
-        final userProfile = Platform.environment['USERPROFILE'] ?? '';
-        final musicDir = Directory('$userProfile\\Music\\桃音');
-        if (!await musicDir.exists()) {
-          await musicDir.create(recursive: true);
-        }
-        final lrcFile = File('${musicDir.path}\\$lrcFileName');
+      } else {
+        final lrcFile = File(
+          '${directory.path}${Platform.pathSeparator}$lrcFileName',
+        );
         await lrcFile.writeAsString(lrcText);
       }
     } catch (e) {
