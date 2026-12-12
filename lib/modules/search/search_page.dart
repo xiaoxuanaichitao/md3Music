@@ -28,6 +28,7 @@ import '../../providers/theme_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../services/kugou_api/cloud_song_mapper.dart';
 import '../../services/kugou_api/kugou_api_client.dart';
+import '../../widgets/column_toggle_button.dart';
 import '../../widgets/glass/glass_controls.dart';
 import '../../widgets/glass/glass_dialog.dart';
 import '../../widgets/glass/glass_dock_crop.dart';
@@ -369,8 +370,8 @@ class _SearchPageState extends State<SearchPage>
                 actions: [
                   if (showColumnToggle)
                     Padding(
-                      padding: EdgeInsets.only(right: crystal ? 12 : 4),
-                      child: CrystalColumnToggleButton(
+                      padding: const EdgeInsets.only(right: 4),
+                      child: ColumnToggleButton(
                         twoColumn: _twoColumn,
                         onToggle: _toggleTwoColumn,
                       ),

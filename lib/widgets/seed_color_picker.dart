@@ -61,7 +61,6 @@ class SeedColorPicker extends StatelessWidget {
     final colorScheme = Theme.of(context).colorScheme;
     // 前 7 个预设色 + 最后 1 个自定义槽
     final presets = (presetColors ?? AppTheme.presetSeedColors).take(7).toList();
-    const total = 8;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
       child: Column(
@@ -82,64 +81,80 @@ class SeedColorPicker extends StatelessWidget {
               mainAxisSpacing: 12,
               childAspectRatio: 1,
             ),
-            itemCount: total,
+            itemCount: presets.length + 1,
             itemBuilder: (ctx, i) {
               if (i < presets.length) {
                 final color = presets[i];
                 final isSelected = color.toARGB32() == currentColor.toARGB32();
-                return GestureDetector(
-                  onTap: () => onSelected(color),
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: color,
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: isSelected
-                            ? colorScheme.onSurface
-                            : colorScheme.outlineVariant,
-                        width: isSelected ? 3 : 1,
+                final index = AppTheme.presetSeedColors.indexOf(color);
+                return Tooltip(
+                  message: index < 0
+                      ? formatHexColor(color)
+                      : AppTheme.presetSeedColorNames[index],
+                  child: GestureDetector(
+                    onTap: () => onSelected(color),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: color,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: isSelected
+                              ? colorScheme.onSurface
+                              : colorScheme.outlineVariant,
+                          width: isSelected ? 3 : 1,
+                        ),
                       ),
+                      child: isSelected
+                          ? Icon(
+                              Icons.check,
+                              color: _glyphColorOn(color),
+                              size: 20,
+                            )
+                          : null,
                     ),
-                    child: isSelected
-                        ? Icon(Icons.check, color: _glyphColorOn(color), size: 20)
-                        : null,
                   ),
                 );
               }
               // 自定义颜色槽：彩虹圆环 + 调色盘图标，点击打开 HSV 色轮
               final isCustomSelected = _isCustomSelected(presets);
-              return GestureDetector(
-                onTap: () => _openCustomPicker(ctx),
-                child: Container(
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: const SweepGradient(
-                      colors: [
-                        Color(0xFFE53935),
-                        Color(0xFFFDD835),
-                        Color(0xFF43A047),
-                        Color(0xFF1E88E5),
-                        Color(0xFF8E24AA),
-                        Color(0xFFE53935),
-                      ],
+              return Tooltip(
+                message: '自定义颜色',
+                child: GestureDetector(
+                  onTap: () => _openCustomPicker(ctx),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: const SweepGradient(
+                        colors: [
+                          Color(0xFFE53935),
+                          Color(0xFFFDD835),
+                          Color(0xFF43A047),
+                          Color(0xFF1E88E5),
+                          Color(0xFF8E24AA),
+                          Color(0xFFE53935),
+                        ],
+                      ),
+                      border: Border.all(
+                        color: isCustomSelected
+                            ? colorScheme.onSurface
+                            : colorScheme.outlineVariant,
+                        width: isCustomSelected ? 3 : 1,
+                      ),
                     ),
-                    border: Border.all(
-                      color: isCustomSelected
-                          ? colorScheme.onSurface
-                          : colorScheme.outlineVariant,
-                      width: isCustomSelected ? 3 : 1,
+                    // 彩虹环不是用户选色，没有单一亮度可判，保持白色图标
+                    child: const Icon(
+                      Icons.colorize,
+                      color: Colors.white,
+                      size: 20,
                     ),
                   ),
-                  // 彩虹环不是用户选色，没有单一亮度可判，保持白色图标
-                  child: const Icon(Icons.colorize, color: Colors.white, size: 20),
                 ),
               );
             },
           ),
           const SizedBox(height: 8),
           Text(
-            '前 7 色取自 Material 3 官方 Theme Builder 的 key tone 40；'
-            '最后一项为自定义取色（色轮或十六进制色号）',
+            '悬停或长按查看色名，点击末格可用色轮或十六进制色号自定义颜色。',
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   color: colorScheme.onSurfaceVariant,
                 ),

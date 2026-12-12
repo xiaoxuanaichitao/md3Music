@@ -3,6 +3,10 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../data/db/listen_stats_db.dart';
+import '../modules/user/listen_archive_summary.dart';
+
+export '../modules/user/listen_archive_summary.dart'
+    show LocalHourPoint, LocalDayPoint, ListenPersona, ListenHeatmapData;
 
 /// 本地听歌统计的时间范围（滚动窗口，以"现在"为终点往回推）。
 enum LocalListenStatsRange {
@@ -23,8 +27,8 @@ enum LocalListenStatsRange {
 /// 这里只消费本地库 [ListenStatsDb]，不依赖登录态/网络，本地歌同样计入）。
 ///
 /// 缓存策略：按 [LocalListenStatsRange] 各存一份结果，每份带**版本号
-/// （= countByUser(validOnly: false) 的记录总数快照）**——版本一致直接
-/// 命中缓存不重查，有新播放入库后版本变化才重新聚合。
+/// （= countByUser(validOnly: false) 的记录总数快照）**，同一天版本一致时
+/// 命中缓存。跨日后即使没有新增播放，也要移动热力图窗口并更新连听。
 ///
 /// 跨账号：由 app.dart 的 `ChangeNotifierProxyProvider<KugouProvider, ...>`
 /// 在登录态/账号变化时调 [syncLoginState] 清空缓存，防止跨账号串状态
@@ -84,6 +88,24 @@ class LocalListenStatsProvider extends ChangeNotifier {
   List<LocalMonthPoint> get monthlyTrends =>
       _caches[_selectedRange]?.monthlyTrends ?? const <LocalMonthPoint>[];
 
+  /// 下标即本地小时，尚未加载和没有播放的小时均补零。
+  List<LocalHourPoint> get hourlyPoints =>
+      _caches[_selectedRange]?.hourlyPoints ?? _emptyHours;
+
+  static final _emptyHours = List<LocalHourPoint>.unmodifiable([
+    for (var hour = 0; hour < 24; hour++)
+      LocalHourPoint(hour: hour, count: 0, playedMs: 0),
+  ]);
+
+  List<LocalDayPoint> get dailyPoints =>
+      _caches[_selectedRange]?.dailyPoints ?? const [];
+
+  ListenPersona get persona =>
+      _caches[_selectedRange]?.persona ?? buildListenPersona(const []);
+
+  ListenHeatmapData get heatmap =>
+      _caches[_selectedRange]?.heatmap ?? buildListenHeatmap(const []);
+
   List<LocalTopEntry> _topOf(
     List<LocalTopEntry> Function(_LocalRangeCache) pick,
   ) {
@@ -117,18 +139,47 @@ class LocalListenStatsProvider extends ChangeNotifier {
     // 版本号 = 全量记录数快照：有新播放入库（valid 与否都算）即视为过期
     final version = await _db.countByUser(validOnly: false);
     final cache = _caches[range];
-    if (!force && cache != null && cache.version == version) return;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    if (!force && cache != null && cache.version == version && cache.day == today) {
+      return;
+    }
     _isLoading = true;
     notifyListeners();
     try {
-      final startMs = _startMsOf(range);
+      final startMs = _startMsOf(range, now.millisecondsSinceEpoch);
+      // 周/月窗口都短于 12 周。年度和全部保留完整历史，连听不截断在图边。
+      final heatmapStartMs = switch (range) {
+        LocalListenStatsRange.week || LocalListenStatsRange.month =>
+          now.subtract(const Duration(days: 84)).millisecondsSinceEpoch,
+        LocalListenStatsRange.year || LocalListenStatsRange.all => null,
+      };
       final tracks = await _db.topTracks(startMs: startMs, limit: _topLimit);
       final artists = await _db.topArtists(startMs: startMs, limit: _topLimit);
       final albums = await _db.topAlbums(startMs: startMs, limit: _topLimit);
       final ov = await _db.overview(startMs: startMs);
       final monthly = await _db.monthlyTrends(startMs: startMs);
+      final hourly = await _db.hourlyDistribution(startMs: startMs);
+      final daily = await _db.dailyActivity(startMs: heatmapStartMs);
+      final hours = _emptyHours.toList();
+      for (final p in hourly) {
+        hours[p.hour] = LocalHourPoint(
+          hour: p.hour,
+          count: p.count,
+          playedMs: p.playedMs,
+        );
+      }
+      final days = List<LocalDayPoint>.unmodifiable([
+        for (final p in daily)
+          LocalDayPoint(day: p.day, count: p.count, playedMs: p.playedMs),
+      ]);
       _caches[range] = _LocalRangeCache(
         version: version,
+        day: today,
+        hourlyPoints: List.unmodifiable(hours),
+        dailyPoints: days,
+        persona: buildListenPersona(hours),
+        heatmap: buildListenHeatmap(days, now: now),
         topTracks: [for (final m in tracks) LocalTopEntry.fromDb(m)],
         topArtists: [for (final m in artists) LocalTopEntry.fromDb(m)],
         topAlbums: [for (final m in albums) LocalTopEntry.fromDb(m)],
@@ -166,8 +217,7 @@ class LocalListenStatsProvider extends ChangeNotifier {
   }
 
   /// 滚动窗口起点（毫秒）；all 为 null 表示不设下界。
-  int? _startMsOf(LocalListenStatsRange range) {
-    final now = DateTime.now().millisecondsSinceEpoch;
+  int? _startMsOf(LocalListenStatsRange range, int now) {
     switch (range) {
       case LocalListenStatsRange.week:
         return now - 7 * 24 * 3600 * 1000;
@@ -192,6 +242,11 @@ class LocalListenStatsProvider extends ChangeNotifier {
 class _LocalRangeCache {
   const _LocalRangeCache({
     required this.version,
+    required this.day,
+    required this.hourlyPoints,
+    required this.dailyPoints,
+    required this.persona,
+    required this.heatmap,
     required this.topTracks,
     required this.topArtists,
     required this.topAlbums,
@@ -201,6 +256,11 @@ class _LocalRangeCache {
 
   /// 建缓存时的 countByUser(validOnly: false) 快照，用于命中判断。
   final int version;
+  final DateTime day;
+  final List<LocalHourPoint> hourlyPoints;
+  final List<LocalDayPoint> dailyPoints;
+  final ListenPersona persona;
+  final ListenHeatmapData heatmap;
   final List<LocalTopEntry> topTracks;
   final List<LocalTopEntry> topArtists;
   final List<LocalTopEntry> topAlbums;

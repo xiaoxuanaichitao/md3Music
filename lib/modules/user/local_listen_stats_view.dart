@@ -7,6 +7,8 @@ import '../../core/build_flags.dart';
 import '../../core/theme/app_dimens.dart';
 import '../../core/utils/app_toast.dart';
 import '../../providers/local_listen_stats_provider.dart';
+import 'listen_archive_poster_dialog.dart';
+import 'listen_archive_rhythm.dart';
 
 /// 本地听歌统计视图（听歌统计页「本地」数据源 Tab 的内容）。
 ///
@@ -15,7 +17,7 @@ import '../../providers/local_listen_stats_provider.dart';
 /// （ListenStatsPage 内联的云端布局）互斥展示，由页面顶部的数据源
 /// 切换控件控制。
 ///
-/// 布局：时间范围切换 → 概览 2x2 卡 → Top 歌曲/艺人/专辑 → 月度趋势条形图。
+/// 布局：时间范围与海报 → 概览 → 听歌画像与热力图 → Top 榜 → 月度趋势。
 /// 趋势图为静态等高 Container 列（零图表库、无常驻动画，功耗友好）；
 /// TV 构建下榜单行与趋势柱用 [DpadFocusable] 包裹保证遥控器焦点可达。
 class LocalListenStatsView extends StatefulWidget {
@@ -94,8 +96,21 @@ class _LocalListenStatsViewState extends State<LocalListenStatsView> {
       return const Center(child: M3ELoadingIndicator());
     }
     if (plays == 0) {
-      // 本地无任何播放记录：引导空态
-      return _buildEmptyGuide();
+      // 短时间窗可能没有播放，仍可切回更长范围查看历史。
+      return Column(
+        children: [
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              AppSpacing.lg,
+              AppSpacing.lg + widget.topInset,
+              AppSpacing.lg,
+              0,
+            ),
+            child: _buildRangeSwitch(stats.selectedRange),
+          ),
+          Expanded(child: _buildEmptyGuide()),
+        ],
+      );
     }
     return RefreshIndicator(
       onRefresh: _reload,
@@ -116,6 +131,8 @@ class _LocalListenStatsViewState extends State<LocalListenStatsView> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _buildRangeSwitch(stats.selectedRange),
+            const Gap(AppSpacing.sm),
+            _buildArchiveHeader(stats),
             const Gap(AppSpacing.md),
             // 已有内容后再加载（切范围/刷新）：顶部细进度条提示，不整页转圈
             if (stats.isLoading || _switching) ...[
@@ -123,6 +140,8 @@ class _LocalListenStatsViewState extends State<LocalListenStatsView> {
               const Gap(AppSpacing.md),
             ],
             _buildOverview(stats.overview),
+            const Gap(AppSpacing.lg),
+            _buildArchiveCards(stats),
             const Gap(AppSpacing.lg),
             _buildTopSection(
               title: 'Top 歌曲',
@@ -167,6 +186,7 @@ class _LocalListenStatsViewState extends State<LocalListenStatsView> {
   /// 焦点空缺时按记忆矩形自愈落焦（dpad _restoreFocus），无需额外接线。
   Widget _buildRangeSwitch(LocalListenStatsRange current) {
     return SegmentedButton<LocalListenStatsRange>(
+      showSelectedIcon: MediaQuery.sizeOf(context).width >= 360,
       segments: const [
         ButtonSegment(value: LocalListenStatsRange.week, label: Text('本周')),
         ButtonSegment(value: LocalListenStatsRange.month, label: Text('本月')),
@@ -201,7 +221,7 @@ class _LocalListenStatsViewState extends State<LocalListenStatsView> {
                   tone: _CardTone.secondary,
                   icon: Icons.schedule_outlined,
                   label: '净听时长',
-                  value: _formatPlayedMs(ov.playedMs),
+                  value: archiveDuration(ov.playedMs),
                 ),
               ),
             ],
@@ -265,10 +285,12 @@ class _LocalListenStatsViewState extends State<LocalListenStatsView> {
             children: [
               Icon(icon, size: 16, color: fg.withValues(alpha: 0.7)),
               const Gap(AppSpacing.xs),
-              Text(
-                label,
-                style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  color: fg.withValues(alpha: 0.7),
+              Flexible(
+                child: Text(
+                  label,
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: fg.withValues(alpha: 0.7),
+                  ),
                 ),
               ),
             ],
@@ -295,6 +317,297 @@ class _LocalListenStatsViewState extends State<LocalListenStatsView> {
             ),
           ],
         ],
+      ),
+    );
+  }
+
+  // ---- 听歌档案 ----
+
+  Widget _buildArchiveHeader(LocalListenStatsProvider stats) {
+    Future<void> openPoster() => showListenArchivePosterDialog(context, stats);
+    final button = FilledButton.tonalIcon(
+      onPressed: openPoster,
+      icon: const Icon(Icons.auto_awesome, size: 18),
+      label: const Text('生成档案海报'),
+    );
+    return Wrap(
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: AppSpacing.sm,
+      children: [
+        Text(
+          '桃音听歌档案',
+          style: Theme.of(context).textTheme.titleMedium?.copyWith(
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+        if (kTvBuild)
+          DpadFocusable(
+            debugLabel: 'local-listen-stats/poster',
+            onSelect: openPoster,
+            child: button,
+          )
+        else
+          button,
+      ],
+    );
+  }
+
+  Widget _buildArchiveCards(LocalListenStatsProvider stats) {
+    // TV 按整张卡停靠，避免遥控器跳过图表或逐格遍历。
+    Widget card(String name, Widget child) => kTvBuild
+        ? DpadFocusable(
+            debugLabel: 'local-listen-stats/$name',
+            onSelect: () {},
+            child: child,
+          )
+        : child;
+    final rhythm = card('rhythm', _buildRhythm(stats));
+    final heatmap = card('heatmap', _buildHeatmap(stats));
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth >= 680) {
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: rhythm),
+              const Gap(AppSpacing.lg),
+              Expanded(child: heatmap),
+            ],
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [rhythm, const Gap(AppSpacing.lg), heatmap],
+        );
+      },
+    );
+  }
+
+  Widget _pill(String text, {bool accent = false}) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: accent ? cs.tertiaryContainer : cs.primaryContainer,
+        borderRadius: BorderRadius.circular(AppRadius.full),
+      ),
+      child: Text(
+        text,
+        style: theme.textTheme.labelMedium?.copyWith(
+          fontWeight: FontWeight.w700,
+          color: accent ? cs.onTertiaryContainer : cs.onPrimaryContainer,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRhythm(LocalListenStatsProvider stats) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final persona = stats.persona;
+    final periods = [
+      ('清晨', '05–10', persona.morning),
+      ('午后', '11–16', persona.afternoon),
+      ('傍晚', '17–21', persona.evening),
+      ('深夜', '22–04', persona.night),
+    ];
+    return _sectionCard(
+      title: '听歌画像与 24h 节律',
+      icon: Icons.graphic_eq_rounded,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(AppSpacing.md),
+            decoration: BoxDecoration(
+              borderRadius: AppRadius.mdAll,
+              gradient: LinearGradient(
+                colors: [
+                  cs.primary.withValues(alpha: 0.10),
+                  cs.tertiary.withValues(alpha: 0.04),
+                ],
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: AppSpacing.sm,
+                  runSpacing: AppSpacing.xs,
+                  children: [
+                    Text(
+                      persona.title,
+                      style: theme.textTheme.headlineSmall?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        color: cs.primary,
+                      ),
+                    ),
+                    _pill('峰值 ${archiveHour(persona.peakHour)}', accent: true),
+                  ],
+                ),
+                const Gap(AppSpacing.xs),
+                Text(
+                  persona.subtitle,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: cs.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const Gap(AppSpacing.lg),
+          ListenArchiveRhythm(
+            hours: stats.hourlyPoints,
+            peakHour: persona.peakHour,
+          ),
+          const Gap(AppSpacing.lg),
+          Row(
+            children: [
+              for (final (label, span, period) in periods)
+                Expanded(
+                  child: Column(
+                    children: [
+                      Text(label, style: theme.textTheme.labelMedium),
+                      Text(
+                        span,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          '${period.percentage.toStringAsFixed(1)}%',
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            color: cs.primary,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        '${period.count} 次',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHeatmap(LocalListenStatsProvider stats) {
+    final data = stats.heatmap;
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final colors = [
+      cs.surfaceContainerHighest,
+      for (final alpha in const [0.24, 0.48, 0.72, 1.0])
+        Color.alphaBlend(
+          cs.primary.withValues(alpha: alpha),
+          cs.surfaceContainerLow,
+        ),
+    ];
+    final cells = data.cells;
+    final firstWeekday = DateTime.parse(cells.first.day).weekday;
+    const weekdays = ['一', '二', '三', '四', '五', '六', '日'];
+    final labelStyle =
+        theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant);
+    Widget square(int level) => DecoratedBox(
+          decoration: BoxDecoration(
+            color: colors[level],
+            borderRadius: AppRadius.xsAll,
+          ),
+        );
+    return _sectionCard(
+      title: '近 12 周听歌热力图',
+      icon: Icons.grid_view_rounded,
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 352),
+          child: Column(
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(cells.first.day.substring(5), style: labelStyle),
+                  Flexible(
+                    child: Text(
+                      '活跃 ${data.activeDaysInWindow} 天',
+                      style: theme.textTheme.labelMedium,
+                    ),
+                  ),
+                  Text('今天', style: labelStyle),
+                ],
+              ),
+              const Gap(AppSpacing.sm),
+              for (var row = 0; row < 7; row++)
+                Row(
+                  children: [
+                    SizedBox(
+                      width: 24,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          '周${weekdays[(firstWeekday - 1 + row) % 7]}',
+                          style: labelStyle,
+                        ),
+                      ),
+                    ),
+                    for (var i = row; i < cells.length; i += 7)
+                      Expanded(
+                        child: AspectRatio(
+                          aspectRatio: 1,
+                          child: Padding(
+                            padding: const EdgeInsets.all(1.5),
+                            child: Tooltip(
+                              message: '${cells[i].day} · ${cells[i].count} 次'
+                                  ' · ${archiveDuration(cells[i].playedMs)}',
+                              child: square(cells[i].level),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              const Gap(AppSpacing.sm),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      archiveStreakScope(stats.selectedRange),
+                      style: labelStyle,
+                    ),
+                  ),
+                  Text('少', style: labelStyle),
+                  for (var level = 0; level < colors.length; level++) ...[
+                    const Gap(AppSpacing.xs),
+                    SizedBox.square(dimension: 12, child: square(level)),
+                  ],
+                  const Gap(AppSpacing.xs),
+                  Text('多', style: labelStyle),
+                ],
+              ),
+              const Gap(AppSpacing.md),
+              Wrap(
+                spacing: AppSpacing.sm,
+                runSpacing: AppSpacing.xs,
+                children: [
+                  _pill('当前连听 ${data.currentStreakDays} 天'),
+                  _pill('最长连听 ${data.longestStreakDays} 天', accent: true),
+                ],
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -373,7 +686,7 @@ class _LocalListenStatsViewState extends State<LocalListenStatsView> {
           ),
           const Gap(AppSpacing.sm),
           Text(
-            '${entry.count}次 · ${_formatPlayedMs(entry.playedMs)}',
+            '${entry.count}次 · ${archiveDuration(entry.playedMs)}',
             style: Theme.of(context).textTheme.labelSmall?.copyWith(
               color: cs.onSurfaceVariant,
             ),
@@ -485,10 +798,12 @@ class _LocalListenStatsViewState extends State<LocalListenStatsView> {
             children: [
               Icon(icon, size: 16, color: cs.onSurfaceVariant),
               const Gap(AppSpacing.xs),
-              Text(
-                title,
-                style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                  fontWeight: FontWeight.w700,
+              Expanded(
+                child: Text(
+                  title,
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
             ],
@@ -528,16 +843,6 @@ class _LocalListenStatsViewState extends State<LocalListenStatsView> {
         ],
       ),
     );
-  }
-
-  /// 净时长格式化：x小时y分（不足 1 小时退化为 y分钟 / z秒）。
-  String _formatPlayedMs(int ms) {
-    if (ms <= 0) return '0 分钟';
-    final h = ms ~/ 3600000;
-    final m = (ms % 3600000) ~/ 60000;
-    if (h > 0) return '$h小时$m分';
-    if (m > 0) return '$m分钟';
-    return '${ms ~/ 1000} 秒';
   }
 }
 

@@ -104,23 +104,30 @@ class _BgSafeDesktopBuilder extends PageTransitionsBuilder {
 class AppTheme {
   AppTheme._();
 
-  /// 8 个预设种子色，取自 Material 3 官方 Theme Builder 的 key tone 40。
-  /// 顺序：色环顺序（蓝→紫→青→绿→黄→橙→红→粉）。
-  /// 索引 0 是默认色，与 [defaultSeedColor] 保持一致。
+  /// 未启用系统主题色且未手动选择时，沿用原有的默认蓝色。
+  static const Color defaultSeedColor = Color(0xFF0061A4);
+
+  /// 桃音主题色，首位为桃音粉。第八格留给自定义取色。
   static const List<Color> presetSeedColors = [
-    Color(0xFF0061A4), // 蓝（默认）
-    Color(0xFF6750A4), // 紫（M3 默认）
-    Color(0xFF006A6A), // 青绿
-    Color(0xFF386A20), // 绿
-    Color(0xFF7E5700), // 黄
-    Color(0xFF8C4A00), // 橙
-    Color(0xFFB3261E), // 红
-    Color(0xFF984061), // 粉
+    Color(0xFFE85D88),
+    Color(0xFFCF3F46),
+    defaultSeedColor,
+    Color(0xFF31866B),
+    Color(0xFF8862B3),
+    Color(0xFFE78C46),
+    Color(0xFF52616A),
   ];
 
-  /// 默认种子色（蓝色），用于未启用系统主题色且未手动选择时的兜底。
-  /// 必须独立定义为 const，不能引用 [presetSeedColors] 的索引（非常量表达式）。
-  static const Color defaultSeedColor = Color(0xFF0061A4);
+  /// 与 [presetSeedColors] 顺序一致的色名。
+  static const List<String> presetSeedColorNames = [
+    '桃音粉',
+    '绯桃红',
+    '海盐蓝',
+    '青梅绿',
+    '暮樱紫',
+    '暖杏橘',
+    '墨玉灰',
+  ];
 
   /// 默认色彩生成算法：`tonalSpot` 与 M3 baseline 逐值一致，
   /// 保证未改设置前观感零变化（MD3E 变体由用户 opt-in）。

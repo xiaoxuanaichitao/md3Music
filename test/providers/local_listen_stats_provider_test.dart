@@ -263,6 +263,32 @@ void main() {
   });
 
   group('LocalListenStatsProvider', () {
+    test('节律补齐 24 小时并跟随范围，热力图跨范围保留近 12 周', () async {
+      await seedU1();
+      expect(provider.hourlyPoints, hasLength(24));
+      expect(provider.heatmap.activeDaysInWindow, 0);
+      for (final range in LocalListenStatsRange.values) {
+        provider.setRange(range);
+        await provider.load();
+        final hours = provider.hourlyPoints;
+        expect(hours.map((p) => p.hour), List.generate(24, (i) => i));
+        expect(hours.fold<int>(0, (n, p) => n + p.count), provider.overview.plays);
+        expect(hours.fold<int>(0, (n, p) => n + p.playedMs), provider.overview.playedMs);
+        expect(hours[provider.persona.peakHour].count, greaterThan(0));
+        expect(provider.heatmap.cells, hasLength(84));
+        expect(provider.heatmap.activeDaysInWindow, 6);
+        expect(provider.heatmap.currentStreakDays, 4);
+        expect(provider.heatmap.longestStreakDays, 4);
+        final short = range == LocalListenStatsRange.week ||
+            range == LocalListenStatsRange.month;
+        expect(provider.dailyPoints, hasLength(short ? 6 : 8));
+      }
+      provider.reset();
+      expect(provider.dailyPoints, isEmpty);
+      expect(provider.hourlyPoints.every((p) => p.count == 0), isTrue);
+      expect(provider.heatmap.currentStreakDays, 0);
+    });
+
     test('四个时间范围各自聚合：week/month/year/all 递增', () async {
       await seedU1();
       provider.setRange(LocalListenStatsRange.week);

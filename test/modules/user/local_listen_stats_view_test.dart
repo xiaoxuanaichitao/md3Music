@@ -1,24 +1,66 @@
+import 'dart:typed_data';
+
+import 'package:dpad/dpad.dart';
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 // 页面用 material_ui 的 Scaffold/MaterialApp（其本地化检查认自家类型），测试宿主
 // 必须同样用 material_ui 的 MaterialApp（不 import flutter/material）。
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import 'package:md3music/core/build_flags.dart';
 import 'package:md3music/data/db/listen_stats_db.dart';
+import 'package:md3music/modules/user/listen_archive_poster_dialog.dart';
+import 'package:md3music/modules/user/listen_archive_rhythm.dart';
 import 'package:md3music/modules/user/local_listen_stats_view.dart';
 import 'package:md3music/providers/local_listen_stats_provider.dart';
 
 /// 无 IO 桩库：widget 测试不走 sqflite/path_provider（FakeAsync 下真实
 /// 异步 IO 不可靠），直接按 ListenStatsDb 的查询签名返回内存假数据。
 class _FakeStatsDb extends ListenStatsDb {
-  _FakeStatsDb({this.empty = false}) : super(dbPath: 'unused');
+  _FakeStatsDb({this.empty = false, this.longNames = false})
+      : super(dbPath: 'unused');
 
   /// true 时模拟本地无任何播放记录。
   final bool empty;
+  final bool longNames;
 
   @override
   Future<int> countByUser({required bool validOnly}) async =>
-      empty ? 0 : 3;
+      empty ? 0 : 42;
+
+  @override
+  Future<List<({int hour, int count, int playedMs})>> hourlyDistribution({
+    int? startMs,
+    int? endMs,
+    bool validOnly = true,
+  }) async => empty
+      ? []
+      : [
+          (hour: 0, count: 6, playedMs: 800000),
+          (hour: 7, count: 5, playedMs: 600000),
+          (hour: 13, count: 6, playedMs: 800000),
+          (hour: 19, count: 5, playedMs: 600000),
+          (hour: 23, count: 20, playedMs: 2600000),
+        ];
+
+  @override
+  Future<List<({String day, int count, int playedMs})>> dailyActivity({
+    int? startMs,
+    int? endMs,
+    bool validOnly = true,
+  }) async {
+    if (empty) return [];
+    final now = DateTime.now();
+    String date(int ago) => DateTime.utc(now.year, now.month, now.day - ago)
+        .toIso8601String()
+        .substring(0, 10);
+    return [
+      for (final ago in [10, 9, 8, 5, 1, 0])
+        (day: date(ago), count: 7, playedMs: 900000),
+    ];
+  }
 
   @override
   Future<List<Map<String, Object?>>> topTracks({
@@ -30,7 +72,7 @@ class _FakeStatsDb extends ListenStatsDb {
       ? const <Map<String, Object?>>[]
       : <Map<String, Object?>>[
           {
-            'key': '歌一',
+            'key': longNames ? '这是一首名字很长很长的歌（现场演奏特别版）' : '歌一',
             'count': 12,
             'playedMs': 5400000,
             'repTitle': '歌一',
@@ -65,7 +107,7 @@ class _FakeStatsDb extends ListenStatsDb {
       ? const <Map<String, Object?>>[]
       : <Map<String, Object?>>[
           {
-            'key': '歌手A',
+            'key': longNames ? '名字很长很长的歌手与他的朋友们' : '歌手A',
             'count': 12,
             'playedMs': 5400000,
             'repTitle': '歌一',
@@ -149,8 +191,9 @@ void main() {
     await tester.pumpWidget(
       ChangeNotifierProvider<LocalListenStatsProvider>.value(
         value: provider,
-        child: const MaterialApp(
-          home: Scaffold(body: LocalListenStatsView()),
+        child: MaterialApp(
+          builder: kTvBuild ? Dpad.wrap(theme: const DpadThemeData()) : null,
+          home: const Scaffold(body: LocalListenStatsView()),
         ),
       ),
     );
@@ -197,6 +240,90 @@ void main() {
     expect(find.text('10月'), findsOneWidget);
   });
 
+  testWidgets('听歌画像、节律与连听，打开档案海报并关闭', (tester) async {
+    db = _FakeStatsDb();
+    provider = LocalListenStatsProvider(db: db);
+    await pumpView(tester);
+    expect(find.text('桃音听歌档案'), findsOneWidget);
+    expect(find.text('听歌画像与 24h 节律'), findsOneWidget);
+    expect(find.text('深夜吟游者'), findsOneWidget);
+    expect(find.text('峰值 23:00'), findsOneWidget);
+    expect(find.text('61.9%'), findsOneWidget);
+    expect(find.byType(ListenArchiveRhythm), findsOneWidget);
+    expect(find.text('近 12 周听歌热力图'), findsOneWidget);
+    expect(find.text('当前连听 2 天'), findsOneWidget);
+    expect(find.text('最长连听 3 天'), findsOneWidget);
+
+    await tester.tap(find.text('生成档案海报'));
+    await tester.pumpAndSettle();
+    final dialog = find.byType(ListenArchivePosterDialog);
+    expect(dialog, findsOneWidget);
+    for (final text in [
+      '桃音 TaoTone', '近 30 天听歌档案', '深夜吟游者', '歌一', '歌手A',
+      '累计听歌时长', '1小时30分', '最长连听天数', '3 天',
+      '桃音 · 本地离线生成', '关闭', '保存海报到相册',
+    ]) {
+      expect(find.descendant(of: dialog, matching: find.text(text)), findsOneWidget);
+    }
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
+    expect(dialog, findsNothing);
+  });
+
+  testWidgets('窄屏长标题无溢出，导出整张 PNG 且不包含按钮', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 480));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    db = _FakeStatsDb(longNames: true);
+    provider = LocalListenStatsProvider(db: db);
+    await pumpView(tester);
+    await tester.tap(find.text('全部'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('生成档案海报'));
+    await tester.pumpAndSettle();
+    expect(find.text('全部听歌档案'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    final poster = find.byWidget(tester
+        .element(find.text('桃音 TaoTone'))
+        .findAncestorWidgetOfExactType<RepaintBoundary>()!);
+    expect(tester.getSize(poster), const Size(360, 540));
+    expect(
+      find.descendant(of: poster, matching: find.text('保存海报到相册')),
+      findsNothing,
+    );
+    final boundary = tester.renderObject<RenderRepaintBoundary>(poster);
+    final png = await tester.runAsync(() => captureListenArchivePng(boundary));
+    final data = ByteData.sublistView(png!);
+    expect(data.getUint32(0), 0x89504E47);
+    // PNG 的 IHDR 字段中，宽高各为 4 字节大端整数。
+    expect(data.getUint32(16), 1080);
+    expect(data.getUint32(20), 1620);
+    await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('TV 遥控器确认键可打开及关闭海报', (tester) async {
+    db = _FakeStatsDb();
+    provider = LocalListenStatsProvider(db: db);
+    await pumpView(tester);
+    Future<void> select(String label) async {
+      final node = FocusManager.instance.rootScope.descendants.firstWhere(
+        (n) => n.canRequestFocus &&
+            n.context?.findAncestorWidgetOfExactType<DpadFocusable>()?.debugLabel == label,
+      );
+      node.requestFocus();
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await tester.pumpAndSettle();
+    }
+    await select('local-listen-stats/poster');
+    expect(find.text('保存海报到相册'), findsOneWidget);
+    await select('listen-archive/close');
+    expect(find.byType(ListenArchivePosterDialog), findsNothing);
+  }, skip: !kTvBuild);
+
   testWidgets('切换时间范围触发 provider.setRange（UI 与 provider 状态一致）',
       (tester) async {
     db = _FakeStatsDb();
@@ -223,5 +350,6 @@ void main() {
     expect(find.text('暂无播放记录，听完一首歌再来吧'), findsOneWidget);
     expect(find.text('Top 歌曲'), findsNothing);
     expect(find.text('月度趋势'), findsNothing);
+    expect(find.text('生成档案海报'), findsNothing);
   });
 }

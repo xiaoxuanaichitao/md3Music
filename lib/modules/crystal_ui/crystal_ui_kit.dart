@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import '../../core/theme/crystal_ui_theme.dart';
 import '../../core/utils/app_haptics.dart';
 import '../../providers/theme_provider.dart';
+import '../../widgets/column_toggle_button.dart';
 
 /// 读取当前上下文是否开启「绯晶雅韵 UI」。
 ///
@@ -377,24 +378,12 @@ class CrystalColumnToggleButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final bool crystal = isCrystalUi(context);
-    final String tooltip = twoColumn ? '切换为单列显示' : '切换为双列显示';
-    final IconData icon = twoColumn
-        ? Icons.view_stream_outlined
-        : Icons.grid_view_outlined;
-
-    if (!crystal) {
-      return IconButton(
-        tooltip: tooltip,
-        icon: Icon(icon, size: 21),
-        onPressed: () {
-          AppHaptics.lightImpact(HapticCategory.control);
-          onToggle();
-        },
-      );
+    if (!isCrystalUi(context)) {
+      return ColumnToggleButton(twoColumn: twoColumn, onToggle: onToggle);
     }
 
+    final cs = Theme.of(context).colorScheme;
+    final String tooltip = twoColumn ? '切换为单列显示' : '切换为双列显示';
     final Color gold = crystalGoldColor(context);
     final bool isLight = Theme.of(context).brightness == Brightness.light;
     final bool compact = !showLabel || MediaQuery.sizeOf(context).width < 420;

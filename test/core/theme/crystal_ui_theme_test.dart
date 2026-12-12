@@ -8,10 +8,15 @@ import 'package:md3music/data/repositories/settings_repository.dart';
 import 'package:md3music/modules/crystal_ui/crystal_app_shell.dart';
 import 'package:md3music/modules/crystal_ui/crystal_discover_widgets.dart';
 import 'package:md3music/modules/crystal_ui/crystal_ui_kit.dart';
+import 'package:md3music/providers/grid_columns_provider.dart';
 import 'package:md3music/providers/tab_config_provider.dart';
+import 'package:md3music/providers/theme_provider.dart';
+import 'package:md3music/widgets/column_toggle_button.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  const legacyKey = 'settings_crystal_ui_enabled';
+
   group('CrystalUiTheme', () {
     test('浅色与深色模式生成雪花石膏/曜石绯红主题且带切角几何', () {
       final light = AppTheme.lightThemeFromSeed(
@@ -69,29 +74,87 @@ void main() {
       );
     });
 
-    test('SettingsRepository 持久化绯晶雅韵 UI 开关（新用户默认开启）', () async {
-      SharedPreferences.setMockInitialValues({});
+    test('SettingsRepository 忽略旧版绯晶开关，写入时清除旧键', () async {
+      SharedPreferences.setMockInitialValues({legacyKey: true});
+      final prefs = await SharedPreferences.getInstance();
       final repo = SettingsRepository();
 
-      expect(await repo.getCrystalUiEnabled(), isTrue);
-      await repo.setCrystalUiEnabled(false);
       expect(await repo.getCrystalUiEnabled(), isFalse);
       await repo.setCrystalUiEnabled(true);
-      expect(await repo.getCrystalUiEnabled(), isTrue);
+      expect(prefs.containsKey(legacyKey), isFalse);
+      expect(await repo.getCrystalUiEnabled(), isFalse);
+      await prefs.setBool(legacyKey, false);
+      await repo.setCrystalUiEnabled(false);
+      expect(prefs.containsKey(legacyKey), isFalse);
+    });
 
-      // 收藏页与搜索页双列显示开关默认关闭且可独立持久化
+    testWidgets('ThemeProvider 启动时清除旧开关，尝试开启后仍保持关闭', (tester) async {
+      SharedPreferences.setMockInitialValues({legacyKey: true});
+      final prefs = await SharedPreferences.getInstance();
+      final theme = ThemeProvider();
+      addTearDown(theme.dispose);
+
+      expect(theme.crystalUiEnabled, isFalse);
+      await tester.pump();
+      await theme.windowsSettingsReady;
+      expect(prefs.containsKey(legacyKey), isFalse);
+      expect(theme.crystalUiEnabled, isFalse);
+      await theme.setCrystalUiEnabled(true);
+      expect(theme.crystalUiEnabled, isFalse);
+      expect(prefs.containsKey(legacyKey), isFalse);
+    });
+
+    test('收藏和搜索默认单列，双列偏好独立持久化且不改变网格列数', () async {
+      SharedPreferences.setMockInitialValues({'grid_columns': 5});
+      final repo = SettingsRepository();
+
       expect(await repo.getFavoritesTwoColumn(), isFalse);
+      expect(await repo.getSearchTwoColumn(), isFalse);
       await repo.setFavoritesTwoColumn(true);
       expect(await repo.getFavoritesTwoColumn(), isTrue);
       expect(await repo.getSearchTwoColumn(), isFalse);
       await repo.setSearchTwoColumn(true);
+      await repo.setFavoritesTwoColumn(false);
+      expect(await repo.getFavoritesTwoColumn(), isFalse);
       expect(await repo.getSearchTwoColumn(), isTrue);
+
+      final grid = GridColumnsProvider();
+      addTearDown(grid.dispose);
+      await grid.settingsReady;
+      expect(grid.gridColumns, 5);
     });
 
-    testWidgets('CrystalUiPreviewCard 与 CrystalAmbientBackground 可正常渲染并响应切换', (
+    testWidgets('ColumnToggleButton 点击后切换图标与目标列数提示', (tester) async {
+      var twoColumn = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (context, setState) => ColumnToggleButton(
+                twoColumn: twoColumn,
+                onToggle: () => setState(() => twoColumn = !twoColumn),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final button = find.byType(IconButton);
+      expect(tester.widget<IconButton>(button).tooltip, '切换为双列显示');
+      expect(find.byIcon(Icons.grid_view_outlined), findsOneWidget);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(tester.widget<IconButton>(button).tooltip, '切换为单列显示');
+      expect(find.byIcon(Icons.view_stream_outlined), findsOneWidget);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(twoColumn, isFalse);
+    });
+
+    testWidgets('CrystalUiPreviewCard 与背景正常渲染，点击预览按钮触发回调', (
       tester,
     ) async {
-      var toggled = false;
+      var toggleRequested = false;
       await tester.pumpWidget(
         MaterialApp(
           theme: AppTheme.lightThemeFromSeed(
@@ -105,7 +168,7 @@ void main() {
                 Center(
                   child: CrystalUiPreviewCard(
                     enabled: false,
-                    onToggle: () => toggled = true,
+                    onToggle: () => toggleRequested = true,
                   ),
                 ),
               ],
@@ -118,7 +181,7 @@ void main() {
       expect(find.text('DISCOVER'), findsOneWidget);
       await tester.tap(find.text('CONTINUE'));
       await tester.pump();
-      expect(toggled, isTrue);
+      expect(toggleRequested, isTrue);
     });
 
     testWidgets('绯晶发现页组件与动态主页管理标签映射正常渲染', (tester) async {
@@ -234,6 +297,9 @@ void main() {
       expect(find.text('CREATED // '), findsOneWidget);
       expect(find.text('我创建的歌单'), findsOneWidget);
       expect(find.text('14'), findsOneWidget);
+      await tester.tap(find.byType(ColumnToggleButton));
+      await tester.pump();
+      expect(twoColumn, isTrue);
       expect(find.text('周杰伦'), findsOneWidget);
       await tester.tap(find.text('周杰伦'));
       await tester.pump();

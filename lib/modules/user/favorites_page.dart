@@ -34,6 +34,7 @@ import '../../services/kugou_api/kugou_api_client.dart';
 import '../../services/kugou_api/kugou_models.dart';
 import '../../utils/playlist_write_payload.dart';
 import '../../widgets/app_empty_state.dart';
+import '../../widgets/column_toggle_button.dart';
 import '../../widgets/playlist_cover_hero.dart';
 import '../artist/artist_detail_page.dart';
 import '../crystal_ui/crystal_discover_widgets.dart';
@@ -1215,8 +1216,8 @@ class _FavoritesPageState extends State<FavoritesPage>
             // 常规态提供单列 / 双列显示切换按钮；批量管理模式下保留删除按钮。
             if (!_isManaging)
               Padding(
-                padding: EdgeInsets.only(right: crystal ? 12 : 4),
-                child: CrystalColumnToggleButton(
+                padding: const EdgeInsets.only(right: 4),
+                child: ColumnToggleButton(
                   twoColumn: _twoColumn,
                   onToggle: _toggleTwoColumn,
                 ),

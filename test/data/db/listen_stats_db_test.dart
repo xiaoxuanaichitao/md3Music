@@ -79,6 +79,54 @@ void main() {
     });
   });
 
+  group('档案的本地小时和自然日聚合', () {
+    final start = DateTime(2024, 2, 29, 23, 30).millisecondsSinceEpoch;
+    final end = DateTime(2024, 3, 1, 1).millisecondsSinceEpoch;
+
+    Future<void> play(int time, int ms, {bool valid = true}) =>
+        db.insertRecord(title: '歌', playedMs: ms, playedAt: time, valid: valid);
+
+    test('空库、跨午夜、按升序合计净时长，时间窗左闭右开', () async {
+      expect(await db.hourlyDistribution(), isEmpty);
+      expect(await db.dailyActivity(), isEmpty);
+      await play(end, 999);
+      await play(start - 1, 999);
+      await play(end - 1, 100);
+      await play(start, 200);
+      await play(DateTime(2024, 3, 1).millisecondsSinceEpoch, 300);
+      await play(start + 1, 400, valid: false);
+
+      expect(await db.hourlyDistribution(startMs: start, endMs: end), [
+        (hour: 0, count: 2, playedMs: 400),
+        (hour: 23, count: 1, playedMs: 200),
+      ]);
+      expect(await db.dailyActivity(startMs: start, endMs: end), [
+        (day: '2024-02-29', count: 1, playedMs: 200),
+        (day: '2024-03-01', count: 2, playedMs: 400),
+      ]);
+      final hours = await db.hourlyDistribution(
+        startMs: start, endMs: end, validOnly: false,
+      );
+      final days = await db.dailyActivity(
+        startMs: start, endMs: end, validOnly: false,
+      );
+      expect(hours.last, (hour: 23, count: 2, playedMs: 600));
+      expect(days.first, (day: '2024-02-29', count: 2, playedMs: 600));
+    });
+
+    test('跨日相同小时合并，不混入其他账号', () async {
+      await play(start, 200);
+      await play(DateTime(2024, 3, 1, 23).millisecondsSinceEpoch, 300);
+      expect(await db.hourlyDistribution(), [
+        (hour: 23, count: 2, playedMs: 500),
+      ]);
+      expect(await db.dailyActivity(), hasLength(2));
+      await KugouApiClient().setLoginCookies('t', 'another');
+      expect(await db.hourlyDistribution(), isEmpty);
+      expect(await db.dailyActivity(), isEmpty);
+    });
+  });
+
   group('isValidPlay 口径（Last.fm：过半或 4 分钟兜底）', () {
     test('已知时长：过半有效、不足半无效', () {
       expect(ListenStatsDb.isValidPlay(100000, 200000), isTrue,

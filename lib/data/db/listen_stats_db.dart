@@ -351,6 +351,56 @@ class ListenStatsDb {
     );
   }
 
+  /// 按本地小时升序返回有播放的时段，空时段由 Provider 补齐。
+  Future<List<({int hour, int count, int playedMs})>> hourlyDistribution({
+    int? startMs,
+    int? endMs,
+    bool validOnly = true,
+  }) async {
+    final db = await _open();
+    final (cond, args) =
+        _rangeCond(startMs: startMs, endMs: endMs, validOnly: validOnly);
+    final rows = await db.rawQuery(
+      "SELECT CAST(strftime('%H', played_at / 1000, 'unixepoch', 'localtime') "
+      'AS INTEGER) AS hour, COUNT(*) AS cnt, SUM(played_ms) AS total_ms '
+      'FROM play_records WHERE $cond GROUP BY hour ORDER BY hour ASC',
+      args,
+    );
+    return [
+      for (final r in rows)
+        (
+          hour: r['hour'] as int,
+          count: r['cnt'] as int,
+          playedMs: r['total_ms'] as int,
+        ),
+    ];
+  }
+
+  /// 按本地自然日聚合，日期为 YYYY-MM-DD，升序。
+  Future<List<({String day, int count, int playedMs})>> dailyActivity({
+    int? startMs,
+    int? endMs,
+    bool validOnly = true,
+  }) async {
+    final db = await _open();
+    final (cond, args) =
+        _rangeCond(startMs: startMs, endMs: endMs, validOnly: validOnly);
+    final rows = await db.rawQuery(
+      "SELECT strftime('%Y-%m-%d', played_at / 1000, 'unixepoch', 'localtime') AS day, "
+      'COUNT(*) AS cnt, SUM(played_ms) AS total_ms '
+      'FROM play_records WHERE $cond GROUP BY day ORDER BY day ASC',
+      args,
+    );
+    return [
+      for (final r in rows)
+        (
+          day: r['day'] as String,
+          count: r['cnt'] as int,
+          playedMs: r['total_ms'] as int,
+        ),
+    ];
+  }
+
   /// 按月聚合（month 为 yyyyMM 整数，升序）。日期取本地时区
   /// （sqlite `strftime(..., 'localtime')`），与用户直觉的"自然月"一致。
   Future<List<({int month, int count, int playedMs})>> monthlyTrends({
