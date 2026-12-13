@@ -15,6 +15,7 @@ import 'core/remote/tv_focus_debug.dart';
 import 'core/layout/responsive_layout.dart';
 import 'core/utils/app_haptics.dart';
 import 'core/services/accompany/accompany_source.dart';
+import 'core/services/audio_micro_cache_service.dart';
 import 'core/services/car_with_service.dart';
 import 'core/services/desktop_lyric_service.dart';
 import 'core/services/diagnostic_logger.dart';
@@ -161,7 +162,17 @@ Future<(bool, bool, bool, ThemeMode?)> runBootstrap() async {
   // P0: 无依赖的初始化并行执行，替代串行 await，缩短 runApp 前的阻塞时间。
   // 同时预取 SharedPreferences（onboarding / 用户协议检查复用）。
   final prefsFuture = SharedPreferences.getInstance();
+  Future<void> initAudioMicroCache() async {
+    try {
+      await AudioMicroCacheService.instance.init();
+      AudioMicroCacheService.instance.attachToPlayerProvider();
+    } catch (error) {
+      debugPrint('[AudioMicroCache] 初始化失败: $error');
+    }
+  }
+
   await Future.wait([
+    initAudioMicroCache(),
     // 加载歌词字号/行间距偏好（从 SharedPreferences）
     LyricPreferences.instance.load(),
     // 加载 MD3 风格播放页的独立歌词偏好（与 Apple Music 风格完全分离）

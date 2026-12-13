@@ -14,6 +14,8 @@ import '../data/repositories/settings_repository.dart';
 
 enum PlayerPageStyle { md3, appleMusic, vinylStudio }
 
+enum DiscoverTopCardMode { studioOnly, personalFmOnly, both, none }
+
 class ThemeProvider extends ChangeNotifier {
   /// 主题模式的持久化键。公开只读：启动链路需在 runApp 前同步播种初值，
   /// 见 runBootstrap 对 [initialThemeMode] 的读取。
@@ -22,6 +24,7 @@ class ThemeProvider extends ChangeNotifier {
   static const String _dynamicKey = 'use_dynamic_color';
   static const String _coverDynamicKey = 'use_cover_dynamic_color';
   static const String _taoToneStudioKey = 'settings_taotone_studio_enabled';
+  static const String _discoverTopCardModeKey = 'settings_discover_top_card_mode';
   static const String _playerPageStyleKey = 'player_page_style';
   static const String _amStylePlayerKey = 'use_am_style_player';
   static const String _manualSeedKey = 'manual_seed_color';
@@ -92,6 +95,7 @@ class ThemeProvider extends ChangeNotifier {
   bool _useCoverSeedColor = false;
   Color? _coverSeedColor;
   bool _taoToneStudioEnabled = true;
+  DiscoverTopCardMode _discoverTopCardMode = DiscoverTopCardMode.studioOnly;
   PlayerPageStyle _playerPageStyle = PlayerPageStyle.appleMusic;
   int _styleRevision = 0;
   late final Future<void> amStylePlayerReady;
@@ -145,6 +149,7 @@ class ThemeProvider extends ChangeNotifier {
   bool get useCoverSeedColor => _useCoverSeedColor;
   Color? get coverSeedColor => _coverSeedColor;
   bool get taoToneStudioEnabled => _taoToneStudioEnabled;
+  DiscoverTopCardMode get discoverTopCardMode => _discoverTopCardMode;
   PlayerPageStyle get playerPageStyle => _playerPageStyle;
   bool get useAmStylePlayer => _playerPageStyle == PlayerPageStyle.appleMusic;
   Color? get manualSeedColor => _manualSeedColor;
@@ -454,9 +459,23 @@ class ThemeProvider extends ChangeNotifier {
   Future<void> _loadTaoToneStudio() async {
     final prefs = await SharedPreferences.getInstance();
     final enabled = prefs.getBool(_taoToneStudioKey) ?? true;
-    if (_taoToneStudioEnabled == enabled) return;
+    final stored = prefs.get(_discoverTopCardModeKey);
+    final mode = DiscoverTopCardMode.values.firstWhere(
+      (mode) => mode.name == stored,
+      orElse: () => DiscoverTopCardMode.studioOnly,
+    );
+    if (_taoToneStudioEnabled == enabled && _discoverTopCardMode == mode) return;
     _taoToneStudioEnabled = enabled;
+    _discoverTopCardMode = mode;
     notifyListeners();
+  }
+
+  Future<void> setDiscoverTopCardMode(DiscoverTopCardMode mode) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (_discoverTopCardMode == mode) return;
+    _discoverTopCardMode = mode;
+    notifyListeners();
+    await prefs.setString(_discoverTopCardModeKey, mode.name);
   }
 
   Future<void> setTaoToneStudioEnabled(bool value) async {

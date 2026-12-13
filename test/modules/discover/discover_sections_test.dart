@@ -4,11 +4,56 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:m3e_core/m3e_core.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:md3music/data/repositories/settings_repository.dart';
-import 'package:md3music/modules/discover/discover_sections.dart';
 import 'package:md3music/data/models/album.dart';
+import 'package:md3music/data/models/song.dart';
+import 'package:md3music/data/repositories/settings_repository.dart';
+import 'package:md3music/modules/discover/discover_page.dart';
+import 'package:md3music/modules/discover/discover_sections.dart';
+import 'package:md3music/modules/personal_fm/personal_fm_section.dart';
+import 'package:md3music/providers/kugou_provider.dart';
+import 'package:md3music/providers/player_provider.dart';
+import 'package:md3music/providers/tab_config_provider.dart';
+import 'package:md3music/providers/theme_provider.dart';
+import 'package:md3music/services/kugou_api/kugou_models.dart';
 import 'package:md3music/widgets/compact_album_grid.dart';
+import 'package:md3music/widgets/taotone_now_hero_card.dart';
+import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class _CachedDiscover extends KugouProvider {
+  _CachedDiscover() : super(registerDeviceOnStart: false);
+
+  @override
+  bool get hasLoadedDiscoverData => true;
+
+  @override
+  bool get isLoggedIn => false;
+
+  @override
+  List<KugouSongDetail> get personalFmSongs => const [
+    KugouSongDetail(hash: 'cached', songName: '缓存歌曲'),
+  ];
+
+  @override
+  Future<void> getTopAlbum({int page = 1, bool forceRefresh = false}) async {}
+}
+
+class _IdlePlayer extends ChangeNotifier implements PlayerProvider {
+  @override
+  Song? get currentSong => null;
+
+  @override
+  bool get isPlaying => false;
+
+  @override
+  List<Song> get playlist => const [];
+
+  @override
+  Future<void> Function()? onPlaylistEnd;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 Widget _layout(DiscoverSectionConfig config, VoidCallback onEdit, {Widget? status}) =>
     MaterialApp(home: Scaffold(body: CustomScrollView(slivers: [
@@ -27,6 +72,129 @@ Finder _cell(DiscoverSection section) => find.byKey(ValueKey('cell-${section.nam
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  test('顶部卡片默认只显示黑胶，四种选择独立保存，未知值回退', () async {
+    Future<ThemeProvider> restore() async {
+      final theme = ThemeProvider();
+      addTearDown(theme.dispose);
+      await theme.windowsSettingsReady;
+      await Future<void>.delayed(Duration.zero);
+      return theme;
+    }
+
+    const key = 'settings_discover_top_card_mode';
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('settings_taotone_studio_enabled', false);
+    var theme = await restore();
+    expect(theme.discoverTopCardMode, DiscoverTopCardMode.studioOnly);
+    for (final mode in [
+      DiscoverTopCardMode.personalFmOnly,
+      DiscoverTopCardMode.both,
+      DiscoverTopCardMode.none,
+      DiscoverTopCardMode.studioOnly,
+    ]) {
+      await theme.setDiscoverTopCardMode(mode);
+      expect(prefs.getString(key), mode.name);
+      theme = await restore();
+      expect(theme.discoverTopCardMode, mode);
+      expect(theme.taoToneStudioEnabled, isFalse);
+    }
+    await prefs.setString(key, 'unknown');
+    expect((await restore()).discoverTopCardMode, DiscoverTopCardMode.studioOnly);
+  });
+
+  test('仅私人 FM 临时置顶并恢复隐藏模块，全部沿用原排序与显隐', () {
+    const fm = DiscoverSection.personalFm;
+    final reordered = const DiscoverSectionConfig().reorder(0, 3);
+    final hidden = reordered.toggle(fm).toggle(DiscoverSection.newAlbums);
+    expect(reordered.forTopCardMode(DiscoverTopCardMode.both).visible[2], fm);
+    expect(hidden.forTopCardMode(DiscoverTopCardMode.personalFmOnly).visible,
+        [fm, ...hidden.visible]);
+    expect(hidden.forTopCardMode(DiscoverTopCardMode.both).visible, hidden.visible);
+    expect(hidden.hidden, {fm, DiscoverSection.newAlbums});
+    for (final mode in [DiscoverTopCardMode.studioOnly, DiscoverTopCardMode.none]) {
+      expect(reordered.forTopCardMode(mode).visible, reordered.visible.where((s) => s != fm));
+    }
+  });
+
+  testWidgets('管理面板与顶栏共用顶部卡片选择，不改写模块配置', (tester) async {
+    final theme = ThemeProvider();
+    addTearDown(theme.dispose);
+    await tester.pumpWidget(ChangeNotifierProvider.value(
+      value: theme,
+      child: MaterialApp(
+        home: Scaffold(
+          appBar: AppBar(actions: const [DiscoverTopCardPicker(compact: true)]),
+          body: DiscoverSectionManager(
+            config: const DiscoverSectionConfig(),
+            onChanged: (_) => fail('切换顶部卡片不应改写模块'),
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final pickers = find.byType(DiscoverTopCardPicker);
+    expect(pickers, findsNWidgets(2));
+    for (final (entry, mode) in [
+      (pickers.last, DiscoverTopCardMode.none),
+      (pickers.first, DiscoverTopCardMode.both),
+    ]) {
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(mode.label));
+      await tester.pumpAndSettle();
+      expect(theme.discoverTopCardMode, mode);
+      expect(find.text(mode.label), findsNWidgets(2));
+    }
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('发现页四种模式即时切换，关闭柔光黑胶后仍能单独显示 FM', (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      'discover_last_date',
+      DateTime.now().toIso8601String().split('T').first,
+    );
+    final theme = ThemeProvider();
+    addTearDown(theme.dispose);
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        ChangeNotifierProvider.value(value: theme),
+        ChangeNotifierProvider(create: (_) => TabConfigProvider()),
+        ChangeNotifierProvider<KugouProvider>(create: (_) => _CachedDiscover()),
+        ChangeNotifierProvider<PlayerProvider>(create: (_) => _IdlePlayer()),
+      ],
+      child: const MaterialApp(home: DiscoverPage()),
+    ));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    final studio = find.byType(TaoToneNowHeroCard);
+    final fm = find.byType(PersonalFmSection);
+    expect(studio, findsOneWidget);
+    expect(fm, findsNothing);
+    for (final (mode, hasStudio, hasFm) in [
+      (DiscoverTopCardMode.personalFmOnly, false, true),
+      (DiscoverTopCardMode.both, true, true),
+      (DiscoverTopCardMode.none, false, false),
+      (DiscoverTopCardMode.studioOnly, true, false),
+    ]) {
+      await theme.setDiscoverTopCardMode(mode);
+      await tester.pump();
+      expect(studio, hasStudio ? findsOneWidget : findsNothing);
+      expect(fm, hasFm ? findsOneWidget : findsNothing);
+      expect(find.byType(DiscoverTopCardPicker), findsOneWidget);
+    }
+    await theme.setTaoToneStudioEnabled(false);
+    await theme.setDiscoverTopCardMode(DiscoverTopCardMode.both);
+    await tester.pump();
+    expect(studio, findsNothing);
+    expect(fm, findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   test('默认五个区块全显示，顺序为 FM/每日/新歌/新碟/刷歌；与 Tab 配置隔离', () async {
     final config = await DiscoverSectionConfig.load();
@@ -94,7 +262,9 @@ void main() {
     await const DiscoverSectionConfig(hidden: {DiscoverSection.daily}).save();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('kugou_current_userid', 'fixture-user');
+    await prefs.setString('settings_discover_top_card_mode', 'both');
     await SettingsRepository().resetAllSettingsToDefaults();
+    expect(prefs.containsKey('settings_discover_top_card_mode'), isFalse);
     expect(prefs.containsKey(DiscoverSectionConfig.preferenceKey), isFalse);
     expect(prefs.getString('kugou_current_userid'), 'fixture-user');
     expect((await DiscoverSectionConfig.load()).visible, DiscoverSection.values);

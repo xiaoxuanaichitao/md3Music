@@ -77,8 +77,13 @@ class CommentSortFilterBar extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
       child: Row(
         children: [
-          _buildSortGroup(context),
-          const Spacer(),
+          Expanded(
+            child: FittedBox(
+              alignment: Alignment.centerLeft,
+              fit: BoxFit.scaleDown,
+              child: _buildSortGroup(context),
+            ),
+          ),
           SizedBox(width: 100, child: _buildScopeDropdown()),
           const SizedBox(width: 8),
           if (showComposeButton) _buildComposeButton(),

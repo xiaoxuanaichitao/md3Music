@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -9,6 +10,7 @@ import '../../core/services/audio_service.dart';
 import '../../core/services/song_download_service.dart';
 import '../../core/services/stem_separation_service.dart';
 import '../../core/services/windows_window_controls.dart';
+import '../../core/utils/app_haptics.dart';
 import '../../core/utils/lyric_timeline.dart';
 import '../../core/widgets/windows_caption_buttons.dart';
 import '../../data/models/song.dart';
@@ -17,6 +19,7 @@ import '../../providers/favorites_provider.dart';
 import '../../providers/local_favorites_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../providers/theme_provider.dart';
+import '../../services/kugou_api/comment_reply_target.dart';
 import '../../widgets/add_to_playlist_dialog.dart';
 import '../../widgets/apple_lyrics/apple_lyrics_view.dart';
 import '../../widgets/apple_lyrics/layout/lyric_preferences.dart';
@@ -32,6 +35,7 @@ import '../../widgets/player_artwork_image.dart';
 import '../../widgets/player_playlist_view.dart';
 import '../../widgets/player_seek_bar.dart';
 import 'audio_quality_dialog.dart';
+import 'comment_compose_sheet.dart';
 import 'comments_view.dart';
 import 'full_player_route.dart';
 import 'lyric_flight_batcher.dart';
@@ -41,9 +45,17 @@ import 'player_lyrics_loader.dart';
 import 'player_page_role.dart';
 import 'sleep_timer_sheet.dart';
 import 'speed_picker_sheet.dart';
+import 'widgets/song_danmaku_host.dart';
 import 'widgets/vinyl_turntable.dart';
 
 const _peach = Color(0xffffb59c);
+final _studioTheme = ThemeData(
+  colorScheme: ColorScheme.fromSeed(
+    seedColor: _peach,
+    brightness: Brightness.dark,
+    surface: const Color(0xff1c1820),
+  ),
+);
 
 class VinylStudioFullPlayer extends StatefulWidget {
   const VinylStudioFullPlayer({super.key, this.dockMode = false});
@@ -57,7 +69,8 @@ class VinylStudioFullPlayer extends StatefulWidget {
 class _VinylStudioFullPlayerState extends State<VinylStudioFullPlayer> {
   final _backgroundKey = GlobalKey();
   late final _batcher = LyricFlightBatcher(isHostMounted: () => mounted);
-  late bool _showLyrics = !widget.dockMode && playerTabIndex.value == 2;
+  late int _page = widget.dockMode ? 0 : (playerTabIndex.value - 1).clamp(0, 2);
+  final _pager = GlobalKey<_VinylPagerState>();
   bool _selecting = false;
   bool _resumeAfterSeek = false;
   late bool _doubleTapToJump;
@@ -86,8 +99,20 @@ class _VinylStudioFullPlayerState extends State<VinylStudioFullPlayer> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _doubleTapToJump = Provider.of<ThemeProvider>(context).lyricDoubleTapToJump;
+    _doubleTapToJump =
+        Provider.of<ThemeProvider?>(context)?.lyricDoubleTapToJump ?? false;
     final role = PlayerPageRole.of(context);
+    final player = Provider.of<PlayerProvider>(context);
+    final song = player.currentSong;
+    if (_page == 2 && song != null && !player.showsCommentsFor(song)) {
+      _page = 1;
+      _selecting = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _page != 1) return;
+        _pager.currentState?.goTo(1, animate: false);
+        _publishPage();
+      });
+    }
     // 圆形唱片没有可与迷你栏交接的方形封面。只绘制面板变形。
     if (!widget.dockMode &&
         (role == PlayerPageRole.dragOverlay ||
@@ -98,7 +123,6 @@ class _VinylStudioFullPlayerState extends State<VinylStudioFullPlayer> {
         ..coverSuppressOwner = this;
     }
     if (role != PlayerPageRole.route) return;
-    final song = Provider.of<PlayerProvider>(context).currentSong;
     if (song?.artworkUri != _artwork) {
       _artwork = song?.artworkUri;
       if (_artwork?.isNotEmpty == true) {
@@ -198,17 +222,36 @@ class _VinylStudioFullPlayerState extends State<VinylStudioFullPlayer> {
     super.dispose();
   }
 
-  void _openLyrics() => _setLyrics(true);
+  void _openLyrics() => _goTo(1);
 
-  void _setLyrics(bool value) {
-    if (_showLyrics == value) return;
+  void _goTo(int index) {
+    if (index == 2) {
+      final player = context.read<PlayerProvider>();
+      final song = player.currentSong;
+      if (song == null || !player.showsCommentsFor(song)) return;
+    }
+    final pager = _pager.currentState;
+    if (pager == null) {
+      _onPageChanged(index);
+    } else {
+      pager.goTo(index, animate: !MediaQuery.disableAnimationsOf(context));
+    }
+  }
+
+  void _publishPage() {
+    // 车机面板和跟手预览不覆盖全屏路由的页签。
+    if (!widget.dockMode && PlayerPageRole.of(context) == PlayerPageRole.route) {
+      playerTabIndex.value = _page + 1;
+    }
+  }
+
+  void _onPageChanged(int index) {
+    if (index == _page) return;
     setState(() {
-      _showLyrics = value;
+      _page = index;
       _selecting = false;
     });
-    if (!widget.dockMode && ModalRoute.of(context) is DraggablePlayerRoute) {
-      playerTabIndex.value = value ? 2 : 1;
-    }
+    _publishPage();
   }
 
   void _collapse() {
@@ -346,7 +389,7 @@ class _VinylStudioFullPlayerState extends State<VinylStudioFullPlayer> {
                                       flex: 55,
                                       child: Padding(
                                         padding: const EdgeInsets.fromLTRB(8, 0, 32, 20),
-                                        child: _lyrics(player, song),
+                                        child: _rightPane(player, song),
                                       ),
                                     ),
                                 ],
@@ -389,7 +432,15 @@ class _VinylStudioFullPlayerState extends State<VinylStudioFullPlayer> {
     return PlayerSystemUiScope(
       dragRoute: route is DraggablePlayerRoute ? route : null,
       forceMainStyle: widget.dockMode || !active,
-      child: page,
+      child: Theme(
+        data: _studioTheme.copyWith(
+          textTheme: Theme.of(context).textTheme.apply(
+            bodyColor: Colors.white,
+            displayColor: Colors.white,
+          ),
+        ),
+        child: page,
+      ),
     );
   }
 
@@ -412,20 +463,36 @@ class _VinylStudioFullPlayerState extends State<VinylStudioFullPlayer> {
               ),
             ),
           ),
-          Expanded(flex: 55, child: _lyrics(player, song)),
+          Expanded(
+            flex: 55,
+            child: _page == 2 && bounds.maxHeight < 280
+                ? SingleChildScrollView(
+                    child: SizedBox(height: 280, child: _rightPane(player, song)),
+                  )
+                : _rightPane(player, song),
+          ),
         ],
       );
     }
     final sideBySide = bounds.maxWidth >= 460;
-    final info = _showLyrics
-        ? SizedBox(height: 130, child: _lyrics(player, song))
-        : Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _title(player, song, mini: true, compact: true),
-              if (sideBySide) _preview(player, true),
-            ],
-          );
+    final info = SizedBox(
+      height: switch (_page) {
+        0 => sideBySide ? 90.0 : 48.0,
+        1 => 130.0,
+        _ => 260.0,
+      },
+      child: _pages(
+        player,
+        song,
+        Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _title(player, song, mini: true, compact: true),
+            if (sideBySide) _preview(player, true),
+          ],
+        ),
+      ),
+    );
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12),
       child: SingleChildScrollView(
@@ -451,6 +518,7 @@ class _VinylStudioFullPlayerState extends State<VinylStudioFullPlayer> {
   }
 
   Widget _topBar(PlayerProvider player, bool wide, double width) {
+    final song = player.currentSong;
     final windows = isWindowsDesktop && !widget.dockMode;
     final captions = windows && width >= 400;
     return GestureDetector(
@@ -470,36 +538,27 @@ class _VinylStudioFullPlayerState extends State<VinylStudioFullPlayer> {
               child: Center(
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
-                  child: TextButton(
-                    onPressed: player.currentSong?.isOnline != true
-                        ? null
-                        : () => showAudioQualityDialog(
-                              context: context,
-                              qualities: kPlayerAudioQualities,
-                              selected: player.audioQuality,
-                              onSelected: player.setAudioQuality,
-                            ),
-                    child: Text(
-                      'TAOTONE VINYL   ·   ${player.currentQualityLabel}',
-                      style: const TextStyle(
-                        fontSize: 11,
-                        letterSpacing: 1.6,
-                        fontWeight: FontWeight.w600,
-                        color: Colors.white70,
-                      ),
-                    ),
-                  ),
+                  child: !wide && song != null
+                      ? _pageDots(player.showsCommentsFor(song))
+                      : Text(
+                          'TAOTONE VINYL   ·   ${player.currentQualityLabel}',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            letterSpacing: 1.6,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.white70,
+                          ),
+                        ),
                 ),
               ),
             ),
-            if (!wide)
-              _icon(
-                _showLyrics ? '切换到黑胶' : '展开歌词',
-                _showLyrics ? Icons.album : Icons.lyrics_outlined,
-                () => _setLyrics(!_showLyrics),
-              )
-            else
-              const SizedBox(width: 44),
+            Builder(
+              builder: (context) => _icon(
+                '更多操作',
+                Icons.more_horiz,
+                song == null ? null : () => _openMoreActions(context),
+              ),
+            ),
             if (captions) ...[
               const WindowsFullscreenCaptionButton(height: 48, foreground: Colors.white),
               const WindowsCaptionButtonRow(
@@ -514,44 +573,147 @@ class _VinylStudioFullPlayerState extends State<VinylStudioFullPlayer> {
     );
   }
 
+  Widget _pageDots(bool hasComments) {
+    const labels = ['切换到黑胶', '展开歌词', '歌曲评论'];
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (var i = 0; i < (hasComments ? 3 : 2); i++)
+          Semantics(
+            selected: i == _page,
+            child: IconButton(
+              tooltip: labels[i],
+              onPressed: () => _goTo(i),
+              icon: Center(
+                widthFactor: 1,
+                heightFactor: 1,
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
+                  width: i == _page ? 18 : 6,
+                  height: 6,
+                  decoration: ShapeDecoration(
+                    color: i == _page ? _peach : Colors.white38,
+                    shape: const StadiumBorder(),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
   Widget _deck(PlayerProvider player, Song song, bool wide, bool compact) {
-    final lyricsMode = !wide && _showLyrics;
-    final reduced = MediaQuery.disableAnimationsOf(context);
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 600),
         child: LayoutBuilder(
           builder: (context, box) {
             final inset = math.min(36.0, box.maxWidth * 0.07);
-            return Padding(
-              padding: EdgeInsets.fromLTRB(inset, 0, inset, compact ? 2 : 14),
-              child: Column(
-                children: [
-                  Expanded(
-                    child: AnimatedSwitcher(
-                      duration: reduced
-                          ? Duration.zero
-                          : const Duration(milliseconds: 320),
-                      switchInCurve: Curves.easeOutCubic,
-                      switchOutCurve: Curves.easeInCubic,
-                      child: lyricsMode
-                          ? Column(
-                              key: const ValueKey('lyrics'),
-                              children: [
-                                _title(player, song, mini: true, compact: compact),
-                                Expanded(child: _lyrics(player, song)),
-                              ],
-                            )
-                          : _recordView(player, song, compact, wide),
-                    ),
-                  ),
-                  _controls(player, song, compact),
-                ],
-              ),
+            final record = Padding(
+              padding: EdgeInsets.symmetric(horizontal: inset),
+              child: _recordView(player, song, compact, wide),
+            );
+            return Column(
+              children: [
+                Expanded(child: wide ? record : _pages(player, song, record)),
+                Padding(
+                  padding: EdgeInsets.fromLTRB(inset, 0, inset, compact ? 2 : 14),
+                  child: _controls(player, song, compact),
+                ),
+              ],
             );
           },
         ),
       ),
+    );
+  }
+
+  Widget _pages(PlayerProvider player, Song song, Widget record) {
+    return _VinylPager(
+      key: _pager,
+      initialPage: _page,
+      onChanged: _onPageChanged,
+      children: [
+        record,
+        _lyrics(player, song),
+        if (player.showsCommentsFor(song)) _commentsPage,
+      ],
+    );
+  }
+
+  Widget _rightPane(PlayerProvider player, Song song) {
+    if (!player.showsCommentsFor(song)) return _lyrics(player, song);
+    final showComments = _page == 2;
+    Widget segment(int index, String label, bool selected) {
+      return Semantics(
+        selected: selected,
+        child: TextButton(
+          onPressed: () => _goTo(index),
+          style: TextButton.styleFrom(
+            foregroundColor: selected ? _peach : Colors.white70,
+            backgroundColor: selected ? Colors.white12 : null,
+            minimumSize: const Size(80, 36),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          child: Text(label),
+        ),
+      );
+    }
+
+    return Column(
+      children: [
+        Material(
+          color: Colors.black26,
+          shape: const StadiumBorder(),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              segment(1, '歌词', !showComments),
+              segment(2, '评论', showComments),
+            ],
+          ),
+        ),
+        Expanded(child: showComments ? _commentsPage : _lyrics(player, song)),
+      ],
+    );
+  }
+
+  // 隔离播放进度通知，同时接收同一首歌后补的专辑和封面信息。
+  late final _commentsPage = Selector<PlayerProvider, Song?>(
+    selector: (_, player) => player.currentSong,
+    shouldRebuild: (previous, next) => !identical(previous, next),
+    builder: (context, song, _) {
+      if (song == null) return const SizedBox.shrink();
+      return CommentsView(
+        key: ValueKey((song.id, song.albumAudioId)),
+        songHash: song.id,
+        song: song,
+        albumAudioId: song.albumAudioId,
+        artworkUri: song.artworkUri,
+        isAmStyle: true,
+        showComposer: false,
+        floatingComposeButton: true,
+        onReplyComment: (target) => _openCommentCompose(context, song, target),
+      );
+    },
+  );
+
+  void _openCommentCompose(
+    BuildContext context,
+    Song song,
+    CommentReplyTarget? target,
+  ) {
+    AppHaptics.lightImpact(HapticCategory.navigation);
+    final player = context.read<PlayerProvider>();
+    showCommentComposeSheet(
+      context,
+      song: song,
+      target: target,
+      onDanmakuSent: target == null && songDanmakuUsable(song)
+          ? (text) =>
+              SongDanmakuHost.deliverText(text, song.id, player.position)
+          : null,
     );
   }
 
@@ -630,7 +792,7 @@ class _VinylStudioFullPlayerState extends State<VinylStudioFullPlayer> {
         children: [
           Expanded(
             child: GestureDetector(
-              onTap: mini ? () => _setLyrics(!_showLyrics) : null,
+              onTap: mini ? _openLyrics : null,
               behavior: HitTestBehavior.opaque,
               child: Row(
                 children: [
@@ -910,43 +1072,10 @@ class _VinylStudioFullPlayerState extends State<VinylStudioFullPlayer> {
             ),
           ),
           _icon('下一首', Icons.skip_next_rounded, player.next, size: 36),
-          _icon(
-            '添加到歌单',
-            Icons.playlist_add,
-            song.isOnline ? () => showAddToPlaylistDialog(context, song) : null,
+          Builder(
+            builder: (context) =>
+                _icon('播放列表', Icons.queue_music, () => _openQueue(context)),
           ),
-        ]),
-        if (!compact) const SizedBox(height: 12),
-        _buttonRow([
-          if (song.isOnline || !player.closeLocalMusicComments)
-            _icon(
-              '评论',
-              Icons.comment_outlined,
-              () => showSongCommentsSheet(context, song),
-            ),
-          _icon(
-            '下载歌曲',
-            Icons.download_outlined,
-            () => SongDownloadService.showDownloadQualityDialog(context, song),
-          ),
-          _icon(
-            '定时关闭',
-            Icons.timer_outlined,
-            () => showSleepTimerSheet(context: context, player: player),
-            color: player.isSleepTimerActive ? _peach : Colors.white,
-          ),
-          _icon(
-            '播放速度 ${formatPlaybackSpeed(player.speed)}',
-            Icons.speed,
-            () => showSpeedPickerDialog(
-              context: context,
-              currentSpeed: player.speed,
-              onSelected: player.setSpeed,
-            ),
-            color: player.speed == 1 ? Colors.white : _peach,
-          ),
-          _icon('播放与输出', Icons.cast, () => showPlaybackCenterSheet(context)),
-          _icon('播放列表', Icons.queue_music, _openQueue),
         ]),
       ],
     );
@@ -965,17 +1094,184 @@ class _VinylStudioFullPlayerState extends State<VinylStudioFullPlayer> {
     ),
   );
 
-  void _openQueue() {
-    showGlassModalSheet<void>(
+  Future<T?> _studioSheet<T>(BuildContext context, WidgetBuilder builder) {
+    final theme = Theme.of(context);
+    return showGlassModalSheet<T>(
       context: context,
       isScrollControlled: true,
-      showDragHandle: true,
-      builder: (_) => const FractionallySizedBox(
+      showDragHandle: false,
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      builder: (_) => Theme(
+        data: theme,
+        child: ClipRRect(
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+            child: Material(
+              color: const Color(0xee1c1820),
+              child: SafeArea(
+                top: false,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 36,
+                      height: 4,
+                      margin: const EdgeInsets.symmetric(vertical: 12),
+                      decoration: const ShapeDecoration(
+                        color: Colors.white30,
+                        shape: StadiumBorder(),
+                      ),
+                    ),
+                    Flexible(child: Builder(builder: builder)),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openMoreActions(BuildContext context) async {
+    final action = await _studioSheet<VoidCallback>(context, (sheetContext) {
+      final player = sheetContext.watch<PlayerProvider>();
+      final song = player.currentSong;
+      if (song == null) return const SizedBox.shrink();
+      Widget item(
+        IconData icon,
+        String label,
+        VoidCallback onTap, {
+        String? detail,
+        bool active = false,
+      }) {
+        return ListTile(
+          leading: Icon(icon, color: active ? _peach : Colors.white70),
+          title: Text(label, style: TextStyle(color: active ? _peach : Colors.white)),
+          trailing: detail == null
+              ? null
+              : Text(detail, style: const TextStyle(color: _peach)),
+          onTap: () => Navigator.of(sheetContext).pop(onTap),
+        );
+      }
+
+      return SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            item(
+              Icons.download_outlined,
+              '下载歌曲',
+              () => SongDownloadService.showDownloadQualityDialog(context, song),
+            ),
+            if (song.isOnline)
+              item(
+                Icons.playlist_add,
+                '添加到歌单',
+                () => showAddToPlaylistDialog(context, song),
+              ),
+            item(
+              Icons.timer_outlined,
+              '定时关闭',
+              () => showSleepTimerSheet(context: context, player: player),
+              active: player.isSleepTimerActive,
+              detail: player.isSleepTimerActive ? '已开启' : null,
+            ),
+            item(
+              Icons.speed,
+              '播放速度',
+              () => showSpeedPickerDialog(
+                context: context,
+                currentSpeed: player.speed,
+                onSelected: player.setSpeed,
+              ),
+              detail: '${formatPlaybackSpeed(player.speed)}x',
+              active: player.speed != 1,
+            ),
+            item(Icons.cast, '播放与输出', () => showPlaybackCenterSheet(context)),
+            if (song.isOnline)
+              item(
+                Icons.equalizer,
+                '音质切换',
+                () => showAudioQualityDialog(
+                  context: context,
+                  qualities: kPlayerAudioQualities,
+                  selected: player.audioQuality,
+                  onSelected: player.setAudioQuality,
+                ),
+                detail: player.currentQualityLabel,
+              ),
+            if (player.showsCommentsFor(song))
+              item(Icons.comment_outlined, '歌曲评论', () => _goTo(2)),
+          ],
+        ),
+      );
+    });
+    if (context.mounted) action?.call();
+  }
+
+  void _openQueue(BuildContext context) {
+    _studioSheet<void>(
+      context,
+      (_) => const FractionallySizedBox(
         heightFactor: 0.78,
         child: _VinylQueue(),
       ),
     );
   }
+}
+
+/// 宽屏不挂载分页器。回到窄屏时从当前页重建，避免恢复切换前的旧偏移。
+class _VinylPager extends StatefulWidget {
+  const _VinylPager({
+    super.key,
+    required this.initialPage,
+    required this.children,
+    required this.onChanged,
+  });
+
+  final int initialPage;
+  final List<Widget> children;
+  final ValueChanged<int> onChanged;
+
+  @override
+  State<_VinylPager> createState() => _VinylPagerState();
+}
+
+class _VinylPagerState extends State<_VinylPager> {
+  late final _controller = PageController(
+    initialPage: widget.initialPage,
+    keepPage: false,
+  );
+
+  void goTo(int index, {required bool animate}) {
+    if (!_controller.hasClients || index >= widget.children.length) return;
+    if (animate) {
+      _controller.animateToPage(
+        index,
+        duration: const Duration(milliseconds: 280),
+        curve: Curves.easeOutCubic,
+      );
+    } else {
+      _controller.jumpToPage(index);
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => PageView(
+    controller: _controller,
+    onPageChanged: widget.onChanged,
+    children: widget.children,
+  );
 }
 
 /// 滚动控制器与托盘同寿命，避免关页动画尚未结束时被播放器释放。
@@ -1008,7 +1304,7 @@ class _VinylQueueState extends State<_VinylQueue> {
       child: PlayerPlaylistView(
         key: _key,
         scrollAnchor: _anchor,
-        useAmColors: false,
+        useAmColors: true,
       ),
     );
   }

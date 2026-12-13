@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:m3e_core/m3e_core.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/build_flags.dart';
@@ -10,9 +11,95 @@ import '../../core/remote/tv_card_focus.dart';
 import '../../core/remote/tv_reorder.dart';
 import '../../core/theme/app_dimens.dart';
 import '../../core/utils/app_toast.dart';
+import '../../providers/theme_provider.dart';
 import '../../widgets/glass/glass_controls.dart';
 
 enum DiscoverSection { personalFm, daily, newSongs, newAlbums, homeDiscover }
+
+extension DiscoverTopCardInfo on DiscoverTopCardMode {
+  String get label => switch (this) {
+    DiscoverTopCardMode.studioOnly => '黑胶主卡',
+    DiscoverTopCardMode.personalFmOnly => '私人 FM',
+    DiscoverTopCardMode.both => '全部',
+    DiscoverTopCardMode.none => '隐藏',
+  };
+
+  bool get includesStudio =>
+      this == DiscoverTopCardMode.studioOnly || this == DiscoverTopCardMode.both;
+}
+
+/// 顶栏、模块管理和外观设置共用同一个选项，不占用首屏的纵向空间。
+class DiscoverTopCardPicker extends StatelessWidget {
+  const DiscoverTopCardPicker({super.key, this.compact = false});
+
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final mode = context.select<ThemeProvider?, DiscoverTopCardMode?>(
+      (theme) => theme?.discoverTopCardMode,
+    );
+    if (mode == null) return const SizedBox.shrink();
+    final colors = Theme.of(context).colorScheme;
+    final studioEnabled = context.select<ThemeProvider?, bool>(
+      (theme) => theme?.taoToneStudioEnabled ?? false,
+    );
+    final pill = DecoratedBox(
+      decoration: ShapeDecoration(
+        color: colors.secondaryContainer.withValues(alpha: 0.65),
+        shape: const StadiumBorder(),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              mode.label,
+              style: Theme.of(context).textTheme.labelMedium
+                  ?.copyWith(color: colors.onSecondaryContainer),
+            ),
+            Icon(Icons.expand_more, size: 16, color: colors.onSecondaryContainer),
+          ],
+        ),
+      ),
+    );
+    return PopupMenuButton<DiscoverTopCardMode>(
+      tooltip: '发现页顶部卡片',
+      initialValue: mode,
+      position: PopupMenuPosition.under,
+      onSelected: (value) =>
+          context.read<ThemeProvider?>()?.setDiscoverTopCardMode(value),
+      itemBuilder: (_) => [
+        for (final option in DiscoverTopCardMode.values)
+          PopupMenuItem(
+            value: option,
+            child: Row(
+              children: [
+                Expanded(child: Text(option.label)),
+                if (option == mode) Icon(Icons.check, color: colors.primary),
+              ],
+            ),
+          ),
+      ],
+      child: compact
+          ? SizedBox(
+              height: 40,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 96),
+                child: FittedBox(fit: BoxFit.scaleDown, child: pill),
+              ),
+            )
+          : ListTile(
+              title: const Text('发现页顶部卡片'),
+              subtitle: mode.includesStudio && !studioEnabled
+                  ? const Text('黑胶主卡已随柔光黑胶视觉关闭')
+                  : null,
+              trailing: FittedBox(fit: BoxFit.scaleDown, child: pill),
+            ),
+    );
+  }
+}
 
 double discoverSectionManagerSheetHeight(double viewportHeight) =>
     (viewportHeight * 0.85).clamp(0.0, 440.0).toDouble();
@@ -53,6 +140,20 @@ class DiscoverSectionConfig {
 
   List<DiscoverSection> get visible =>
       order.where((section) => !hidden.contains(section)).toList();
+
+  /// 仅投影本次显示的模块，切回「全部」时仍沿用用户保存的顺序和开关。
+  DiscoverSectionConfig forTopCardMode(DiscoverTopCardMode mode) {
+    const fm = DiscoverSection.personalFm;
+    return switch (mode) {
+      DiscoverTopCardMode.both => this,
+      DiscoverTopCardMode.personalFmOnly => DiscoverSectionConfig(
+        order: [fm, ...order.where((section) => section != fm)],
+        hidden: hidden.difference(const {fm}),
+      ),
+      DiscoverTopCardMode.studioOnly || DiscoverTopCardMode.none =>
+        DiscoverSectionConfig(order: order, hidden: {...hidden, fm}),
+    };
+  }
 
   static Future<DiscoverSectionConfig> load() async {
     final prefs = await SharedPreferences.getInstance();
@@ -225,9 +326,10 @@ class _DiscoverSectionManagerState extends State<DiscoverSectionManager> {
           ),
         ]),
       ),
+      const DiscoverTopCardPicker(),
       Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        child: Text('拖拽排序，开关控制发现页区块是否显示；私人 FM 始终占整行',
+        child: Text('拖拽排序，开关控制显示。私人 FM 的排序和开关仅在「全部」模式下生效。',
             style: Theme.of(context).textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
       ),
       Expanded(child: M3EReorderableDismissibleList(
@@ -248,7 +350,9 @@ class _DiscoverSectionManagerState extends State<DiscoverSectionManager> {
             key: ValueKey('discover-manager-${section.name}'),
             leading: Icon(section.icon, color: visible ? cs.primary : cs.onSurfaceVariant),
             title: Text(section.label),
-            subtitle: Text(visible ? '显示在发现页' : '未显示'),
+            subtitle: Text(section == DiscoverSection.personalFm
+                ? (visible ? '「全部」模式下显示' : '「全部」模式下隐藏')
+                : (visible ? '显示在发现页' : '未显示')),
             trailing: Row(mainAxisSize: MainAxisSize.min, children: [
               AppSwitch(value: visible, onChanged: (_) => toggle()),
               Icon(Icons.drag_handle, size: 20, color: cs.onSurfaceVariant),

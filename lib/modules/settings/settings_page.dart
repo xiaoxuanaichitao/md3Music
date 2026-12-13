@@ -26,6 +26,7 @@ import '../../core/layout/page_layout.dart';
 import '../../core/layout/ui_density.dart';
 import '../../core/remote/remote_slider.dart';
 import '../../core/services/app_icon_service.dart';
+import '../../core/services/audio_micro_cache_service.dart';
 import '../../core/services/audio_service_io.dart';
 import '../../core/services/audio_offload_service.dart';
 import '../../core/services/volume_normalization_service.dart';
@@ -71,6 +72,7 @@ import '../../data/repositories/settings_repository.dart';
 import '../../data/repositories/song_match_repository.dart';
 import '../../providers/song_match_provider.dart';
 import '../coverflow/coverflow_source.dart';
+import '../discover/discover_sections.dart' show DiscoverTopCardPicker;
 import '../onboarding/onboarding_page.dart';
 import '../onboarding/user_agreement_page.dart';
 import '../../providers/kugou_provider.dart';
@@ -3646,10 +3648,11 @@ class _SettingsPageState extends State<SettingsPage>
         ),
         AppSwitchTile(
           title: const Text('桃音柔光黑胶视觉'),
-          subtitle: const Text('发现页顶部展示封面氛围顶光与「此刻聆听」黑胶主卡'),
+          subtitle: const Text('开启发现页氛围顶光，允许显示黑胶主卡'),
           value: themeProvider.taoToneStudioEnabled,
           onChanged: themeProvider.setTaoToneStudioEnabled,
         ),
+        const DiscoverTopCardPicker(),
         // 液态玻璃外观：Android 手机版与 Windows 桌面版显示（TV 不出现）。
         // search: 液态玻璃 玻璃 UI 液态 玻璃 悬浮底栏 悬浮播放器 liquid glass prism
         if (kLiquidGlassSupported) ...[
@@ -7674,6 +7677,7 @@ class _SettingsPageState extends State<SettingsPage>
 
   /// 缓存与数据（已并入原「在线音乐」二级页的内容）。
   Widget _buildCacheSection(ColorScheme colorScheme) {
+    final cache = AudioMicroCacheService.instance;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -7723,6 +7727,55 @@ class _SettingsPageState extends State<SettingsPage>
             AppSpacing.sm,
           ),
         ),
+        ListenableBuilder(
+          listenable: cache,
+          builder: (context, _) {
+            final count = cache.cachedSongCount;
+            final formattedSize = _audioCacheSize(cache.cachedBytes);
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _buildGroupLabel('音频微缓存（边听边存）', colorScheme),
+                // search: 音频微缓存 歌曲 离线 重听 流量
+                SwitchListTile(
+                  title: const Text('边听边存'),
+                  subtitle: const Text('听过的歌曲自动缓存到本地，重听秒开且省重复流量'),
+                  value: cache.enabled,
+                  onChanged: cache.setEnabled,
+                ),
+                // search: 音频缓存 下一首 预缓存 预加载 切歌
+                SwitchListTile(
+                  title: const Text('下一首微缓存'),
+                  subtitle: const Text('播放时后台预缓存队列下一首，切歌零等待'),
+                  value: cache.prefetchNextEnabled,
+                  onChanged: cache.enabled ? cache.setPrefetchNextEnabled : null,
+                ),
+                // search: 音频缓存 WiFi 无线网络 移动网络 流量
+                SwitchListTile(
+                  title: const Text('仅 WiFi 下缓存'),
+                  subtitle: const Text('开启后移动网络不再写入缓存（已缓存歌曲仍可离线秒播）'),
+                  value: cache.wifiOnly,
+                  onChanged: cache.enabled ? cache.setWifiOnly : null,
+                ),
+                // search: 音频缓存 容量 大小 限制 存储
+                ListTile(
+                  title: const Text('缓存空间上限'),
+                  trailing: Text(_audioCacheSize(cache.maxCacheBytes)),
+                  onTap: _pickAudioCacheLimit,
+                ),
+                // search: 音频微缓存 清除 删除 释放空间
+                ListTile(
+                  title: const Text('清理音频缓存'),
+                  subtitle: Text(
+                    count == 0 ? '暂无已缓存音频' : '已缓存 $count 首 · $formattedSize',
+                  ),
+                  trailing: Icon(Icons.delete_outline, color: colorScheme.error),
+                  onTap: _confirmClearAudioCache,
+                ),
+              ],
+            );
+          },
+        ),
         _buildGroupLabel('存储维护', colorScheme),
         // search: 缓存 清除
         ListTile(
@@ -7738,6 +7791,67 @@ class _SettingsPageState extends State<SettingsPage>
         ),
       ],
     );
+  }
+
+  String _audioCacheSize(int bytes) {
+    const units = ['B', 'KB', 'MB', 'GB'];
+    var size = bytes.toDouble();
+    var i = 0;
+    while (size >= 1024 && i < units.length - 1) {
+      size /= 1024;
+      i++;
+    }
+    return '${size.toStringAsFixed(size % 1 == 0 ? 0 : 1)} ${units[i]}';
+  }
+
+  Future<void> _pickAudioCacheLimit() async {
+    final cache = AudioMicroCacheService.instance;
+    final selected = await showGlassAlert<int>(
+      context: context,
+      title: '缓存空间上限',
+      actions: const [(label: '取消', value: 0)],
+      child: Builder(
+        builder: (dialogContext) => Material(
+          type: MaterialType.transparency,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final limit in kAudioMicroCacheLimitOptions)
+                  ListTile(
+                    title: Text(_audioCacheSize(limit)),
+                    selected: limit == cache.maxCacheBytes,
+                    trailing: limit == cache.maxCacheBytes
+                        ? const Icon(Icons.check)
+                        : null,
+                    onTap: () => Navigator.of(dialogContext).pop(limit),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (selected != null && selected > 0) {
+      await cache.setMaxCacheBytes(selected);
+    }
+  }
+
+  Future<void> _confirmClearAudioCache() async {
+    final confirmed = await showGlassConfirmDialog(
+      context: context,
+      title: '清理音频缓存',
+      content: '清理后，重听这些歌曲需要重新联网。确定清理吗？',
+      confirmText: '清理',
+      destructive: true,
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await AudioMicroCacheService.instance.clearCache();
+      if (mounted) showToast('已清理音频缓存');
+    } catch (_) {
+      if (mounted) showToast('部分音频缓存清理失败，请稍后重试');
+    }
   }
 
   Future<void> _showDataMigrationDialog() async {
@@ -8231,8 +8345,12 @@ class _SettingsPageState extends State<SettingsPage>
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove('discover_last_date');
       _settingsRepository.setCacheSize(0);
+      // 音频微缓存位于应用支持目录，清空临时目录不会覆盖它。
+      await AudioMicroCacheService.instance.clearCache();
     } catch (e) {
       debugPrint('Clear cache error: $e');
+      if (mounted) showToast('部分缓存清理失败，请稍后重试', long: true);
+      return;
     }
     if (mounted) {
       showToast('已清除缓存', long: true);

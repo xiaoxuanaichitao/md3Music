@@ -11,14 +11,17 @@ import 'package:just_audio/just_audio.dart' as just_audio;
 import 'package:md3music/data/models/song.dart';
 import 'package:md3music/data/repositories/history_repository.dart';
 import 'package:md3music/modules/player/am_transport_controls.dart';
+import 'package:md3music/modules/player/comments_view.dart';
 import 'package:md3music/modules/player/full_player.dart';
 import 'package:md3music/modules/player/full_player_am.dart';
 import 'package:md3music/modules/player/full_player_vinyl.dart';
 import 'package:md3music/modules/player/widgets/vinyl_turntable.dart';
 import 'package:md3music/widgets/player_seek_bar.dart';
+import 'package:md3music/widgets/player_playlist_view.dart';
 import 'package:md3music/modules/player/lyrics_view.dart';
 import 'package:md3music/modules/player/full_player_route.dart';
 import 'package:md3music/widgets/apple_lyrics/apple_lyrics_view.dart';
+import 'package:md3music/widgets/comment_composer.dart';
 import 'package:md3music/providers/comment_display_provider.dart';
 import 'package:md3music/providers/device_provider.dart';
 import 'package:md3music/providers/favorites_provider.dart';
@@ -137,8 +140,37 @@ class _ThrowingLyricProvider extends KugouProvider {
   }
 }
 
+class _VinylTestPlayer extends PlayerProvider {
+  Song? _replacement;
+
+  @override
+  Song? get currentSong => _replacement ?? super.currentSong;
+
+  void switchToLocalSong() {
+    _replacement = _song(id: 'local_track').copyWith(isOnline: false);
+    notifyListeners();
+  }
+}
+
 class _DelayedLyricProvider extends KugouProvider {
   _DelayedLyricProvider() : super(registerDeviceOnStart: false);
+
+  @override
+  Future<KugouCommentList?> getComments(
+    String hash, {
+    String? albumAudioId,
+    int page = 1,
+  }) async => const KugouCommentList(
+    hotComments: [
+      KugouComment(
+        id: 'vinyl-comment',
+        username: '听众',
+        content: '喜欢这首歌',
+        isStar: true,
+      ),
+    ],
+  );
+
   final requests = <Completer<KugouLyric?>>[];
   final progressCallbacks = <void Function(KugouLyric)?>[];
   @override
@@ -681,6 +713,20 @@ void main() {
       expect(find.byTooltip('收起播放页'), findsNothing);
       expect(find.byType(PlayerSeekBar), findsOneWidget);
       expect(find.byType(AppleLyricsView), findsNothing);
+      expect(find.byIcon(Icons.queue_music), findsOneWidget);
+      final queueY = tester.getCenter(find.byIcon(Icons.queue_music)).dy;
+      expect(queueY, tester.getCenter(find.byIcon(Icons.skip_next_rounded)).dy);
+      expect(queueY, greaterThan(tester.getBottomLeft(find.byType(PlayerSeekBar)).dy));
+      for (final icon in [
+        Icons.playlist_add,
+        Icons.download_outlined,
+        Icons.timer_outlined,
+        Icons.speed,
+        Icons.cast,
+        Icons.comment_outlined,
+      ]) {
+        expect(find.byIcon(icon), findsNothing);
+      }
       expect(tester.takeException(), isNull);
 
       await tester.tap(find.byType(VinylTurntable));
@@ -699,7 +745,152 @@ void main() {
       expect(tester.getCenter(deck).dx, lessThan(840 * 0.45));
       expect(tester.getTopLeft(lyrics).dx, greaterThanOrEqualTo(840 * 0.45));
       expect(find.byTooltip('展开歌词'), findsNothing);
+      await tester.tap(find.text('评论'));
+      await tester.pump();
+      await tester.pump();
+      final comments = find.byType(CommentsView);
+      expect(tester.getTopLeft(comments).dx, greaterThanOrEqualTo(840 * 0.45));
+      expect(tester.widget<CommentsView>(comments).isAmStyle, isTrue);
+      expect(deck, findsOneWidget);
+      expect(lyrics, findsNothing);
+      await tester.tap(find.text('歌词'));
+      await tester.pump();
+      expect(lyrics, findsOneWidget);
+      expect(comments, findsNothing);
       expect(kugou.requests, hasLength(1));
+      expect(tester.takeException(), isNull);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      player.dispose();
+      kugou.dispose();
+      await tester.runAsync(() => HistoryRepository().flush());
+      await audio.dispose();
+      AudioServiceLoader.setTestOverride(null);
+    }
+  });
+
+  testWidgets('黑胶横滑到无标题歌词与暗色评论，关闭本地评论时退回歌词', (tester) async {
+    final originalIndex = playerTabIndex.value;
+    playerTabIndex.value = 1;
+    addTearDown(() => playerTabIndex.value = originalIndex);
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    SharedPreferences.setMockInitialValues({});
+    _mockPlatformChannels();
+    final audio = ControlledAudioService();
+    AudioServiceLoader.setTestOverride(() async => audio);
+    final kugou = _DelayedLyricProvider();
+    late _VinylTestPlayer player;
+    final song = _song();
+    Future<void> finishMotion() async {
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump();
+    }
+
+    try {
+      await tester.runAsync(() async {
+        player = _VinylTestPlayer();
+        await player.audioReady;
+        final load = player.playPlaylist([song], 0);
+        await audio.waitForPlaylistLoads(1);
+        await audio.completeSourceLoad(0);
+        await load;
+      });
+      await tester.pumpWidget(_host(
+        player,
+        kugou,
+        Builder(
+          builder: (context) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(disableAnimations: true),
+            child: const VinylStudioFullPlayer(),
+          ),
+        ),
+      ));
+      await tester.pump(const Duration(milliseconds: 100));
+      kugou.requests.single.complete(const KugouLyric(
+        content: '[00:00.00]第一行\n[00:05.00]第二行',
+      ));
+      await finishMotion();
+      expect(find.text(song.displayName), findsOneWidget);
+      final pages = find.byType(PageView);
+      await tester.drag(pages, const Offset(-260, 0));
+      await finishMotion();
+      expect(playerTabIndex.value, 2);
+      expect(find.byType(AppleLyricsView), findsOneWidget);
+      expect(find.byType(VinylTurntable), findsNothing);
+      expect(find.text(song.displayName), findsNothing);
+      expect(find.text(song.artist), findsNothing);
+      await tester.drag(pages, const Offset(-260, 0));
+      await finishMotion();
+      expect(playerTabIndex.value, 3);
+      final comments = tester.widget<CommentsView>(find.byType(CommentsView));
+      expect(comments.songHash, song.id);
+      expect(comments.isAmStyle, isTrue);
+      expect(comments.showComposer, isFalse);
+      expect(comments.onReplyComment, isNotNull);
+      expect(find.text('写评论'), findsOneWidget);
+      expect(find.byType(PlayerSeekBar), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      for (final (entry, replyTo) in [('写评论', null), ('回复', '听众')]) {
+        await tester.tap(find.text(entry));
+        await finishMotion();
+        final composer = find.byType(CommentComposer);
+        expect(tester.widget<CommentComposer>(composer).replyToName, replyTo);
+        expect(Theme.of(tester.element(composer)).brightness, Brightness.dark);
+        Navigator.of(tester.element(composer)).pop();
+        await finishMotion();
+      }
+
+      await tester.drag(pages, const Offset(260, 0));
+      await finishMotion();
+      expect(playerTabIndex.value, 2);
+      expect(find.byType(AppleLyricsView), findsOneWidget);
+      await tester.tap(find.byTooltip('切换到黑胶'));
+      await finishMotion();
+      expect(playerTabIndex.value, 1);
+      await tester.tap(find.byTooltip('播放列表'));
+      await finishMotion();
+      final queue = find.byType(PlayerPlaylistView);
+      expect(tester.widget<PlayerPlaylistView>(queue).useAmColors, isTrue);
+      expect(Theme.of(tester.element(queue)).brightness, Brightness.dark);
+      Navigator.of(tester.element(queue)).pop();
+      await finishMotion();
+      await tester.tap(find.byTooltip('更多操作'));
+      await finishMotion();
+      for (final label in [
+        '下载歌曲', '添加到歌单', '定时关闭', '播放速度', '播放与输出', '音质切换', '歌曲评论',
+      ]) {
+        expect(find.text(label), findsOneWidget);
+      }
+      expect(
+        Theme.of(tester.element(find.text('歌曲评论'))).brightness,
+        Brightness.dark,
+      );
+      await tester.tap(find.text('歌曲评论'));
+      await finishMotion();
+      expect(find.byType(CommentsView), findsOneWidget);
+      expect(playerTabIndex.value, 3);
+
+      player.switchToLocalSong();
+      await finishMotion();
+      expect(find.byType(CommentsView), findsNothing);
+      expect(find.byTooltip('歌曲评论'), findsNothing);
+      expect(playerTabIndex.value, 2);
+      final controller = tester.widget<PageView>(pages).controller;
+      expect(controller, isA<PageController>());
+      expect((controller as PageController).page, 1);
+      await player.setCloseLocalMusicComments(false);
+      await tester.pump();
+      await tester.tap(find.byTooltip('歌曲评论'));
+      await finishMotion();
+      expect(
+        tester.widget<CommentsView>(find.byType(CommentsView)).songHash,
+        'local_track',
+      );
+      expect(playerTabIndex.value, 3);
       expect(tester.takeException(), isNull);
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());

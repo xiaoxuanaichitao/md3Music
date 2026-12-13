@@ -140,6 +140,9 @@ class CommentsView extends StatefulWidget {
   /// 评论托盘，托盘里的 [CommentsView] 输入框是常驻的（也是主题色设计）。
   final bool showComposer;
 
+  /// 黑胶播放页把写评论入口移到列表右下角，给顶部筛选栏留出空间。
+  final bool floatingComposeButton;
+
   /// [showComposer] 为 false 时，点评论项「回复」的回调（播放器弹出仅含输入框
   /// 的托盘，[target] 为被回复的那条评论；传 null 表示发顶层评论）。
   /// 与 [showComposer] 都缺省时「回复」入口不显示。
@@ -154,6 +157,7 @@ class CommentsView extends StatefulWidget {
     this.isAmStyle = false,
     this.scrollController,
     this.showComposer = true,
+    this.floatingComposeButton = false,
     this.onReplyComment,
   });
 
@@ -361,6 +365,7 @@ class _CommentsViewState extends State<CommentsView> {
   }
 
   Future<void> _fetchComments({bool silent = false}) async {
+    if (!mounted) return;
     if (_effectiveHash.isEmpty) {
       // 退化输入(空 hash):不会发起请求,首轮直接结束,按空态渲染而非永久转圈。
       if (mounted) setState(() => _initialDone = true);
@@ -841,6 +846,8 @@ class _CommentsViewState extends State<CommentsView> {
   bool get _showComposeButton =>
       !widget.showComposer && widget.onReplyComment != null;
 
+  bool get _floatingCompose => widget.floatingComposeButton && _showComposeButton;
+
   @override
   Widget build(BuildContext context) {
     // 排序选择器/写评论按钮常驻在外层：切换排序时列表淡出淡入，
@@ -854,11 +861,32 @@ class _CommentsViewState extends State<CommentsView> {
           scopeItems: _scopeItems,
           onScopeChanged: _onScopeSelected,
           isAmStyle: widget.isAmStyle,
-          showComposeButton: _showComposeButton,
+          showComposeButton: _showComposeButton && !_floatingCompose,
           onCompose: () => widget.onReplyComment?.call(null),
         ),
         Expanded(
-          child: _buildBody(),
+          child: _floatingCompose
+              ? Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    _buildBody(),
+                    Positioned(
+                      right: 16,
+                      bottom: 8,
+                      child: FilledButton.icon(
+                        onPressed: () => widget.onReplyComment?.call(null),
+                        style: FilledButton.styleFrom(
+                          foregroundColor: const Color(0xffffb59c),
+                          backgroundColor: const Color(0xd91c1820),
+                          side: const BorderSide(color: Colors.white24),
+                        ),
+                        icon: const Icon(Icons.edit_outlined, size: 17),
+                        label: const Text('写评论'),
+                      ),
+                    ),
+                  ],
+                )
+              : _buildBody(),
         ),
       ],
     );
@@ -897,8 +925,18 @@ class _CommentsViewState extends State<CommentsView> {
       return Center(child: M3ELoadingIndicator(color: indicatorColor));
     }
 
+    // 车机面板和横屏下，空态和重试提示可能比评论区本身更高。
+    Widget message({required Widget child}) => Center(
+      child: _floatingCompose
+          ? SingleChildScrollView(
+              padding: const EdgeInsets.only(bottom: 56),
+              child: child,
+            )
+          : child,
+    );
+
     if (_error != null) {
-      return Center(
+      return message(
         child: Padding(
           padding: const EdgeInsets.all(32),
           child: Column(
@@ -925,7 +963,7 @@ class _CommentsViewState extends State<CommentsView> {
     }
 
     if (_activeList.isEmpty && _hotComments.isEmpty) {
-      return Center(
+      return message(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
@@ -991,7 +1029,7 @@ class _CommentsViewState extends State<CommentsView> {
     // 筛选下没有任何自己的评论：给可操作的提示（而不是空列表 + 加载更多）
     if (mine && regularComments.isEmpty) {
       final loggedIn = KugouApiClient().isLoggedIn;
-      return Center(
+      return message(
         child: Padding(
           padding: const EdgeInsets.all(32),
           child: Column(
@@ -1021,7 +1059,7 @@ class _CommentsViewState extends State<CommentsView> {
 
     // 「歌手」下没有歌手评论
     if (singer && singerComments.isEmpty) {
-      return Center(
+      return message(
         child: Padding(
           padding: const EdgeInsets.all(32),
           child: Column(
@@ -1081,8 +1119,9 @@ class _CommentsViewState extends State<CommentsView> {
                 child: Md3PullToRefresh(
                   onRefresh: () => _fetchComments(silent: true),
                   child: ListView.builder(
-              controller: _scrollController,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8,
+                    controller: _scrollController,
+                    padding: EdgeInsets.fromLTRB(
+                      16, 8, 16, _floatingCompose ? 64 : 8,
                     ),
                   itemCount: displayItems.length + (_activeHasMore ? 1 : 0),
                   itemBuilder: (context, index) {

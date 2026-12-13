@@ -470,6 +470,7 @@ class _DiscoverPageState extends State<DiscoverPage>
             ? const CrystalDiscoverStatusPill()
             : _buildGreetingPill(colorScheme),
         actions: [
+          const DiscoverTopCardPicker(compact: true),
           _buildActionIcon(
             icon: Icons.search,
             // 页面形态（非搜索 tab）也要能出双栏：包 TwoPanePage 让详情入口有
@@ -504,6 +505,11 @@ class _DiscoverPageState extends State<DiscoverPage>
     final studio = context.select<ThemeProvider?, bool>(
       (theme) => theme?.taoToneStudioEnabled ?? false,
     );
+    final topMode = context.select<ThemeProvider?, DiscoverTopCardMode>(
+      (theme) => theme?.discoverTopCardMode ?? DiscoverTopCardMode.studioOnly,
+    );
+    final topConfig = _sectionConfig.forTopCardMode(topMode);
+    final showStudio = studio && topMode.includesStudio;
     return ContentWidth(
       child: Md3PullToRefresh(
         onRefresh: _loadAllData,
@@ -519,7 +525,7 @@ class _DiscoverPageState extends State<DiscoverPage>
             SliverToBoxAdapter(
               child: SizedBox(height: glassTopContentInset(context)),
             ),
-            if (studio)
+            if (showStudio)
               const SliverToBoxAdapter(
                 child: Padding(
                   padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
@@ -527,7 +533,7 @@ class _DiscoverPageState extends State<DiscoverPage>
                 ),
               ),
             DiscoverSectionsSliver(
-              config: _sectionConfig,
+              config: topConfig,
               onEdit: _showSectionEditor,
               // 只在「全部拉完仍一首都没有」时整页兜底；加载中（含三轮重试
               // 间隙）由骨架占位，不让错误态在重试间隙抢显示。
