@@ -1250,13 +1250,22 @@ class _VinylPagerState extends State<_VinylPager> {
   void goTo(int index, {required bool animate}) {
     if (!_controller.hasClients || index >= widget.children.length) return;
     if (animate) {
-      _controller.animateToPage(
-        index,
-        duration: const Duration(milliseconds: 280),
-        curve: Curves.easeOutCubic,
-      );
+      _controller
+          .animateToPage(
+            index,
+            duration: const Duration(milliseconds: 280),
+            curve: Curves.easeOutCubic,
+          )
+          .whenComplete(() {
+            if (mounted &&
+                _controller.hasClients &&
+                _controller.page?.round() == index) {
+              widget.onChanged(index);
+            }
+          });
     } else {
       _controller.jumpToPage(index);
+      widget.onChanged(index);
     }
   }
 
