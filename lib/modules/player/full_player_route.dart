@@ -16,6 +16,7 @@ import '../../providers/car_mode_provider.dart';
 import '../../utils/landscape_immersive.dart';
 import 'full_player.dart';
 import 'full_player_am.dart';
+import 'full_player_vinyl.dart';
 import 'player_cover_morph.dart';
 import 'player_morph_scene.dart';
 import 'player_panel_frame.dart';
@@ -458,6 +459,15 @@ void openFullPlayer(
   navigator.push(fullPlayerRoute(context, scene: scene, waveSource: waveSource));
 }
 
+/// 路由、拖拽预览、双栏详情和车机面板共用同一个样式分派入口。
+Widget buildStyledFullPlayer({bool dockMode = false}) => Consumer<ThemeProvider>(
+  builder: (context, theme, _) => switch (theme.playerPageStyle) {
+    PlayerPageStyle.md3 => FullPlayer(dockMode: dockMode),
+    PlayerPageStyle.appleMusic => AmStyleFullPlayer(dockMode: dockMode),
+    PlayerPageStyle.vinylStudio => VinylStudioFullPlayer(dockMode: dockMode),
+  },
+);
+
 /// 创建并返回可拖拽的 FullPlayer 路由。
 ///
 /// 调用方可在拖拽手势 start 时调用并 push，然后通过 `route.controller`
@@ -490,12 +500,9 @@ DraggablePlayerRoute<void> fullPlayerRoute(
       DistortionWaveStyle.screenCenter,
       windowWillBeFullscreen: WindowsFullscreen.active.value,
     ),
-    lightweightDesktopEntry: context.read<ThemeProvider>().useAmStylePlayer,
-    builder: (_) => Consumer<ThemeProvider>(
-      builder: (context, theme, _) => theme.useAmStylePlayer
-          ? const AmStyleFullPlayer()
-          : const FullPlayer(),
-    ),
+    lightweightDesktopEntry:
+        context.read<ThemeProvider>().playerPageStyle != PlayerPageStyle.md3,
+    builder: (_) => buildStyledFullPlayer(),
     scene: scene,
     dragOriginTop: dragOriginTop,
     screenHeight: screenHeight,
@@ -575,7 +582,7 @@ class DraggablePlayerRoute<T> extends PageRoute<T> {
 
   final WidgetBuilder builder;
 
-  /// Windows AM 点击入口使用固定布局合成，不参与迷你条到全屏的轮廓形变。
+  /// Windows AM 与黑胶点击入口使用固定布局合成，不参与迷你条到全屏的轮廓形变。
   /// 显式拖拽或顶栏下拉接管时仍走原来的跟手路径。
   final bool lightweightDesktopEntry;
   bool get usesLightweightDesktopEntry => lightweightDesktopEntry &&

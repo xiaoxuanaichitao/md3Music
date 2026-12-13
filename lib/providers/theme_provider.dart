@@ -12,6 +12,8 @@ import '../core/theme/app_theme.dart';
 import '../core/services/windows_default_font.dart';
 import '../data/repositories/settings_repository.dart';
 
+enum PlayerPageStyle { md3, appleMusic, vinylStudio }
+
 class ThemeProvider extends ChangeNotifier {
   /// 主题模式的持久化键。公开只读：启动链路需在 runApp 前同步播种初值，
   /// 见 runBootstrap 对 [initialThemeMode] 的读取。
@@ -19,6 +21,8 @@ class ThemeProvider extends ChangeNotifier {
   static const String _key = themeModePreferenceKey;
   static const String _dynamicKey = 'use_dynamic_color';
   static const String _coverDynamicKey = 'use_cover_dynamic_color';
+  static const String _taoToneStudioKey = 'settings_taotone_studio_enabled';
+  static const String _playerPageStyleKey = 'player_page_style';
   static const String _amStylePlayerKey = 'use_am_style_player';
   static const String _manualSeedKey = 'manual_seed_color';
   static const String _oledBlackKey = 'use_oled_black';
@@ -87,7 +91,9 @@ class ThemeProvider extends ChangeNotifier {
   // 开启且提取成功时优先级高于系统壁纸色（见 effectiveSeedColor）。
   bool _useCoverSeedColor = false;
   Color? _coverSeedColor;
-  bool _useAmStylePlayer = true;
+  bool _taoToneStudioEnabled = true;
+  PlayerPageStyle _playerPageStyle = PlayerPageStyle.appleMusic;
+  int _styleRevision = 0;
   late final Future<void> amStylePlayerReady;
   late final Future<void> windowsSettingsReady;
   Color? _manualSeedColor;
@@ -138,7 +144,9 @@ class ThemeProvider extends ChangeNotifier {
   Color? get systemSeedColor => _systemSeedColor;
   bool get useCoverSeedColor => _useCoverSeedColor;
   Color? get coverSeedColor => _coverSeedColor;
-  bool get useAmStylePlayer => _useAmStylePlayer;
+  bool get taoToneStudioEnabled => _taoToneStudioEnabled;
+  PlayerPageStyle get playerPageStyle => _playerPageStyle;
+  bool get useAmStylePlayer => _playerPageStyle == PlayerPageStyle.appleMusic;
   Color? get manualSeedColor => _manualSeedColor;
   bool get useOledBlack => _useOledBlack;
   double get displayScale => _displayScale;
@@ -269,7 +277,8 @@ class ThemeProvider extends ChangeNotifier {
     _loadThemeMode();
     _loadDynamicColor();
     _loadUseCoverSeedColor();
-    amStylePlayerReady = _loadAmStylePlayer();
+    _loadTaoToneStudio();
+    amStylePlayerReady = _loadPlayerPageStyle();
     _loadManualSeedColor();
     _loadOledBlack();
     _loadDisplayScale();
@@ -290,7 +299,8 @@ class ThemeProvider extends ChangeNotifier {
   Future<void> _loadWindowsSettings() async {
     await Future.wait<void>([
       _loadThemeMode(), _loadDynamicColor(), _loadUseCoverSeedColor(),
-      _loadAmStylePlayer(), _loadManualSeedColor(), _loadOledBlack(),
+      _loadTaoToneStudio(),
+      _loadPlayerPageStyle(), _loadManualSeedColor(), _loadOledBlack(),
       _loadDisplayScale(), _loadNavLabelBehavior(),
       _loadRailWidthAdjustment(), _loadFontSource(),
       _loadCustomTextColor(), _loadArtistPhotoBackground(),
@@ -418,7 +428,7 @@ class ThemeProvider extends ChangeNotifier {
   ///
   /// 与「使用系统主题色」互斥（见 [setUseDynamicColor]）：开启本项自动关闭
   /// 系统主题色；关闭时不立即清空 [_coverSeedColor]，由优先级链天然忽略，
-  /// 切歌桥接仍会持续更新缓存色。
+  /// 发现页顶光可继续使用当前封面色，换封面时由切歌桥接更新或清空。
   Future<void> setUseCoverSeedColor(bool enabled) async {
     if (_useCoverSeedColor == enabled && (!enabled || !_useDynamicColor)) return;
     final prefs = await SharedPreferences.getInstance();
@@ -441,23 +451,53 @@ class ThemeProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 加载「Apple Music 风格播放页」开关持久化值，新用户默认开启。
-  Future<void> _loadAmStylePlayer() async {
+  Future<void> _loadTaoToneStudio() async {
     final prefs = await SharedPreferences.getInstance();
-    _useAmStylePlayer = prefs.getBool(_amStylePlayerKey) ?? true;
+    final enabled = prefs.getBool(_taoToneStudioKey) ?? true;
+    if (_taoToneStudioEnabled == enabled) return;
+    _taoToneStudioEnabled = enabled;
     notifyListeners();
   }
 
-  /// 切换「Apple Music 风格播放页」开关。
-  /// - 开启：用 AM 风格 FullPlayer（模糊封面背景 + 弹簧动画 + KRC 逐字歌词）
-  /// - 关闭：用原版 MD3 FullPlayer（标准主题色 + LRC 行级歌词）
-  /// 已打开的播放页通过 ThemeProvider 订阅该值，切换时同步更换样式。
-  Future<void> setUseAmStylePlayer(bool enabled) async {
-    if (_useAmStylePlayer == enabled) return;
-    _useAmStylePlayer = enabled;
-    notifyListeners();
+  Future<void> setTaoToneStudioEnabled(bool value) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(_amStylePlayerKey, enabled);
+    if (_taoToneStudioEnabled == value) return;
+    _taoToneStudioEnabled = value;
+    notifyListeners();
+    await prefs.setBool(_taoToneStudioKey, value);
+  }
+
+  Future<void> _loadPlayerPageStyle() async {
+    final revision = _styleRevision;
+    final prefs = await SharedPreferences.getInstance();
+    // 页面刚挂载就选了新样式时，较早启动的偏好读取不可覆盖这次选择。
+    if (revision != _styleRevision) return;
+    final stored = prefs.get(_playerPageStyleKey);
+    _playerPageStyle = PlayerPageStyle.values.firstWhere(
+      (style) => style.name == stored,
+      orElse: () => prefs.get(_amStylePlayerKey) == false
+          ? PlayerPageStyle.md3
+          : PlayerPageStyle.appleMusic,
+    );
+    notifyListeners();
+  }
+
+  Future<void> setUseAmStylePlayer(bool value) => setPlayerPageStyle(
+    value ? PlayerPageStyle.appleMusic : PlayerPageStyle.md3,
+  );
+
+  Future<void> setPlayerPageStyle(PlayerPageStyle style) async {
+    _styleRevision++;
+    if (_playerPageStyle != style) {
+      _playerPageStyle = style;
+      notifyListeners();
+    }
+    // 同值也要写入，保证旧版开关与新版枚举在首次选择后同步。
+    final prefs = await SharedPreferences.getInstance();
+    await Future.wait([
+      prefs.setString(_playerPageStyleKey, style.name),
+      prefs.setBool(_amStylePlayerKey, style == PlayerPageStyle.appleMusic),
+    ]);
   }
 
   /// 加载「歌词双击跳转」开关持久化值，默认关闭。

@@ -90,7 +90,6 @@ import 'modules/listen_together/widgets/guest_play_confirm_dialog.dart';
 import 'modules/update/windows_update_dialog.dart';
 import 'modules/update/windows_update_service.dart';
 
-import 'modules/player/full_player.dart';
 import 'modules/player/full_player_route.dart';
 import 'modules/player/player_zen_bridge.dart';
 import 'modules/player/mini_player.dart';
@@ -548,12 +547,18 @@ class _AppViewState extends State<_AppView> {
     if (!mounted) return;
     // v43（用户拍板二次修正）：车机投屏下 App 打开的是平板双栏主壳（左发现 +
     // 右"查看详情"占位），v42 的 openFullPlayer 打错靶子。改为：优先把播放页
-    // 推进最近可见的双栏右窗格（右窗格内 playerTabIndex=2 落歌词 tab）；无
+    // 推进最近可见的双栏右窗格（挂载后发歌词指令）；无
     // 双栏（手机竖屏）才退回 openFullPlayer。车机忽略守卫已在 full_player_route
     // 恢复（防双实例），深链经 bypass 旁路一次。
     debugPrint('[CardLyricLink] dart open: carMode.active=${carMode.active}');
-    final detailUsed = AdaptiveNav.pushDetailGlobal((_) => const FullPlayer());
+    final detailUsed = AdaptiveNav.pushDetailGlobal(
+      (_) => buildStyledFullPlayer(),
+    );
     if (detailUsed) {
+      // 详情窗格可能窄于双栏断点，等新实例挂载后按其实际布局切到歌词。
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) sendDockPlayerLyricsCommand();
+      });
       debugPrint('[CardLyricLink] pushed FullPlayer into detail pane');
       return;
     }
@@ -601,17 +606,21 @@ class _AppViewState extends State<_AppView> {
   /// 该开关关闭时 `effectiveSeedColor` 优先级链根本不会消费封面色（回落到
   /// 系统壁纸色/手动色），而 palette 量化整段跑在主 isolate 上——每首歌一次
   /// 的中位数切分 + 像素直方图实测可把事件循环拖住几十~上百毫秒，与「新歌起播
-  /// 时阻塞 UI」的时间点精确重合。开关开启的用户行为与此前完全一致（异步、
-  /// 过过期校验照旧）。
+  /// 时阻塞 UI」的时间点精确重合。发现页顶光复用取色结果，不额外触发提取。
   Future<void> _onPlayerChanged() async {
     final url = context.read<PlayerProvider>().currentSong?.artworkUri;
-    if (url == null || url == _lastCoverUrl) return;
+    if (url == _lastCoverUrl) return;
     _lastCoverUrl = url;
-    if (!context.read<ThemeProvider>().useCoverSeedColor) return;
+    final theme = context.read<ThemeProvider>();
+    if (url == null || !theme.useCoverSeedColor) {
+      // 顶光也读取缓存色。无封面或不再取色时不能沿用上一首的颜色。
+      theme.setCoverSeedColor(null);
+      return;
+    }
     final color = await ArtworkColorExtractor.extract(url);
     // 过期校验：提取期间已切歌则丢弃结果（参考 AM 歌词动态取色模式）
-    if (context.read<PlayerProvider>().currentSong?.artworkUri != url) return;
-    context.read<ThemeProvider>().setCoverSeedColor(color);
+    if (!mounted || _lastCoverUrl != url) return;
+    theme.setCoverSeedColor(color);
   }
 
   /// 建立背景图莫奈取色桥接：监听 ThemeProvider 背景图路径变化 → 提取主色注入 seed 链。
@@ -1097,7 +1106,7 @@ class _AppViewState extends State<_AppView> {
         '/settings': (_) => const SettingsPage(),
         // 发现页右上角头像点击跳转入口（push 独立路由，与底部 tab 中的实例并存无冲突）
         '/user': (_) => const UserCenterPage(),
-        '/player': (_) => const FullPlayer(),
+        '/player': (_) => buildStyledFullPlayer(),
         '/personal_fm': (_) => const PersonalFmPage(),
       },
       onGenerateRoute: (settings) {

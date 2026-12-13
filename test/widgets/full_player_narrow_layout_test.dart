@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart' as services;
 import 'package:flutter_test/flutter_test.dart';
@@ -13,6 +13,9 @@ import 'package:md3music/data/repositories/history_repository.dart';
 import 'package:md3music/modules/player/am_transport_controls.dart';
 import 'package:md3music/modules/player/full_player.dart';
 import 'package:md3music/modules/player/full_player_am.dart';
+import 'package:md3music/modules/player/full_player_vinyl.dart';
+import 'package:md3music/modules/player/widgets/vinyl_turntable.dart';
+import 'package:md3music/widgets/player_seek_bar.dart';
 import 'package:md3music/modules/player/lyrics_view.dart';
 import 'package:md3music/modules/player/full_player_route.dart';
 import 'package:md3music/widgets/apple_lyrics/apple_lyrics_view.dart';
@@ -634,6 +637,79 @@ void main() {
       }
     });
   }
+
+  testWidgets('黑胶页共用预览和全文歌词，840dp 起同时展示唱片与歌词', (tester) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    SharedPreferences.setMockInitialValues({});
+    _mockPlatformChannels();
+    final audio = ControlledAudioService();
+    AudioServiceLoader.setTestOverride(() async => audio);
+    final kugou = _DelayedLyricProvider();
+    late PlayerProvider player;
+    try {
+      await tester.runAsync(() async {
+        player = PlayerProvider();
+        await player.audioReady;
+        final load = player.playPlaylist([_song()], 0);
+        await audio.waitForPlaylistLoads(1);
+        await audio.completeSourceLoad(0);
+        await load;
+      });
+      await tester.pumpWidget(
+        _host(
+          player,
+          kugou,
+          Builder(
+            builder: (context) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(disableAnimations: true),
+              child: const VinylStudioFullPlayer(dockMode: true),
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(kugou.requests, hasLength(1));
+      kugou.requests.single.complete(const KugouLyric(
+        content: '[00:00.00]第一行\n[00:05.00]第二行',
+      ));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('第一行'), findsOneWidget);
+      expect(find.text('第二行'), findsOneWidget);
+      expect(find.byTooltip('收起播放页'), findsNothing);
+      expect(find.byType(PlayerSeekBar), findsOneWidget);
+      expect(find.byType(AppleLyricsView), findsNothing);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.byType(VinylTurntable));
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(AppleLyricsView), findsOneWidget);
+      await tester.tap(find.byTooltip('切换到黑胶'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(AppleLyricsView), findsNothing);
+
+      tester.view.physicalSize = const Size(840, 540);
+      await tester.pump();
+      final deck = find.byType(VinylTurntable);
+      final lyrics = find.byType(AppleLyricsView);
+      expect(tester.getCenter(deck).dx, lessThan(840 * 0.45));
+      expect(tester.getTopLeft(lyrics).dx, greaterThanOrEqualTo(840 * 0.45));
+      expect(find.byTooltip('展开歌词'), findsNothing);
+      expect(kugou.requests, hasLength(1));
+      expect(tester.takeException(), isNull);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      player.dispose();
+      kugou.dispose();
+      await tester.runAsync(() => HistoryRepository().flush());
+      await audio.dispose();
+      AudioServiceLoader.setTestOverride(null);
+    }
+  });
 
   testWidgets('全屏页切歌与后台恢复时动态封面失败资源均释放', (tester) async {
     final originalPhysicalSize = tester.view.physicalSize;

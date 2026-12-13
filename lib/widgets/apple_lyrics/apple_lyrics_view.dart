@@ -174,8 +174,7 @@ class AppleLyricsView extends StatefulWidget {
 
   /// 找到当前应高亮的行索引：最后一个 `startTime <= currentTimeMs` 的行。
   ///
-  /// 抽象为静态方法便于单元测试。空列表返回 -1；时间早于第一行返回 0。
-  @visibleForTesting
+  /// 黑胶预览与全文共用此定位逻辑。空列表返回 -1；时间早于第一行返回 0。
   static int findCurrentLineIndex(List<LyricLine> lines, int currentTimeMs) {
     if (lines.isEmpty) return -1;
     // 性能优化：二分查找替代线性遍历，O(log N) 替代 O(N)

@@ -41,7 +41,7 @@ Map<String, Object?> _themeSnapshot(ThemeProvider theme) => {
   'themeMode': theme.themeMode,
   'useDynamicColor': theme.useDynamicColor,
   'useCoverSeedColor': theme.useCoverSeedColor,
-  'useAmStylePlayer': theme.useAmStylePlayer,
+  'playerPageStyle': theme.playerPageStyle,
   'manualSeedColor': theme.manualSeedColor,
   'useOledBlack': theme.useOledBlack,
   'displayScale': theme.displayScale,
@@ -78,7 +78,8 @@ void main() {
       'background_blur': 9.0,
       'theme_mode': ThemeMode.dark.index,
       'manual_seed_color': 0xFF123456,
-      'use_am_style_player': true,
+      'use_am_style_player': false,
+      'player_page_style': 'vinylStudio',
       'use_dynamic_color': true,
       'use_cover_dynamic_color': true,
       'use_oled_black': true,
@@ -100,6 +101,7 @@ void main() {
     await theme.windowsSettingsReady;
     expect(theme.useBackgroundImage, isTrue);
     expect(theme.backgroundBlur, 9.0);
+    expect(theme.playerPageStyle, PlayerPageStyle.vinylStudio);
     await SettingsRepository().resetAllSettingsToDefaults();
     await theme.reloadWindowsSettings();
     expect(theme.useBackgroundImage, isFalse);
@@ -107,7 +109,8 @@ void main() {
     expect(theme.backgroundOpacity, 0.2);
     expect(theme.themeMode, ThemeMode.system);
     expect(theme.manualSeedColor, isNull);
-    expect(theme.useAmStylePlayer, isFalse);
+    expect(theme.playerPageStyle, PlayerPageStyle.appleMusic);
+    expect(theme.useAmStylePlayer, isTrue);
     final fresh = ThemeProvider();
     await fresh.windowsSettingsReady;
     expect(
@@ -118,6 +121,8 @@ void main() {
     fresh.dispose();
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.containsKey('use_background_image'), isFalse);
+    expect(prefs.containsKey('player_page_style'), isFalse);
+    expect(prefs.containsKey('use_am_style_player'), isFalse);
     theme.dispose();
   }, skip: !Platform.isWindows);
 

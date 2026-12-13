@@ -1,9 +1,5 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:provider/provider.dart';
 
-import '../../providers/theme_provider.dart';
-import 'full_player.dart';
-import 'full_player_am.dart';
 import 'full_player_route.dart';
 import 'player_panel_frame.dart';
 import 'player_page_role.dart';
@@ -12,7 +8,7 @@ import 'player_page_role.dart';
 ///
 /// 关键约束：手势期间不能 push 路由（实测 push 会立即切断 Flutter 事件流，
 /// 导致跟手失效）。因此拖拽过程中由本覆盖层跟随手指显示**真实的 FullPlayer**
-/// （MD / AM 风格，与路由渲染同一组件），与展开后的播放器界面完全一致，
+/// （与路由渲染同一组件），与展开后的播放器界面完全一致，
 /// 松手后由路由从相同进度接管，视觉无缝衔接：
 /// - 几何：走 [PlayerPanelFrame] 的**双向展开**面板——p=0 时可视区域恰好等于
 ///   MiniPlayer 矩形（导航栏完整可见），上沿随手指 1:1 上移，下沿同时向下
@@ -80,13 +76,12 @@ class _DragPlayerContent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final useAm = context.watch<ThemeProvider>().useAmStylePlayer;
     // 显式声明「这一份是拖拽覆盖层」：它用户可见但不负责真机副作用（频谱采集、
     // 麦克风权限由即将接管的路由持有）。原先靠 `ModalRoute == null && playerDragActive`
     // 反推，现在由挂载点自己写明，见 [PlayerPageRole]。
     return PlayerPageRoleScope(
       role: PlayerPageRole.dragOverlay,
-      child: useAm ? const AmStyleFullPlayer() : const FullPlayer(),
+      child: buildStyledFullPlayer(),
     );
   }
 }

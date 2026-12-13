@@ -29,6 +29,8 @@ import '../crystal_ui/crystal_discover_widgets.dart';
 import '../../services/kugou_api/kugou_models.dart';
 import '../../widgets/scroll_aware_app_bar.dart';
 import '../../widgets/song_list_item.dart';
+import '../../widgets/taotone_now_hero_card.dart';
+import '../../widgets/taotone_studio_aura.dart';
 import 'home_discover_refill.dart';
 import 'discover_skeleton.dart';
 import '../personal_fm/personal_fm_core.dart';
@@ -462,7 +464,9 @@ class _DiscoverPageState extends State<DiscoverPage>
         // 公开版偏好：无壁纸时顶部恒为不透明 surface（文字区稳定）；
         // 有壁纸时顶栏完全透明，壁纸透出与页面主体透明度上下一致
         opaque: true,
-        titleTrailing: (context.watch<ThemeProvider?>()?.crystalUiEnabled ?? false)
+        titleTrailing: context.select<ThemeProvider?, bool>(
+          (theme) => theme?.crystalUiEnabled ?? false,
+        )
             ? const CrystalDiscoverStatusPill()
             : _buildGreetingPill(colorScheme),
         actions: [
@@ -487,8 +491,21 @@ class _DiscoverPageState extends State<DiscoverPage>
             ),
         ],
       ),
-      body: ContentWidth(
-        child: Md3PullToRefresh(
+      body: Stack(
+        children: [
+          const TaoToneStudioAura(),
+          _buildDiscoverContent(colorScheme),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDiscoverContent(ColorScheme colorScheme) {
+    final studio = context.select<ThemeProvider?, bool>(
+      (theme) => theme?.taoToneStudioEnabled ?? false,
+    );
+    return ContentWidth(
+      child: Md3PullToRefresh(
         onRefresh: _loadAllData,
         // 冷启动骨架：加载期不再用整页转圈顶替区块，而是每个区块各自渲染
         // 同构骨架（带倾斜扫光）；请求完成时各自收起骨架，数据到达后淡入替换。
@@ -502,6 +519,13 @@ class _DiscoverPageState extends State<DiscoverPage>
             SliverToBoxAdapter(
               child: SizedBox(height: glassTopContentInset(context)),
             ),
+            if (studio)
+              const SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
+                  child: TaoToneNowHeroCard(),
+                ),
+              ),
             DiscoverSectionsSliver(
               config: _sectionConfig,
               onEdit: _showSectionEditor,
@@ -525,7 +549,6 @@ class _DiscoverPageState extends State<DiscoverPage>
             ),
           ],
         ),
-      ),
       ),
     );
   }

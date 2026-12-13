@@ -33,6 +33,7 @@ class SettingsRepository {
       'use_dynamic_color',
       'use_cover_dynamic_color',
       'use_am_style_player',
+      'player_page_style',
       'manual_seed_color',
       'use_oled_black',
       'ui_display_scale',

@@ -39,7 +39,6 @@ import '../../core/services/windows_fullscreen.dart';
 import '../../core/services/windows_window_controls.dart';
 import '../../core/theme/app_dimens.dart';
 import '../../core/widgets/windows_caption_buttons.dart';
-import '../../core/utils/local_lyric_loader.dart';
 import '../../core/utils/app_haptics.dart';
 import '../../main.dart';
 import '../../core/utils/app_toast.dart';
@@ -76,8 +75,6 @@ import 'am_artist_photo_cover.dart';
 import 'am_transport_controls.dart';
 import '../../providers/favorites_provider.dart';
 import '../../data/repositories/song_match_repository.dart';
-import '../../providers/song_match_provider.dart';
-import '../../providers/kugou_provider.dart';
 import '../../providers/local_favorites_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../providers/theme_provider.dart';
@@ -114,6 +111,7 @@ import 'comments_view.dart';
 import 'dlna_cast_sheet.dart';
 import 'full_player_route.dart';
 import 'lyric_flight_batcher.dart';
+import 'player_lyrics_loader.dart';
 import 'playback_center_sheet.dart';
 // 只引入形变槽位：PlayerCoverSlot 内部转发到 player_cover_morph.dart 的登记簿，
 // 本文件不直接用登记簿或纯函数，少引一个包就少一条 unused_import。
@@ -1785,7 +1783,7 @@ class _AmStyleFullPlayerState extends State<AmStyleFullPlayer>
 
   int _lyricFetchGeneration = 0;
 
-  Future<void> _fetchLyrics(dynamic song) async {
+  Future<void> _fetchLyrics(Song song) async {
     // 入场期间的歌曲更新由收敛后的初始化读取最新值，避免缓存歌词同步解析抢帧。
     if (_pendingEntryAnimation != null) return;
     // 转场期间**连取词的启动都不做**：落位后这个闭包会把自己再调进来一次。
@@ -1800,7 +1798,7 @@ class _AmStyleFullPlayerState extends State<AmStyleFullPlayer>
     }
     // 同步登记元数据键（含时长与专辑 id）：防止切歌分支绕过监听里的
     // 键比对判定，同键不重取；取词失败时键已登记、与原 id 判重语义一致
-    final songId = song.id as String;
+    final songId = song.id;
     final metadataKey = '${song.id}:${song.duration.inSeconds}:${song.albumAudioId ?? ''}';
     if (songId == _lastSongId && metadataKey == _lastLyricMetadataKey) return;
     _lastLyricMetadataKey = metadataKey;
@@ -1856,68 +1854,12 @@ class _AmStyleFullPlayerState extends State<AmStyleFullPlayer>
     }
 
     try {
-      String lyricText = '';
-      String? translationText;
-      String? romaText;
-
-      // 这首歌自己的匹配记录：hash 精确检索 + 单曲偏好「使用在线歌词」
-      // 云盘歌曲同样可持有匹配记忆（云盘 hash 非官方 hash）
-      if (song is Song) {
-        await SongMatchRepository().ensureLoaded();
-      }
-      final matchInfo = song is Song ? matchInfoForSong(song) : null;
-      final preferOnlineLyrics = matchInfo?.preferOnlineLyrics == true;
-
-      // 本地歌曲优先读取内嵌歌词（ID3 USLT / SYLT / Vorbis LYRICS / MP4 ©lyr）；
-      // 单曲偏好开启时跳过，直接走在线。云盘歌曲无本地文件，跳过内嵌读取。
-      if (song is Song && !song.isOnline && !song.isCloud && !preferOnlineLyrics) {
-        final localPath = song.localPath;
-        if (localPath != null && localPath.isNotEmpty) {
-          // file:// URI 或 content:// 需要提取真实路径
-          String filePath = localPath;
-          if (filePath.startsWith('file://')) {
-            filePath = Uri.parse(filePath).toFilePath();
-          }
-          final embedded = await LocalLyricLoader.loadForAudioAsync(filePath);
-          if (embedded != null && embedded.isNotEmpty) {
-            lyricText = embedded;
-          }
-        }
-      }
-
-      // 内嵌歌词为空（或偏好在线）时回退到酷狗 API
-      if (lyricText.isEmpty) {
-        if (!mounted || generation != _lyricFetchGeneration) return;
-        final kugouProvider = context.read<KugouProvider>();
-        // 本地/云盘歌曲：命中匹配记忆时用在线 hash 精确检索；未命中传空 hash
-        // 让酷狗 API 完全基于 songName 搜索歌词
-        final matchedHash =
-            (matchInfo != null && matchInfo.isMatched) ? matchInfo.hash : null;
-        final lyricHash = matchedHash ??
-            ((song is Song && !song.isOnline) ? '' : songId);
-        // 搜索关键词用"歌名 艺术家"提高匹配准确度
-        final searchName = (song is Song && song.artist != '未知艺术家')
-            ? '${song.title} ${song.artist}'
-            : song.title;
-        final lyric = await kugouProvider.getLyric(lyricHash, songName: searchName,
-          onProgress: (partial) => showLyrics(
-            partial.displayKrcLyric ?? partial.displayLrcLyric ?? partial.displayLyric ?? '',
-            translationText: partial.translatedContent, romaText: partial.romaContent,
-          ),
-        );
-
-        if (mounted && generation == _lyricFetchGeneration) {
-          lyricText =
-              lyric?.displayKrcLyric ??
-              lyric?.displayLrcLyric ??
-              lyric?.displayLyric ??
-              '';
-          translationText = lyric?.translatedContent;
-          romaText = lyric?.romaContent;
-        }
-      }
-
-      showLyrics(lyricText, translationText: translationText, romaText: romaText);
+      await loadPlayerLyrics(
+        context,
+        song,
+        isCurrent: () => mounted && generation == _lyricFetchGeneration,
+        onLyrics: showLyrics,
+      );
     } catch (e) {
       _lyricBatcher.schedule(() {
         if (!mounted || generation != _lyricFetchGeneration) return;

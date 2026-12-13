@@ -107,6 +107,7 @@ import 'settings_slider_row.dart';
 import 'settings_related.dart';
 import 'settings_related_card.dart';
 import '../player/full_player_route.dart' show openFullPlayer;
+import '../player/widgets/vinyl_turntable.dart';
 import 'settings_navigation.dart';
 import 'settings_two_pane.dart';
 import 'windows_settings_runtime.dart';
@@ -239,8 +240,10 @@ class _SettingsPageState extends State<SettingsPage>
   bool _useDynamicColor = false;
   // 封面动态取色开关（与系统主题色独立、可叠加；开启时封面优先）
   bool _useCoverSeedColor = false;
-  // Apple Music 风格播放页开关（默认关闭，开启后用 AM 风格 FullPlayer）
-  bool _useAmStylePlayer = false;
+  PlayerPageStyle get _playerPageStyle =>
+      context.watch<ThemeProvider>().playerPageStyle;
+  bool get _useAmStylePlayer => _playerPageStyle == PlayerPageStyle.appleMusic;
+  bool get _usesAppleLyrics => _playerPageStyle != PlayerPageStyle.md3;
   bool _useGaussianBlur = false;
   bool _useArtistPhotoBackground = false;
   int _artistPhotoInterval = 15;
@@ -800,7 +803,6 @@ class _SettingsPageState extends State<SettingsPage>
   void _syncWindowsThemeSettings(ThemeProvider theme) {
     _useDynamicColor = theme.useDynamicColor;
     _useCoverSeedColor = theme.useCoverSeedColor;
-    _useAmStylePlayer = theme.useAmStylePlayer;
     _lyricDoubleTapToJump = theme.lyricDoubleTapToJump;
     _useArtistPhotoBackground = theme.useArtistPhotoBackground;
     _artistPhotoInterval = theme.artistPhotoInterval;
@@ -863,8 +865,6 @@ class _SettingsPageState extends State<SettingsPage>
     final useDynamicColor = themeProvider.useDynamicColor;
     // 从 ThemeProvider 同步「封面动态取色」开关状态
     final useCoverSeedColor = themeProvider.useCoverSeedColor;
-    // 从 ThemeProvider 同步「Apple Music 风格播放页」开关状态
-    final useAmStylePlayer = themeProvider.useAmStylePlayer;
     final lyricDoubleTapToJump = themeProvider.lyricDoubleTapToJump;
     final useArtistPhotoBackground = themeProvider.useArtistPhotoBackground;
     final artistPhotoInterval = themeProvider.artistPhotoInterval;
@@ -1062,7 +1062,6 @@ class _SettingsPageState extends State<SettingsPage>
       _hideNavBarOnSecondary = hideNavBarOnSecondary;
       _useDynamicColor = useDynamicColor;
       _useCoverSeedColor = useCoverSeedColor;
-      _useAmStylePlayer = useAmStylePlayer;
       _lyricDoubleTapToJump = lyricDoubleTapToJump;
       _useArtistPhotoBackground = useArtistPhotoBackground;
       _artistPhotoInterval = artistPhotoInterval;
@@ -3645,6 +3644,12 @@ class _SettingsPageState extends State<SettingsPage>
             ),
           ),
         ),
+        AppSwitchTile(
+          title: const Text('桃音柔光黑胶视觉'),
+          subtitle: const Text('发现页顶部展示封面氛围顶光与「此刻聆听」黑胶主卡'),
+          value: themeProvider.taoToneStudioEnabled,
+          onChanged: themeProvider.setTaoToneStudioEnabled,
+        ),
         // 液态玻璃外观：Android 手机版与 Windows 桌面版显示（TV 不出现）。
         // search: 液态玻璃 玻璃 UI 液态 玻璃 悬浮底栏 悬浮播放器 liquid glass prism
         if (kLiquidGlassSupported) ...[
@@ -4824,17 +4829,13 @@ class _SettingsPageState extends State<SettingsPage>
           ),
           child: _buildStyleCards(colorScheme),
         ),
-        // tv: 两张风格卡是 GestureDetector 手写卡片，不自带焦点停点，遥控器
-        // 落不上去（真机反馈「这里遥控器点不到」）。TV 构建在卡片下方补一个
-        // 普通开关作为唯一可达入口：关 = MD3Music、开 = Apple Music。
-        // 只在 TV 包编译（kTvBuild 为 const，其它构建零改动）。
+        // 保留 TV 版 Apple Music 快捷开关，三张卡片也支持焦点选择。
         if (kTvBuild)
           AppSwitchTile(
             title: const Text('Apple Music 播放页'),
-            subtitle: const Text('关闭使用 MD3Music 播放页，开启使用 Apple Music 播放页'),
+            subtitle: const Text('开启切换到 Apple Music，关闭切换到 MD3Music。黑胶唱机可在上方选择。'),
             value: _useAmStylePlayer,
             onChanged: (v) {
-              setState(() => _useAmStylePlayer = v);
               context.read<ThemeProvider>().setUseAmStylePlayer(v);
             },
           ),
@@ -5332,14 +5333,14 @@ class _SettingsPageState extends State<SettingsPage>
         AppSwitchTile(
           title: const Text('男女对唱歌词优化'),
           value: _useDuetLayout,
-          onChanged: _useAmStylePlayer
+          onChanged: _usesAppleLyrics
               ? (v) {
                   setState(() => _useDuetLayout = v);
                   LyricPreferences.instance.setUseDuetLayout(v);
                 }
               : null,
         ),
-        // 歌词整体水平位置（仅 AM 播放页）。与「男女对唱歌词优化」互斥：
+        // 歌词整体水平位置（AM 与黑胶播放页）。与「男女对唱歌词优化」互斥：
         // 对唱开启时逐行对齐接管，下拉灰显禁用但保留已选值；关闭后恢复可用。
         // M3E 字段式下拉：初始选中值由 M3EDropdownItem.selected 表达，
         // 每次 build 按当前值重建 items；同值必须早退，避免
@@ -5358,7 +5359,7 @@ class _SettingsPageState extends State<SettingsPage>
               ),
               const Gap(AppSpacing.sm),
               TvDropdownMenu<LyricPosition>(
-                enabled: _useAmStylePlayer && !_useDuetLayout,
+                enabled: _usesAppleLyrics && !_useDuetLayout,
                 items: [
                   for (final position in LyricPosition.values)
                     M3EDropdownItem(
@@ -5390,19 +5391,19 @@ class _SettingsPageState extends State<SettingsPage>
           ),
         ),
         // 歌词动态字体颜色：当前行按「(1-比例) 白 + 比例 封面提取色」混色
-        // （仅 AM 播放器；比例在「歌词动画」页调节）
+        // （AM 与黑胶播放器；比例在「歌词动画」页调节）
         // search: 动态颜色 混色
         AppSwitchTile(
           title: const Text('歌词动态颜色'),
           value: _lyricDynamicColor,
-          onChanged: _useAmStylePlayer
+          onChanged: _usesAppleLyrics
               ? (v) {
                   setState(() => _lyricDynamicColor = v);
                   LyricPreferences.instance.setUseDynamicLyricColor(v);
                 }
               : null,
         ),
-        // 动态赋色方式：仅 AM 播放器且「歌词动态颜色」开启时显示。
+        // 动态赋色方式：AM 与黑胶播放器且「歌词动态颜色」开启时显示。
         // 「整行赋色」= 当前行统一使用封面混色（历史行为）；「渐变赋色」=
         // 扫光带内用封面原色（不混色）向白过曝、已播侧纯白，唱到之处
         // 封面色过曝成白（光学感）；「背景增透」= 条带取当前行背后实拍
@@ -5411,7 +5412,7 @@ class _SettingsPageState extends State<SettingsPage>
         // M3E 字段式下拉：初始选中值由 M3EDropdownItem.selected 表达，
         // 每次 build 按当前值重建 items；同值早退，避免 setItems 回调引发回环。
         // search: 赋色 整行 渐变 过曝 封面色 背景增透 增透
-        if (_lyricDynamicColor && _useAmStylePlayer)
+        if (_lyricDynamicColor && _usesAppleLyrics)
           ListTile(
             title: const Text('动态赋色方式'),
             subtitle: Column(
@@ -5472,7 +5473,7 @@ class _SettingsPageState extends State<SettingsPage>
             '需开启歌词动态颜色或设置歌词文字颜色',
           ),
           value: _lyricAboveLinesPlayedColor,
-          onChanged: _useAmStylePlayer
+          onChanged: _usesAppleLyrics
               ? (v) {
                   setState(() => _lyricAboveLinesPlayedColor = v);
                   LyricPreferences.instance.setUseAboveLinesPlayedColor(v);
@@ -5485,7 +5486,7 @@ class _SettingsPageState extends State<SettingsPage>
           // 标题说明了是什么，副标题只留影响决策的功耗代价
           subtitle: const Text('高功耗'),
           value: _useGaussianBlur,
-          onChanged: _useAmStylePlayer
+          onChanged: _usesAppleLyrics
               ? (v) {
                   setState(() => _useGaussianBlur = v);
                   LyricPreferences.instance.setUseGaussianBlur(v);
@@ -5496,7 +5497,7 @@ class _SettingsPageState extends State<SettingsPage>
         AppSwitchTile(
           title: const Text('歌词辉光效果'),
           value: _useGlowEffect,
-          onChanged: _useAmStylePlayer
+          onChanged: _usesAppleLyrics
               ? (v) {
                   setState(() => _useGlowEffect = v);
                   LyricPreferences.instance.setUseGlowEffect(v);
@@ -5514,7 +5515,7 @@ class _SettingsPageState extends State<SettingsPage>
             '（需开启歌词辉光效果）',
           ),
           value: _lyricGlowCharScale,
-          onChanged: _useAmStylePlayer
+          onChanged: _usesAppleLyrics
               ? (v) {
                   setState(() => _lyricGlowCharScale = v);
                   LyricPreferences.instance.setUseGlowCharScale(v);
@@ -5529,7 +5530,7 @@ class _SettingsPageState extends State<SettingsPage>
             '（默认关闭，开启后轻微增加绘制开销）',
           ),
           value: _lyricSoftEdge,
-          onChanged: _useAmStylePlayer
+          onChanged: _usesAppleLyrics
               ? (v) {
                   setState(() => _lyricSoftEdge = v);
                   LyricPreferences.instance.setSoftEdgeAntiAlias(v);
@@ -5544,7 +5545,7 @@ class _SettingsPageState extends State<SettingsPage>
           title: const Text('平衡行换行（Apple 风格）'),
           subtitle: const Text('长歌词换行时让每行长度更均匀'),
           value: _lyricLineBalanceAm,
-          onChanged: _useAmStylePlayer
+          onChanged: _usesAppleLyrics
               ? (v) {
                   setState(() => _lyricLineBalanceAm = v);
                   LyricPreferences.instance.setLineBalance(v);
@@ -5556,7 +5557,7 @@ class _SettingsPageState extends State<SettingsPage>
           title: const Text('平衡行换行（Material 风格）'),
           subtitle: const Text('长歌词换行时让每行长度更均匀'),
           value: _lyricLineBalanceMd3,
-          onChanged: _useAmStylePlayer
+          onChanged: _usesAppleLyrics
               ? null
               : (v) {
                   setState(() => _lyricLineBalanceMd3 = v);
@@ -5569,7 +5570,7 @@ class _SettingsPageState extends State<SettingsPage>
         AppSwitchTile(
           title: const Text('歌词省电模式'),
           value: _lyricEcoMode,
-          onChanged: _useAmStylePlayer
+          onChanged: _usesAppleLyrics
               ? (v) {
                   setState(() => _lyricEcoMode = v);
                   LyricPreferences.instance.setEcoMode(v);
@@ -8243,106 +8244,122 @@ class _SettingsPageState extends State<SettingsPage>
   // ─────────────────────────────────────────────────────────────────────
 
   Widget _buildStyleCards(ColorScheme colorScheme) {
+    final selected = _playerPageStyle;
     return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        _buildStyleCard(
-          colorScheme: colorScheme,
-          title: 'MD3Music',
-          subtitle: 'Material 3 风格',
-          isSelected: !_useAmStylePlayer,
-          onTap: () {
-            AppHaptics.lightImpact(HapticCategory.control);
-            setState(() => _useAmStylePlayer = false);
-            context.read<ThemeProvider>().setUseAmStylePlayer(false);
-          },
-          preview: _SettingsMd3StylePreview(colorScheme: colorScheme),
-        ),
-        const Gap(AppSpacing.lg),
-        _buildStyleCard(
-          colorScheme: colorScheme,
-          title: 'Apple Music',
-          subtitle: '模糊封面 + 逐字歌词',
-          isSelected: _useAmStylePlayer,
-          onTap: () {
-            AppHaptics.lightImpact(HapticCategory.control);
-            setState(() => _useAmStylePlayer = true);
-            context.read<ThemeProvider>().setUseAmStylePlayer(true);
-          },
-          preview: _SettingsAmStylePreview(colorScheme: colorScheme),
-        ),
+        for (final style in PlayerPageStyle.values) ...[
+          if (style != PlayerPageStyle.md3) const Gap(AppSpacing.sm),
+          Expanded(
+            child: _buildStyleCard(colorScheme, style, selected == style),
+          ),
+        ],
       ],
     );
   }
 
-  Widget _buildStyleCard({
-    required ColorScheme colorScheme,
-    required String title,
-    required String subtitle,
-    required bool isSelected,
-    required VoidCallback onTap,
-    required Widget preview,
-  }) {
-    return Expanded(
-      child: GestureDetector(
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: M3ExpressiveMotion.defaultDuration,
-          curve: M3ExpressiveMotion.expressiveEasing,
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-            color: colorScheme.surfaceContainerLow,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: isSelected
-                  ? colorScheme.primary
-                  : colorScheme.outlineVariant,
-              width: isSelected ? 2.5 : 1,
+  Widget _buildStyleCard(
+    ColorScheme colorScheme,
+    PlayerPageStyle style,
+    bool selected,
+  ) {
+    final (title, subtitle, preview) = switch (style) {
+      PlayerPageStyle.md3 => (
+        'MD3Music',
+        'Material 3 风格',
+        _SettingsMd3StylePreview(colorScheme: colorScheme),
+      ),
+      PlayerPageStyle.appleMusic => (
+        'Apple Music',
+        '模糊封面 + 逐字歌词',
+        _SettingsAmStylePreview(colorScheme: colorScheme),
+      ),
+      PlayerPageStyle.vinylStudio => (
+        '黑胶唱机',
+        '拟真黑胶 + 动态唱臂',
+        const _SettingsVinylStylePreview(),
+      ),
+    };
+    return Semantics(
+      selected: selected,
+      button: true,
+      child: Material(
+        color: colorScheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: () {
+            AppHaptics.lightImpact(HapticCategory.control);
+            context.read<ThemeProvider>().setPlayerPageStyle(style);
+          },
+          child: AnimatedContainer(
+            duration: M3ExpressiveMotion.defaultDuration,
+            curve: M3ExpressiveMotion.expressiveEasing,
+            padding: const EdgeInsets.all(6),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: selected ? colorScheme.primary : colorScheme.outlineVariant,
+                width: 2,
+              ),
             ),
-          ),
-          child: Column(
-            children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(10),
-                child: SizedBox(
-                  height: 140,
-                  width: double.infinity,
-                  // 迷你界面示意图：高度固定 140、宽度受 Expanded 约束，
-                  // 内部元素（28dp 顶栏、24dp 图标块）没有余量跟随系统字号，
-                  // 字一放大就撑破。这里豁免系统字号，让预览恒按真实比例呈现。
-                  // 「显示大小」不在此列 —— 它整页等比变化，预览随之整体缩放。
-                  child: MediaQuery(
-                    data: MediaQuery.of(
-                      context,
-                    ).copyWith(textScaler: TextScaler.noScaling),
-                    child: preview,
+            child: Column(
+              children: [
+                // 预览按同一尺寸等比缩放，小屏不会挤压示意图内的图标行。
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: SizedBox(
+                      width: 108,
+                      height: 140,
+                      child: MediaQuery(
+                        data: MediaQuery.of(context).copyWith(
+                          textScaler: TextScaler.noScaling,
+                          disableAnimations: true,
+                        ),
+                        child: preview,
+                      ),
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(height: 10),
-              Text(
-                title,
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
-                  color: isSelected
-                      ? colorScheme.primary
-                      : colorScheme.onSurface,
+                const SizedBox(height: 8),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: selected ? colorScheme.primary : colorScheme.onSurface,
+                    ),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                subtitle,
-                style: TextStyle(
-                  fontSize: 11,
-                  color: colorScheme.onSurfaceVariant,
+                const SizedBox(height: 2),
+                SizedBox(
+                  height: MediaQuery.textScalerOf(context).scale(11) * 2.6,
+                  child: Center(
+                    child: Text(
+                      subtitle,
+                      textAlign: TextAlign.center,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        height: 1.25,
+                        color: colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
                 ),
-              ),
-              if (isSelected) ...[
-                const SizedBox(height: 6),
-                Icon(Icons.check_circle, size: 20, color: colorScheme.primary),
+                const SizedBox(height: 4),
+                Icon(
+                  selected ? Icons.check_circle : Icons.radio_button_unchecked,
+                  size: 18,
+                  color: selected ? colorScheme.primary : colorScheme.outlineVariant,
+                ),
               ],
-            ],
+            ),
           ),
         ),
       ),
@@ -8579,6 +8596,49 @@ class _DesktopShortcutPanel extends StatelessWidget {
 // ─────────────────────────────────────────────────────────────────────
 // 播放器风格预览组件
 // ─────────────────────────────────────────────────────────────────────
+
+class _SettingsVinylStylePreview extends StatelessWidget {
+  const _SettingsVinylStylePreview();
+
+  @override
+  Widget build(BuildContext context) {
+    const peach = Color(0xffffb59c);
+    return DecoratedBox(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xffa56254), Color(0xff271921), Color(0xff100e14)],
+        ),
+      ),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          const VinylTurntable(
+            size: 84,
+            isPlaying: true,
+            accentColor: peach,
+            artwork: ColoredBox(
+              color: Color(0xff964f4a),
+              child: Icon(Icons.music_note, size: 17, color: peach),
+            ),
+          ),
+          const SizedBox(height: 8),
+          for (final width in [68.0, 46.0])
+            Container(
+              width: width,
+              height: 4,
+              margin: const EdgeInsets.only(bottom: 4),
+              decoration: BoxDecoration(
+                color: width == 68 ? peach : Colors.white38,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
 
 /// MD3Music 风格播放器预览：简洁的 Material 3 卡片布局。
 class _SettingsMd3StylePreview extends StatelessWidget {
