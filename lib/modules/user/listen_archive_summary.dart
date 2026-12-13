@@ -75,16 +75,7 @@ ListenPersona buildListenPersona(List<LocalHourPoint> hours) {
         percentage: total == 0 ? 0.0 : count * 100 / total,
       );
 
-  final best = periods.reduce(math.max);
-  final dominant = best * 100 >= total * 40 &&
-      periods.indexOf(best) == periods.lastIndexOf(best);
-  final (title, subtitle) = switch (dominant ? periods.indexOf(best) : -1) {
-    0 => ('晨间唤醒师', '把第一缕晨光，调成喜欢的旋律'),
-    1 => ('午后节拍控', '午后的光，正好落在节拍上'),
-    2 => ('暮色漫步者', '沿着晚风，把归途听成一首歌'),
-    3 => ('深夜吟游者', '城市睡去，耳机里的星河才亮起'),
-    _ => ('全天候乐迷', '从日出到星落，随时都有好歌相伴'),
-  };
+  final (title, subtitle) = _periodPersona(periods, total);
   return ListenPersona(
     title: title,
     subtitle: subtitle,
@@ -94,6 +85,50 @@ ListenPersona buildListenPersona(List<LocalHourPoint> hours) {
     evening: bucket(periods[2]),
     night: bucket(periods[3]),
   );
+}
+
+/// 云端只有四个六小时段，按凌晨、上午、下午、夜晚排列。
+/// 仅复用画像判定和文案，不从时段推算具体的峰值小时。
+(String, String) buildCloudListenPersona({
+  required bool historyTimeAvailable,
+  required List<int> timeBuckets,
+  int? grade,
+}) {
+  if (historyTimeAvailable && timeBuckets.length == 4) {
+    final total = timeBuckets.fold<int>(0, (sum, count) => sum + count);
+    if (total > 0) {
+      final [night, morning, afternoon, evening] = timeBuckets;
+      return _periodPersona([morning, afternoon, evening, night], total);
+    }
+  }
+  return (
+    grade == null ? '云端乐迷' : 'LV.$grade 云端乐迷',
+    '每一次重逢，都藏在熟悉的旋律里',
+  );
+}
+
+(String, String) _periodPersona(List<int> periods, int total) {
+  final best = periods.reduce(math.max);
+  final dominant = best * 100 >= total * 40 &&
+      periods.indexOf(best) == periods.lastIndexOf(best);
+  return switch (dominant ? periods.indexOf(best) : -1) {
+    0 => ('晨间唤醒师', '把第一缕晨光，调成喜欢的旋律'),
+    1 => ('午后节拍控', '午后的光，正好落在节拍上'),
+    2 => ('暮色漫步者', '沿着晚风，把归途听成一首歌'),
+    3 => ('深夜吟游者', '城市睡去，耳机里的星河才亮起'),
+    _ => ('全天候乐迷', '从日出到星落，随时都有好歌相伴'),
+  };
+}
+
+/// 云端总览和海报共用账号累计时长（秒）。
+String cloudArchiveDuration(int seconds) {
+  if (seconds <= 0) return '0 分钟';
+  final d = seconds ~/ 86400;
+  final h = (seconds % 86400) ~/ 3600;
+  final m = (seconds % 3600) ~/ 60;
+  if (d > 0) return '${d}天${h}小时';
+  if (h > 0) return '${h}小时${m}分';
+  return '$m 分钟';
 }
 
 typedef ListenHeatmapCell = ({

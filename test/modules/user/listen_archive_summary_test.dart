@@ -63,6 +63,52 @@ void main() {
     });
   });
 
+  group('云端听歌画像', () {
+    for (final (index, title) in const [
+      (0, '深夜吟游者'),
+      (1, '晨间唤醒师'),
+      (2, '午后节拍控'),
+      (3, '暮色漫步者'),
+    ]) {
+      test('云端第 $index 段独占 40% 时为$title', () {
+        final (name, subtitle) = buildCloudListenPersona(
+          historyTimeAvailable: true,
+          timeBuckets: [2, 2, 2, 2]..[index] = 4,
+          grade: 8,
+        );
+        expect(name, title);
+        expect(subtitle, isNotEmpty);
+      });
+    }
+
+    test('时段并列或占比不足时为全天候乐迷', () {
+      for (final buckets in const [[4, 4, 1, 1], [4, 3, 3, 3]]) {
+        final persona = buildCloudListenPersona(
+          historyTimeAvailable: true,
+          timeBuckets: buckets,
+        );
+        expect(persona.$1, '全天候乐迷');
+      }
+    });
+
+    test('无时间戳时忽略时段，空数据和不完整时段不推测画像', () {
+      final fallback = buildCloudListenPersona(
+        historyTimeAvailable: false,
+        timeBuckets: const [9, 0, 0, 0],
+        grade: 8,
+      );
+      expect(fallback.$1, 'LV.8 云端乐迷');
+      expect(fallback.$2, isNotEmpty);
+      for (final buckets in const <List<int>>[[], [1], [0, 0, 0, 0]]) {
+        final persona = buildCloudListenPersona(
+          historyTimeAvailable: true,
+          timeBuckets: buckets,
+        );
+        expect(persona.$1, '云端乐迷');
+      }
+    });
+  });
+
   group('听歌热力图', () {
     final now = DateTime(2024, 3, 11, 18);
     LocalDayPoint day(int ago, [int count = 1]) {

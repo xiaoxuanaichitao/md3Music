@@ -19,6 +19,8 @@ import '../../widgets/scroll_aware_app_bar.dart';
 import '../../widgets/song_list_item.dart';
 import '../artist/artist_detail_page.dart';
 import '../player/secondary_mini_player.dart';
+import 'listen_archive_poster_dialog.dart';
+import 'listen_archive_summary.dart';
 import 'local_listen_stats_view.dart';
 
 /// 听歌统计页（可视化）。
@@ -29,29 +31,35 @@ import 'local_listen_stats_view.dart';
 /// - 本地：[LocalListenStatsView]，数据来自本地库 play_records 聚合
 ///   （不依赖登录态，本地歌与未知艺人/专辑同样计入）。
 class ListenStatsPage extends StatefulWidget {
-  const ListenStatsPage({super.key});
+  const ListenStatsPage({
+    super.key,
+    this.initialSource = ListenStatsSource.cloud,
+  });
+
+  final ListenStatsSource initialSource;
 
   @override
   State<ListenStatsPage> createState() => _ListenStatsPageState();
 }
 
 class _ListenStatsPageState extends State<ListenStatsPage> {
-  /// 当前数据源。默认云端：保持既有入口语义（未登录时云端 Tab 显示
-  /// 登录引导；本地 Tab 无登录门槛，用户切过去即可看）。
-  _StatsSource _source = _StatsSource.cloud;
+  late ListenStatsSource _source;
+  bool _cloudRequested = false;
 
   @override
   void initState() {
     super.initState();
+    _source = widget.initialSource;
     // postFrame 延迟（同 PlayHistoryPage）：加载方法首个 notifyListeners
     // 同步发生，直接在 initState 调会在首帧 build 期间 markNeedsBuild 抛异常。
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+      if (!mounted || _source != ListenStatsSource.cloud) return;
       _loadAll();
     });
   }
 
   void _loadAll() {
+    _cloudRequested = true;
     final stats = context.read<ListenStatsProvider>();
     // 排行与统计同源（由 /user/history 聚合派生）：一次 force 拉齐两份排行
     // （provider 内部会翻取历史页到排名所需深度）。
@@ -89,9 +97,14 @@ class _ListenStatsPageState extends State<ListenStatsPage> {
     // 玻璃态：数据源切换条浮在顶栏下方，内容页滚到它和顶栏背后才透得出玻璃。
     // 非玻璃态仍是原来的「切换条占位 + Expanded 内容页」，逐像素不变。
     final Widget content = SecondaryMiniPlayerHost(
-      child: _source == _StatsSource.cloud
-          ? _buildBody()
-          : LocalListenStatsView(topInset: glass ? _localTopInset : 0),
+      // 在浮动切换条下方读取实测内衬，避免首个入口被遮住。
+      child: Builder(
+        builder: (context) => _source == ListenStatsSource.cloud
+            ? _buildBody(context)
+            : LocalListenStatsView(
+                topInset: glass ? MediaQuery.paddingOf(context).top : 0,
+              ),
+      ),
     );
     return Scaffold(
       // body 延伸到顶栏之下：这是「顶栏背后有内容可被采样」的前提。
@@ -125,11 +138,6 @@ class _ListenStatsPageState extends State<ListenStatsPage> {
     );
   }
 
-  /// 本地视图的顶部让位：玻璃态取 [GlassFloatingHeader] 注入的值
-  /// （浮顶栏 + 实测切换条高度），与云端 Tab 同一口径；非玻璃态为 0。
-  double get _localTopInset =>
-      glassAppBarFloats() ? MediaQuery.paddingOf(context).top : 0;
-
   /// 数据源切换（云端账号聚合 / 本地播放记录聚合）。
   Widget _buildSourceSwitch() {
     return Padding(
@@ -139,44 +147,49 @@ class _ListenStatsPageState extends State<ListenStatsPage> {
         AppSpacing.lg,
         0,
       ),
-      child: SegmentedButton<_StatsSource>(
+      child: SegmentedButton<ListenStatsSource>(
         segments: const [
           ButtonSegment(
-            value: _StatsSource.cloud,
+            value: ListenStatsSource.cloud,
             label: Text('云端'),
             icon: Icon(Icons.cloud_outlined),
           ),
           ButtonSegment(
-            value: _StatsSource.local,
+            value: ListenStatsSource.local,
             label: Text('本地'),
             icon: Icon(Icons.smartphone_outlined),
           ),
         ],
         selected: {_source},
-        onSelectionChanged: (selection) =>
-            setState(() => _source = selection.first),
+        onSelectionChanged: (selection) {
+          setState(() => _source = selection.first);
+          // 直达本地档案时，直到第一次切到云端才请求账号数据。
+          if (_source == ListenStatsSource.cloud && !_cloudRequested) {
+            _loadAll();
+          }
+        },
       ),
     );
   }
 
-  Widget _buildBody() {
-    final loggedIn = context.watch<KugouProvider>().isLoggedIn;
+  Widget _buildBody(BuildContext context) {
+    final kugou = context.watch<KugouProvider>();
+    if (!kugou.isLoggedIn) return _buildNotLoggedIn();
     final stats = context.watch<ListenStatsProvider>();
-    final grade = context.watch<KugouProvider>().gradeInfo;
-    if (!loggedIn) return _buildNotLoggedIn();
+    final grade = kugou.gradeInfo;
     final anyLoading = stats.isLoadingRanking(0) || stats.isLoadingRanking(1);
-    final weekSongs = stats.rankingSongs(0);
-    final allSongs = stats.rankingSongs(1);
-    if (!stats.isRankingLoaded(0) && !stats.isRankingLoaded(1) && anyLoading) {
+    final agg = stats.aggregate();
+    final canExport =
+        agg.totalPlays > 0 || agg.weekTotalPlays > 0 || grade != null;
+    if (!canExport &&
+        !stats.isRankingLoaded(0) &&
+        !stats.isRankingLoaded(1) &&
+        anyLoading) {
       return const Center(child: M3ELoadingIndicator());
     }
-    if (weekSongs.isEmpty && allSongs.isEmpty && !stats.historyLoaded) {
-      // 两份排行都空且历史也没拉到：整体失败态（有 error 才提示重试）
-      if (stats.rankingError(0) != null || stats.rankingError(1) != null) {
-        return _buildErrorRetry();
-      }
-    }
-    final agg = stats.aggregate();
+    final historyFailed = !stats.historyLoaded &&
+        (stats.rankingError(0) != null || stats.rankingError(1) != null);
+    if (historyFailed && !canExport) return _buildErrorRetry();
     final bool glass = glassAppBarFloats();
     // 玻璃态顶部让位由 [GlassFloatingHeader] 通过 MediaQuery.padding.top 注入
     // （= 浮顶栏 + 实测切换条高度），这里读它而不是自己估算 —— 原先写死
@@ -203,12 +216,22 @@ class _ListenStatsPageState extends State<ListenStatsPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (canExport) ...[
+              _buildCloudPosterButton(agg, grade, kugou.userInfo?.nickname),
+              const Gap(AppSpacing.md),
+            ],
             _buildOverviewCards(agg, grade),
             const Gap(AppSpacing.md),
             _buildOverviewCardsRow2(agg),
-            if (agg.historyTimeAvailable) ...[
+            if (historyFailed) ...[
+              const Gap(AppSpacing.lg),
+              _buildErrorRetry(),
+            ],
+            if (agg.historyTimeAvailable && agg.last7Days.isNotEmpty) ...[
               const Gap(AppSpacing.lg),
               _buildWeekChart(agg),
+            ],
+            if (agg.historyTimeAvailable && agg.timeBuckets.length == 4) ...[
               const Gap(AppSpacing.lg),
               _buildTimeBuckets(agg),
             ],
@@ -245,6 +268,34 @@ class _ListenStatsPageState extends State<ListenStatsPage> {
     );
   }
 
+  Widget _buildCloudPosterButton(
+    ListenStatsAggregate aggregate,
+    KugouGradeInfo? grade,
+    String? nickname,
+  ) {
+    Future<void> openPoster() => showCloudListenArchivePosterDialog(
+      context,
+      aggregate: aggregate,
+      grade: grade,
+      nickname: nickname,
+    );
+    final button = FilledButton.tonalIcon(
+      onPressed: openPoster,
+      icon: const Icon(Icons.auto_awesome, size: 18),
+      label: const Text('生成云端档案海报'),
+    );
+    return Align(
+      alignment: Alignment.centerRight,
+      child: kTvBuild
+          ? DpadFocusable(
+              debugLabel: 'listen-stats/poster',
+              onSelect: openPoster,
+              child: button,
+            )
+          : button,
+    );
+  }
+
   // ---- 总览 4 卡（EchoMusic 同款网格；色调取 ColorScheme 容器色） ----
 
   /// 总览卡行。IntrinsicHeight 提供有界高度：Row(stretch) 直接放进
@@ -260,7 +311,7 @@ class _ListenStatsPageState extends State<ListenStatsPage> {
               tone: _CardTone.primary,
               icon: Icons.schedule_outlined,
               label: '累计听歌',
-              value: _formatTotalDuration(sec),
+              value: cloudArchiveDuration(sec),
               hint: '来自云端账号累计',
             ),
           ),
@@ -941,16 +992,6 @@ class _ListenStatsPageState extends State<ListenStatsPage> {
     );
   }
 
-  String _formatTotalDuration(int seconds) {
-    if (seconds <= 0) return '0 分钟';
-    final d = seconds ~/ 86400;
-    final h = (seconds % 86400) ~/ 3600;
-    final m = (seconds % 3600) ~/ 60;
-    if (d > 0) return '$d天$h小时';
-    if (h > 0) return '$h小时$m分';
-    return '$m 分钟';
-  }
-
   double _gradeProgress(KugouGradeInfo grade) {
     final cur = (grade.pCurrentPoint ?? 0).toDouble();
     final next = (grade.pNextGradePoint ?? 1).toDouble();
@@ -961,4 +1002,4 @@ class _ListenStatsPageState extends State<ListenStatsPage> {
 enum _CardTone { primary, secondary, tertiary, surface }
 
 /// 听歌统计页数据源。
-enum _StatsSource { cloud, local }
+enum ListenStatsSource { cloud, local }

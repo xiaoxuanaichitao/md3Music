@@ -29,6 +29,7 @@ import 'kugou_account_expired_dialog.dart';
 import '../settings/settings_page.dart';
 import 'cloud_music_page.dart';
 import 'listen_ranking_page.dart';
+import 'listen_stats_page.dart';
 import 'listen_wrapped_page.dart';
 import 'blacklist_page.dart';
 import 'login_devices_page.dart';
@@ -41,7 +42,7 @@ import 'vip_status.dart';
 
 class UserCenterPage extends StatefulWidget {
   /// 可选扩展：用户中心快捷操作网格的额外条目（默认关闭，由宿主注入）。
-  /// 返回的 Widget 追加在操作网格 Row 末尾。
+  /// 返回的 Widget 追加在操作网格末尾。
   static List<Widget> Function(BuildContext context, ColorScheme cs)?
       extraActionItemsBuilder;
 
@@ -233,9 +234,21 @@ class _UserCenterPageState extends State<UserCenterPage> {
     );
   }
 
+  void _openLocalArchive() {
+    AdaptiveNav.openDetail(
+      context,
+      (_) => const ListenStatsPage(initialSource: ListenStatsSource.local),
+    );
+  }
+
   Widget _buildNotLoggedIn(ColorScheme cs, TextTheme tt) {
+    final archive = TextButton.icon(
+      onPressed: _openLocalArchive,
+      icon: const Icon(Icons.insights_outlined, size: 18),
+      label: const Text('查看本地听歌档案'),
+    );
     return Center(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(AppSpacing.xxl),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -266,6 +279,15 @@ class _UserCenterPageState extends State<UserCenterPage> {
                 rootNavigator: true,
               ).push(MaterialPageRoute(builder: (_) => const LoginPage())),
             ),
+            const Gap(AppSpacing.sm),
+            if (kTvBuild)
+              DpadFocusable(
+                debugLabel: 'user-center/local-archive',
+                onSelect: _openLocalArchive,
+                child: archive,
+              )
+            else
+              archive,
           ],
         ),
       ),
@@ -1351,27 +1373,43 @@ class _UserCenterPageState extends State<UserCenterPage> {
 
   Widget _buildActionGrid(ColorScheme cs) {
     final bool crystal = isCrystalUi(context);
-    final row = Row(
-      mainAxisAlignment: MainAxisAlignment.spaceAround,
-      children: [
-        _actionItem(cs, Icons.history, '历史', () {
-          AdaptiveNav.openDetail(context, (_) => const PlayHistoryPage());
-        }),
-        _actionItem(cs, Icons.bar_chart, '排行', () {
-          AdaptiveNav.openDetail(context, (_) => const ListenRankingPage());
-        }),
-        _actionItem(cs, Icons.auto_awesome, '年度总结', () {
-          AdaptiveNav.openDetail(context, (_) => const ListenWrappedPage());
-        }),
-        _actionItem(cs, Icons.cloud, '云盘', () {
-          AdaptiveNav.openDetail(context, (_) => const CloudMusicPage());
-        }),
-        _actionItem(cs, Icons.shopping_bag_outlined, '已购', () {
-          AdaptiveNav.openDetail(context, (_) => const PurchasedPage());
-        }),
-        // 可选扩展：宿主注入的额外操作项（默认无）
-        ...?UserCenterPage.extraActionItemsBuilder?.call(context, cs),
-      ],
+    final actions = <Widget>[
+      _actionItem(cs, Icons.history, '历史', () {
+        AdaptiveNav.openDetail(context, (_) => const PlayHistoryPage());
+      }),
+      _actionItem(cs, Icons.bar_chart, '排行', () {
+        AdaptiveNav.openDetail(context, (_) => const ListenRankingPage());
+      }),
+      _actionItem(cs, Icons.insights_outlined, '听歌档案', _openLocalArchive),
+      _actionItem(cs, Icons.auto_awesome, '年度总结', () {
+        AdaptiveNav.openDetail(context, (_) => const ListenWrappedPage());
+      }),
+      _actionItem(cs, Icons.cloud, '云盘', () {
+        AdaptiveNav.openDetail(context, (_) => const CloudMusicPage());
+      }),
+      _actionItem(cs, Icons.shopping_bag_outlined, '已购', () {
+        AdaptiveNav.openDetail(context, (_) => const PurchasedPage());
+      }),
+      // 可选扩展：宿主注入的额外操作项（默认无）
+      ...?UserCenterPage.extraActionItemsBuilder?.call(context, cs),
+    ];
+    final grid = LayoutBuilder(
+      builder: (context, constraints) {
+        // 窄屏按三列排齐两行，宽屏沿用原有的均匀间距。额外入口也可换行。
+        final width = constraints.maxWidth;
+        final compact = width < actions.length * 64;
+        return Wrap(
+          alignment: WrapAlignment.spaceAround,
+          runSpacing: AppSpacing.lg,
+          children: [
+            for (final action in actions)
+              if (compact)
+                SizedBox(width: (width / 3).floorToDouble(), child: action)
+              else
+                action,
+          ],
+        );
+      },
     );
 
     return SliverToBoxAdapter(
@@ -1389,10 +1427,10 @@ class _UserCenterPageState extends State<UserCenterPage> {
                     enTag: 'PORTAL',
                     padding: EdgeInsets.only(bottom: AppSpacing.md),
                   ),
-                  row,
+                  grid,
                 ],
               )
-            : row,
+            : grid,
       ),
     );
   }

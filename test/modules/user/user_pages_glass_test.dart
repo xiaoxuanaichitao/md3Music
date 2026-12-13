@@ -394,14 +394,16 @@ void main() {
       // 内容页铺满整屏（从 y=0 起），顶栏背后才有内容可被玻璃采样
       expect(tester.getRect(find.byType(SingleChildScrollView).first).top, 0);
       // 切换条是 Positioned 浮层，落在栏底之下而不是占 body 顶部。
-      // 分段控件的泛型参数是页面私有枚举，只能按 runtimeType 前缀找。
-      final switchFinder = find.byWidgetPredicate(
-        (w) => w.runtimeType.toString().startsWith('SegmentedButton'),
-      );
+      final switchFinder = find.byType(SegmentedButton<ListenStatsSource>);
       expect(switchFinder, findsOneWidget);
       final switchRect = tester.getRect(switchFinder);
       expect(switchRect.top, greaterThanOrEqualTo(appBarBottomOf(tester)),
           reason: '浮切换条不能压在顶栏里，实测 top=${switchRect.top}');
+      expect(
+        tester.getRect(find.text('生成云端档案海报')).top,
+        greaterThanOrEqualTo(switchRect.bottom),
+        reason: '海报入口必须完整露出在浮切换条下方',
+      );
     });
 
     testWidgets('玻璃关：逐像素回落', (tester) async {

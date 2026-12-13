@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -10,8 +11,11 @@ import '../../core/build_flags.dart';
 import '../../core/services/image_gallery_saver.dart';
 import '../../core/theme/app_dimens.dart';
 import '../../core/utils/app_toast.dart';
+import '../../providers/listen_stats_provider.dart';
 import '../../providers/local_listen_stats_provider.dart';
+import '../../services/kugou_api/kugou_models.dart';
 import 'listen_archive_rhythm.dart';
+import 'listen_archive_summary.dart' show buildCloudListenPersona, cloudArchiveDuration;
 
 /// 单独截取海报，编码完成就释放像素缓冲，不让图片驻留到文件写完。
 Future<Uint8List> captureListenArchivePng(RenderRepaintBoundary boundary) async {
@@ -30,15 +34,33 @@ Future<void> showListenArchivePosterDialog(
   BuildContext context,
   LocalListenStatsProvider stats,
 ) {
+  final range = stats.selectedRange;
+  final overview = stats.overview;
+  final persona = stats.persona;
+  final heatmap = stats.heatmap;
+  final track = stats.topTracks.firstOrNull;
+  final artist = stats.topArtists.firstOrNull;
   final poster = _ArchivePoster(
-    range: stats.selectedRange,
-    date: stats.heatmap.cells.last.day,
-    overview: stats.overview,
-    persona: stats.persona,
-    longest: stats.heatmap.longestStreakDays,
-    hours: stats.hourlyPoints,
-    track: stats.topTracks.firstOrNull,
-    artist: stats.topArtists.firstOrNull,
+    label: switch (range) {
+      LocalListenStatsRange.week => '近 7 天听歌档案',
+      LocalListenStatsRange.month => '近 30 天听歌档案',
+      LocalListenStatsRange.year => '近 365 天听歌档案',
+      LocalListenStatsRange.all => '全部听歌档案',
+    },
+    date: heatmap.cells.last.day,
+    title: persona.title,
+    subtitle: persona.subtitle,
+    metrics: [
+      ('累计听歌时长', archiveDuration(overview.playedMs)),
+      ('播放次数', '${overview.plays} 次'),
+      ('活跃天数', '${overview.activeDays} 天'),
+      ('最长连听天数', '${heatmap.longestStreakDays} 天'),
+    ],
+    note: archiveStreakScope(range),
+    track: (track?.key, track?.count),
+    artist: (artist?.key, artist?.count),
+    detail: _ArchivePoster._localRhythm(stats.hourlyPoints, persona.peakHour),
+    footer: '桃音 · 本地离线生成',
   );
   return showDialog<void>(
     context: context,
@@ -46,10 +68,55 @@ Future<void> showListenArchivePosterDialog(
   );
 }
 
+Future<void> showCloudListenArchivePosterDialog(
+  BuildContext context, {
+  required ListenStatsAggregate aggregate,
+  KugouGradeInfo? grade,
+  String? nickname,
+}) {
+  final level = grade?.pGrade;
+  final (title, subtitle) = buildCloudListenPersona(
+    historyTimeAvailable: aggregate.historyTimeAvailable,
+    timeBuckets: aggregate.timeBuckets,
+    grade: level,
+  );
+  final track = aggregate.topSongs.firstOrNull;
+  final artist = aggregate.topArtists.firstOrNull;
+  final poster = _ArchivePoster(
+    label: '云端听歌档案',
+    nickname: nickname?.trim(),
+    date: DateTime.now().toIso8601String().substring(0, 10),
+    title: title,
+    subtitle: subtitle,
+    metrics: [
+      ('累计听歌', cloudArchiveDuration(grade?.dSec ?? grade?.duration ?? 0)),
+      ('听歌等级', level == null ? '${aggregate.totalSongCount} 首上榜' : 'LV.$level'),
+      ('本周播放', '${aggregate.weekTotalPlays} 次'),
+      ('累计播放', '${aggregate.totalPlays} 次'),
+    ],
+    track: (track?.song.displayName, track?.playCount),
+    artist: (artist?.name, artist?.plays),
+    detail: _ArchivePoster._cloudDetail(aggregate),
+    footer: '桃音 · 云端数据生成',
+  );
+  return showDialog<void>(
+    context: context,
+    builder: (_) => ListenArchivePosterDialog(
+      poster: poster,
+      fileNamePrefix: 'TaoTone_CloudArchive',
+    ),
+  );
+}
+
 class ListenArchivePosterDialog extends StatefulWidget {
-  const ListenArchivePosterDialog({super.key, required this.poster});
+  const ListenArchivePosterDialog({
+    super.key,
+    required this.poster,
+    this.fileNamePrefix = 'TaoTone_ListenArchive',
+  });
 
   final Widget poster;
+  final String fileNamePrefix;
 
   @override
   State<ListenArchivePosterDialog> createState() =>
@@ -74,7 +141,7 @@ class _ListenArchivePosterDialogState extends State<ListenArchivePosterDialog> {
       final stamp = DateTime.now().millisecondsSinceEpoch;
       await ImageGallerySaver.saveBytesToGallery(
         bytes,
-        fileName: 'TaoTone_ListenArchive_$stamp.png',
+        fileName: '${widget.fileNamePrefix}_$stamp.png',
       );
       showToast(defaultTargetPlatform == TargetPlatform.windows
           ? '海报已保存到 Pictures/桃音'
@@ -166,24 +233,30 @@ class _ListenArchivePosterDialogState extends State<ListenArchivePosterDialog> {
 
 class _ArchivePoster extends StatelessWidget {
   const _ArchivePoster({
-    required this.range,
+    required this.label,
+    this.nickname,
     required this.date,
-    required this.overview,
-    required this.persona,
-    required this.longest,
-    required this.hours,
+    required this.title,
+    required this.subtitle,
+    required this.metrics,
+    this.note,
     required this.track,
     required this.artist,
+    required this.detail,
+    required this.footer,
   });
 
-  final LocalListenStatsRange range;
+  final String label;
+  final String? nickname;
   final String date;
-  final LocalOverview overview;
-  final ListenPersona persona;
-  final int longest;
-  final List<LocalHourPoint> hours;
-  final LocalTopEntry? track;
-  final LocalTopEntry? artist;
+  final String title;
+  final String subtitle;
+  final List<(String, String)> metrics;
+  final String? note;
+  final (String?, int?) track;
+  final (String?, int?) artist;
+  final Widget detail;
+  final String footer;
 
   static const _peach = Color(0xFFFFB299);
   static const _pale = Color(0xFFE3D8F0);
@@ -191,12 +264,6 @@ class _ArchivePoster extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final rangeLabel = switch (range) {
-      LocalListenStatsRange.week => '近 7 天听歌档案',
-      LocalListenStatsRange.month => '近 30 天听歌档案',
-      LocalListenStatsRange.year => '近 365 天听歌档案',
-      LocalListenStatsRange.all => '全部听歌档案',
-    };
     return Container(
       width: 360,
       height: 540,
@@ -256,24 +323,35 @@ class _ArchivePoster extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          rangeLabel,
-                          style: const TextStyle(
-                            color: _peach,
-                            letterSpacing: 1.4,
-                          ),
+                        Row(
+                          children: [
+                            Text(
+                              label,
+                              style: const TextStyle(
+                                color: _peach,
+                                letterSpacing: 1.4,
+                              ),
+                            ),
+                            if (nickname?.isNotEmpty ?? false) ...[
+                              const Text('  ·  '),
+                              Expanded(child: Text(nickname!)),
+                            ],
+                          ],
                         ),
                         const Gap(AppSpacing.sm),
-                        Text(
-                          persona.title,
-                          style: const TextStyle(
-                            fontSize: 33,
-                            fontWeight: FontWeight.w900,
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            title,
+                            style: const TextStyle(
+                              fontSize: 33,
+                              fontWeight: FontWeight.w900,
+                            ),
                           ),
                         ),
                         const Gap(AppSpacing.xs),
                         Text(
-                          persona.subtitle,
+                          subtitle,
                           style: const TextStyle(color: _pale),
                         ),
                       ],
@@ -283,53 +361,35 @@ class _ArchivePoster extends StatelessWidget {
                     children: [
                       Row(
                         children: [
-                          _metric('累计听歌时长', archiveDuration(overview.playedMs)),
-                          _metric('播放次数', '${overview.plays} 次'),
-                          _metric('活跃天数', '${overview.activeDays} 天'),
-                          _metric('最长连听天数', '$longest 天'),
+                          for (final (name, value) in metrics)
+                            _metric(name, value),
                         ],
                       ),
-                      const Gap(AppSpacing.sm),
-                      Text(
-                        archiveStreakScope(range),
-                        style: const TextStyle(fontSize: 10, color: _pale),
-                      ),
+                      if (note != null) ...[
+                        const Gap(AppSpacing.sm),
+                        Text(
+                          note!,
+                          style: const TextStyle(fontSize: 10, color: _pale),
+                        ),
+                      ],
                     ],
                   ),
                   Row(
                     children: [
-                      _highlight('TOP 1  ·  歌曲', track, Icons.music_note_rounded),
+                      _highlight('TOP 1 · 歌曲', track, Icons.music_note_rounded),
                       const Gap(AppSpacing.sm),
-                      _highlight('TOP 1  ·  艺人', artist, Icons.mic_none),
+                      _highlight('TOP 1 · 艺人', artist, Icons.mic_none),
                     ],
                   ),
-                  Column(
-                    children: [
-                      Row(
-                        children: [
-                          const Text(
-                            '24h 听歌节律',
-                            style: TextStyle(fontWeight: FontWeight.bold),
-                          ),
-                          const Spacer(),
-                          Text(
-                            '峰值 ${archiveHour(persona.peakHour)}',
-                            style: const TextStyle(color: _peach),
-                          ),
-                        ],
-                      ),
-                      const Gap(AppSpacing.sm),
-                      ListenArchiveRhythm(
-                        hours: hours,
-                        peakHour: persona.peakHour,
-                        compact: true,
-                      ),
-                    ],
-                  ),
-                  const Text(
-                    '桃音 · 本地离线生成',
+                  detail,
+                  Text(
+                    footer,
                     textAlign: TextAlign.center,
-                    style: TextStyle(color: _pale, fontSize: 11, letterSpacing: 2),
+                    style: const TextStyle(
+                      color: _pale,
+                      fontSize: 11,
+                      letterSpacing: 2,
+                    ),
                   ),
                 ],
               ),
@@ -337,6 +397,116 @@ class _ArchivePoster extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+
+  static Widget _localRhythm(List<LocalHourPoint> hours, int peakHour) {
+    return Column(
+      children: [
+        Row(
+          children: [
+            const Text(
+              '24h 听歌节律',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+            const Spacer(),
+            Text(
+              '峰值 ${archiveHour(peakHour)}',
+              style: const TextStyle(color: _peach),
+            ),
+          ],
+        ),
+        const Gap(AppSpacing.sm),
+        ListenArchiveRhythm(hours: hours, peakHour: peakHour, compact: true),
+      ],
+    );
+  }
+
+  static Widget _cloudDetail(ListenStatsAggregate aggregate) {
+    if (aggregate.historyTimeAvailable) {
+      final days = aggregate.last7Days;
+      if (days.length == 7 && days.any((day) => day.plays > 0)) {
+        return _cloudRhythm(
+          '近 7 天听歌节律',
+          [for (final point in days) '${point.day.month}/${point.day.day}'],
+          [for (final point in days) point.plays],
+        );
+      }
+      final buckets = aggregate.timeBuckets;
+      if (buckets.length == 4 && buckets.any((count) => count > 0)) {
+        return _cloudRhythm(
+          '时段听歌节律',
+          const ['凌晨', '上午', '下午', '夜晚'],
+          buckets,
+        );
+      }
+    }
+    final album = aggregate.topAlbum;
+    if (album != null) {
+      return Row(
+        children: [
+          _highlight(
+            'TOP 1 · 专辑',
+            (album.name, album.plays),
+            Icons.album_outlined,
+          ),
+        ],
+      );
+    }
+    return const Text(
+      '下一首歌，留给下次相遇。',
+      textAlign: TextAlign.center,
+      style: TextStyle(color: _pale, letterSpacing: 1.4),
+    );
+  }
+
+  static Widget _cloudRhythm(
+    String title,
+    List<String> labels,
+    List<int> counts,
+  ) {
+    // 时间维度统计历史条数，不能与排行榜的累计播放次数混用。
+    final peak = counts.reduce(math.max);
+    return Column(
+      children: [
+        Row(
+          children: [
+            Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
+            const Spacer(),
+            Text('峰值 $peak 条记录', style: const TextStyle(color: _peach)),
+          ],
+        ),
+        const Gap(AppSpacing.sm),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            for (final (i, count) in counts.indexed)
+              Expanded(
+                child: Column(
+                  children: [
+                    Container(
+                      height: 4.0 + 40 * count / peak,
+                      width: 22,
+                      decoration: BoxDecoration(
+                        borderRadius: AppRadius.smAll,
+                        color: count == peak
+                            ? const Color(0xFFFFE2A8)
+                            : count == 0
+                                ? _pale.withValues(alpha: 0.24)
+                                : _peach,
+                      ),
+                    ),
+                    const Gap(AppSpacing.xs),
+                    Text(
+                      labels[i],
+                      style: const TextStyle(color: _pale, fontSize: 11),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ],
     );
   }
 
@@ -358,7 +528,8 @@ class _ArchivePoster extends StatelessWidget {
     );
   }
 
-  Widget _highlight(String label, LocalTopEntry? entry, IconData icon) {
+  static Widget _highlight(String label, (String?, int?) entry, IconData icon) {
+    final (name, plays) = entry;
     return Expanded(
       child: Container(
         padding: const EdgeInsets.all(AppSpacing.md),
@@ -384,12 +555,12 @@ class _ArchivePoster extends StatelessWidget {
             ),
             const Gap(AppSpacing.sm),
             Text(
-              entry?.key ?? '暂无记录',
+              name == null || name.trim().isEmpty ? '暂无记录' : name,
               style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
             ),
             const Gap(AppSpacing.xs),
             Text(
-              '${entry?.count ?? 0} 次播放',
+              plays == null ? '—' : '$plays 次播放',
               style: const TextStyle(color: _pale),
             ),
           ],
