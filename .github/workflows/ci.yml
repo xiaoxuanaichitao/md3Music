@@ -278,7 +278,8 @@ jobs:
       - name: Create TaoTone Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ env.VER }}-b${{ github.run_number }}
+          # 使用纯 vX.Y.Z tag（不带 -b<run_number>），兼容 <= v6.6.3 旧版 Windows 客户端的版本校验。
+          tag_name: v${{ env.VER }}
           name: 桃音 v${{ env.VER }}
           body: |
             ## 桃音 v${{ env.VER }}（个人专版）

@@ -269,4 +269,103 @@ void main() {
       throwsStateError,
     );
   });
+
+  test('更新包准备失败写出 .failed 前已清理暂存目录，且不残留未消费的失败结果文件', () async {
+    final root = await Directory.systemTemp.createTemp('md3-updater-cleanup-');
+    final appDir = await Directory('${root.path}\\App').create();
+    await File('${appDir.path}\\md3Music.exe').writeAsBytes(const [0]);
+    final payloadDir = await Directory('${root.path}\\payload\\App').create(
+      recursive: true,
+    );
+    // 用任意有效的 Windows 系统可执行文件来触发版本不匹配（ProductVersion != 9.9.9）
+    final systemExe = File('${Platform.environment['SystemRoot'] ?? r'C:\Windows'}\\System32\\cmd.exe');
+    await systemExe.copy('${payloadDir.path}\\md3Music.exe');
+    final archive = File('${root.path}\\update.zip');
+    String quote(String path) => path.replaceAll("'", "''");
+    final zipResult = await Process.run('powershell.exe', [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      "Compress-Archive -Path '${quote(payloadDir.path)}' -DestinationPath '${quote(archive.path)}' -Force",
+    ]);
+    expect(zipResult.exitCode, 0, reason: '${zipResult.stderr}');
+
+    final script = File('${root.path}\\updater.ps1');
+    final ready = File('${script.path}.ready');
+    final failed = File('${script.path}.failed');
+    final status = File('${root.path}\\windows-update-result.json');
+    await script.writeAsBytes(
+      utf8.encode('\uFEFF${WindowsUpdateService.updaterScriptForTest}'),
+      flush: true,
+    );
+
+    final updater = await Process.start('powershell.exe', [
+      '-NoProfile',
+      '-NonInteractive',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-WindowStyle',
+      'Hidden',
+      '-File',
+      script.path,
+      '-AppProcessId',
+      '$pid',
+      '-ArchivePath',
+      archive.path,
+      '-TargetPath',
+      appDir.path,
+      '-ExpectedVersion',
+      '9.9.9',
+      '-StatusPath',
+      status.path,
+      '-ReadyPath',
+      ready.path,
+    ], workingDirectory: root.path);
+    updater.stdout.drain<void>();
+    final errors = StringBuffer();
+    updater.stderr.transform(const Utf8Decoder(allowMalformed: true)).listen(
+      errors.write,
+    );
+    await updater.stdin.close();
+
+    addTearDown(() async {
+      updater.kill();
+      await updater.exitCode.timeout(
+        const Duration(seconds: 3),
+        onTimeout: () => -1,
+      );
+      if (await root.exists()) {
+        await root.delete(recursive: true);
+      }
+    });
+
+    final deadline = DateTime.now().add(const Duration(seconds: 20));
+    while (!await failed.exists() && DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    expect(await failed.exists(), isTrue, reason: '应当触发版本校验失败：$errors');
+    // 复现宿主进程检测到 .failed 后立即 kill 更新器的时序
+    updater.kill();
+    await updater.exitCode.timeout(
+      const Duration(seconds: 3),
+      onTimeout: () => -1,
+    );
+
+    final leftover = root
+        .listSync()
+        .whereType<Directory>()
+        .map((d) => d.path.split(Platform.pathSeparator).last)
+        .where(
+          (name) =>
+              name.startsWith('.md3music-update-') ||
+              name.startsWith('App.new-'),
+        )
+        .toList();
+    expect(leftover, isEmpty, reason: '写 .failed 前必须已清理临时目录，实际残留：$leftover');
+    expect(
+      await status.exists(),
+      isFalse,
+      reason: '交接前（弹窗内联报错）不应写入重启结果文件，避免下次启动误弹旧失败提示',
+    );
+  }, skip: !Platform.isWindows);
 }

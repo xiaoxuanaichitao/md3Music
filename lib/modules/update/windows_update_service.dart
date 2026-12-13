@@ -226,6 +226,15 @@ class WindowsUpdateService {
     } catch (_) {
       // 交接失败时取消该安装器，避免用户重试后残留多个等待退出的更新进程。
       updater.kill();
+      await updater.exitCode
+          .timeout(const Duration(seconds: 2), onTimeout: () => -1);
+      for (final tempFile in [failed, ready, script]) {
+        try {
+          if (await tempFile.exists()) await tempFile.delete();
+        } on FileSystemException {
+          // 清理临时标记失败不影响主错误抛出
+        }
+      }
       rethrow;
     }
   }
@@ -266,6 +275,9 @@ class WindowsUpdateService {
     }
   }
 
+  @visibleForTesting
+  static String get updaterScriptForTest => _updaterScript;
+
   static const String _updaterScript = r'''
 param(
   [Parameter(Mandatory=$true)][int]$AppProcessId,
@@ -283,6 +295,11 @@ $StagePath = Join-Path $ParentPath ".md3music-update-$Token"
 $BackupPath = Join-Path $ParentPath ".md3music-backup-$Token"
 $ScriptPath = $PSCommandPath
 $LogPath = Join-Path $env:TEMP "md3music-updater-$AppProcessId.log"
+$ReadyWritten = $false
+function Clear-UpdateTempDirs {
+  Remove-Item -LiteralPath $StagePath -Recurse -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath "$TargetPath.new-$Token" -Recurse -Force -ErrorAction SilentlyContinue
+}
 function Write-UpdateLog([string]$Message) {
   Add-Content -LiteralPath $LogPath -Value "$(Get-Date -Format o) $Message" -Encoding UTF8
 }
@@ -360,6 +377,7 @@ try {
   if ($ActualVersion -ne $ExpectedVersion) { throw "更新包版本不匹配：预期 $ExpectedVersion，实际 $ActualVersion" }
   Write-UpdateLog "更新文件已暂存并校验为 v$ActualVersion，等待旧进程退出"
   [System.IO.File]::WriteAllText($ReadyPath, '')
+  $ReadyWritten = $true
   $ExitDeadline = (Get-Date).AddSeconds(45)
   while (Get-Process -Id $AppProcessId -ErrorAction SilentlyContinue) {
     if ((Get-Date) -gt $ExitDeadline) { throw '当前程序未能退出，已取消覆盖安装' }
@@ -403,13 +421,17 @@ try {
       Write-UpdateLog "重新启动当前版本失败：$($_.Exception.Message)"
     }
   }
-  Write-UpdateStatus 'failed' $FailureMessage
+  # 先清理暂存与预备目录再写 .failed：宿主进程检测到 .failed 后会立即 kill 更新器，
+  # 不能把目录清理推迟到 Show-UpdateResult 之后的 finally，否则会残留 .md3music-update-* / App.new-*。
+  Clear-UpdateTempDirs
+  if ($ReadyWritten) {
+    Write-UpdateStatus 'failed' $FailureMessage
+  }
   [System.IO.File]::WriteAllText(($ScriptPath + '.failed'), '')
   Show-UpdateResult "更新失败：$FailureMessage。原版本已保留。日志：$LogPath" $true
   exit 1
 } finally {
-  Remove-Item -LiteralPath $StagePath -Recurse -Force -ErrorAction SilentlyContinue
-  Remove-Item -LiteralPath "$TargetPath.new-$Token" -Recurse -Force -ErrorAction SilentlyContinue
+  Clear-UpdateTempDirs
   if (Test-Path -LiteralPath $BackupPath) { Write-UpdateLog "原版本备份保留于：$BackupPath" }
   Remove-Item -LiteralPath $ScriptPath -Force -ErrorAction SilentlyContinue
 }
