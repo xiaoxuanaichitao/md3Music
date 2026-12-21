@@ -17,6 +17,7 @@ import '../../services/kugou_api/kugou_models.dart';
 import '../../widgets/glass_floating_header.dart';
 import '../../widgets/scroll_aware_app_bar.dart';
 import '../../widgets/song_list_item.dart';
+import '../../widgets/studio_motion/studio_motion.dart';
 import '../artist/artist_detail_page.dart';
 import '../player/secondary_mini_player.dart';
 import 'listen_archive_poster_dialog.dart';
@@ -279,10 +280,12 @@ class _ListenStatsPageState extends State<ListenStatsPage> {
       grade: grade,
       nickname: nickname,
     );
-    final button = FilledButton.tonalIcon(
-      onPressed: openPoster,
-      icon: const Icon(Icons.auto_awesome, size: 18),
-      label: const Text('生成云端档案海报'),
+    final button = StudioClickSpark(
+      child: FilledButton.tonalIcon(
+        onPressed: openPoster,
+        icon: const Icon(Icons.auto_awesome, size: 18),
+        label: const Text('生成云端档案海报'),
+      ),
     );
     return Align(
       alignment: Alignment.centerRight,
@@ -307,6 +310,7 @@ class _ListenStatsPageState extends State<ListenStatsPage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Expanded(
+            flex: 13,
             child: _overviewCard(
               tone: _CardTone.primary,
               icon: Icons.schedule_outlined,
@@ -317,6 +321,7 @@ class _ListenStatsPageState extends State<ListenStatsPage> {
           ),
           const Gap(AppSpacing.md),
           Expanded(
+            flex: 10,
             child: _overviewCard(
               tone: _CardTone.secondary,
               icon: Icons.military_tech_outlined,
@@ -341,6 +346,7 @@ class _ListenStatsPageState extends State<ListenStatsPage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Expanded(
+            flex: 10,
             child: _overviewCard(
               tone: _CardTone.tertiary,
               icon: Icons.local_fire_department_outlined,
@@ -351,6 +357,7 @@ class _ListenStatsPageState extends State<ListenStatsPage> {
           ),
           const Gap(AppSpacing.md),
           Expanded(
+            flex: 13,
             child: _overviewCard(
               tone: _CardTone.surface,
               icon: Icons.bar_chart,
@@ -383,22 +390,11 @@ class _ListenStatsPageState extends State<ListenStatsPage> {
         style: style,
       );
     }
-    // 必须用 IntTween：Tween<int> 的默认 lerp 会算出 double 而抛
-    // "Cannot lerp between" 异常（IntTween 内部会 round）。
-    // 时长取 M3 standard 400ms：进场动画需在既有测试 harness 的
-    // 400ms pump 窗口内收敛到终值（assert 断言的是终值文本）。
-    return TweenAnimationBuilder<int>(
-      tween: IntTween(begin: 0, end: numericValue),
+    return StudioCountUp(
+      value: numericValue,
       duration: M3ExpressiveMotion.defaultDuration,
-      curve: Curves.easeOutCubic,
-      builder: (context, current, _) {
-        return Text(
-          '${match.group(1)}$current${match.group(3)}',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: style,
-        );
-      },
+      formatter: (n) => '${match.group(1)}$n${match.group(3)}',
+      style: style,
     );
   }
 
@@ -418,12 +414,10 @@ class _ListenStatsPageState extends State<ListenStatsPage> {
       _CardTone.surface => (cs.surfaceContainerHigh, cs.onSurface),
     };
 
-    return Container(
+    return StudioSpotlightCard(
       padding: const EdgeInsets.all(AppSpacing.md),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(AppRadius.lg),
-      ),
+      color: bg,
+      borderRadius: BorderRadius.circular(AppRadius.lg),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
@@ -432,10 +426,12 @@ class _ListenStatsPageState extends State<ListenStatsPage> {
             children: [
               Icon(icon, size: 16, color: fg.withValues(alpha: 0.7)),
               const Gap(AppSpacing.xs),
-              Text(
-                label,
-                style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  color: fg.withValues(alpha: 0.7),
+              Flexible(
+                child: Text(
+                  label,
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: fg.withValues(alpha: 0.7),
+                  ),
                 ),
               ),
             ],

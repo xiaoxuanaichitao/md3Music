@@ -34,6 +34,7 @@ import '../../widgets/playback_status_feedback.dart';
 import '../../widgets/player_artwork_image.dart';
 import '../../widgets/player_playlist_view.dart';
 import '../../widgets/player_seek_bar.dart';
+import '../../widgets/studio_motion/studio_motion.dart';
 import 'audio_quality_dialog.dart';
 import 'comment_compose_sheet.dart';
 import 'comments_view.dart';
@@ -540,13 +541,17 @@ class _VinylStudioFullPlayerState extends State<VinylStudioFullPlayer> {
                   fit: BoxFit.scaleDown,
                   child: !wide && song != null
                       ? _pageDots(player.showsCommentsFor(song))
-                      : Text(
-                          'TAOTONE VINYL   ·   ${player.currentQualityLabel}',
-                          style: const TextStyle(
-                            fontSize: 11,
-                            letterSpacing: 1.6,
-                            fontWeight: FontWeight.w600,
-                            color: Colors.white70,
+                      : StudioShinyText(
+                          active: player.isPlaying,
+                          color: _peach,
+                          child: Text(
+                            'TAOTONE VINYL   ·   ${player.currentQualityLabel}',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              letterSpacing: 1.6,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.white70,
+                            ),
                           ),
                         ),
                 ),
@@ -828,17 +833,20 @@ class _VinylStudioFullPlayerState extends State<VinylStudioFullPlayer> {
               final favorite = song.isOnline
                   ? context.watch<FavoritesProvider>().isFavorite(song.id)
                   : context.watch<LocalFavoritesProvider>().isFavorite(song.id);
-              return _icon(
-                favorite ? '取消收藏' : '收藏',
-                favorite ? Icons.favorite : Icons.favorite_border,
-                () {
-                  if (song.isOnline) {
-                    context.read<FavoritesProvider>().toggleFavorite(song);
-                  } else {
-                    context.read<LocalFavoritesProvider>().toggleFavorite(song.id);
-                  }
-                },
-                color: favorite ? _peach : Colors.white,
+              return StudioClickSpark(
+                color: _peach,
+                child: _icon(
+                  favorite ? '取消收藏' : '收藏',
+                  favorite ? Icons.favorite : Icons.favorite_border,
+                  () {
+                    if (song.isOnline) {
+                      context.read<FavoritesProvider>().toggleFavorite(song);
+                    } else {
+                      context.read<LocalFavoritesProvider>().toggleFavorite(song.id);
+                    }
+                  },
+                  color: favorite ? _peach : Colors.white,
+                ),
               );
             },
           ),
@@ -877,30 +885,39 @@ class _VinylStudioFullPlayerState extends State<VinylStudioFullPlayer> {
     return InkWell(
       onTap: _openLyrics,
       borderRadius: BorderRadius.circular(12),
-      child: Container(
-        height: compact ? 42 : 62,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-        margin: EdgeInsets.only(top: compact ? 0 : 8),
-        decoration: BoxDecoration(
-          color: const Color(0x12ffffff),
+      child: Padding(
+        padding: EdgeInsets.only(top: compact ? 0 : 8),
+        child: StudioMovingBorder(
+          active: player.isPlaying,
           borderRadius: BorderRadius.circular(12),
-        ),
-        child: ValueListenableBuilder<Duration>(
-          valueListenable: player.positionNotifier,
-          builder: (_, position, _) {
-            if (_lines.isEmpty) return _label(_placeholder, 14, Colors.white70);
-            final i = AppleLyricsView.findCurrentLineIndex(
-              _lines,
-              _lyricTime(position),
-            );
-            final next = i + 1 < _lines.length ? _lines[i + 1].text : '';
-            return Column(
-              children: [
-                Expanded(child: _label(_lines[i].text, 15, _peach, bold: true)),
-                Expanded(child: _label(next, 13, Colors.white60)),
-              ],
-            );
-          },
+          borderWidth: 0.85,
+          baseColor: const Color(0x22FFB59C),
+          glowColor: _peach,
+          child: Container(
+            height: compact ? 42 : 62,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+            decoration: BoxDecoration(
+              color: const Color(0x12ffffff),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: ValueListenableBuilder<Duration>(
+              valueListenable: player.positionNotifier,
+              builder: (_, position, _) {
+                if (_lines.isEmpty) return _label(_placeholder, 14, Colors.white70);
+                final i = AppleLyricsView.findCurrentLineIndex(
+                  _lines,
+                  _lyricTime(position),
+                );
+                final next = i + 1 < _lines.length ? _lines[i + 1].text : '';
+                return Column(
+                  children: [
+                    Expanded(child: _label(_lines[i].text, 15, _peach, bold: true)),
+                    Expanded(child: _label(next, 13, Colors.white60)),
+                  ],
+                );
+              },
+            ),
+          ),
         ),
       ),
     );
@@ -1050,24 +1067,27 @@ class _VinylStudioFullPlayerState extends State<VinylStudioFullPlayer> {
                 : Colors.white60,
           ),
           _icon('上一首', Icons.skip_previous_rounded, player.previous, size: 36),
-          DecoratedBox(
-            decoration: const BoxDecoration(
-              shape: BoxShape.circle,
-              boxShadow: [BoxShadow(color: Color(0x55ff936b), blurRadius: 22)],
-            ),
-            child: SizedBox.square(
-              dimension: diameter,
-              child: IconButton.filled(
-                tooltip: playing ? '暂停' : '播放',
-                style: IconButton.styleFrom(
-                  padding: EdgeInsets.zero,
-                  shape: const CircleBorder(),
-                  foregroundColor: const Color(0xff301919),
-                  backgroundColor: _peach,
+          StudioClickSpark(
+            color: _peach,
+            child: DecoratedBox(
+              decoration: const BoxDecoration(
+                shape: BoxShape.circle,
+                boxShadow: [BoxShadow(color: Color(0x55ff936b), blurRadius: 22)],
+              ),
+              child: SizedBox.square(
+                dimension: diameter,
+                child: IconButton.filled(
+                  tooltip: playing ? '暂停' : '播放',
+                  style: IconButton.styleFrom(
+                    padding: EdgeInsets.zero,
+                    shape: const CircleBorder(),
+                    foregroundColor: const Color(0xff301919),
+                    backgroundColor: _peach,
+                  ),
+                  iconSize: diameter * 0.62,
+                  icon: Icon(playing ? Icons.pause_rounded : Icons.play_arrow_rounded),
+                  onPressed: playing ? player.pause : player.resume,
                 ),
-                iconSize: diameter * 0.62,
-                icon: Icon(playing ? Icons.pause_rounded : Icons.play_arrow_rounded),
-                onPressed: playing ? player.pause : player.resume,
               ),
             ),
           ),

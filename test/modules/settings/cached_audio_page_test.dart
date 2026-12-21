@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -91,9 +93,40 @@ void main() {
     expect(top('山谷'), lessThan(top('海风')));
     expect(top('海风'), lessThan(top('夜雨')));
 
-    await tester.tap(find.byTooltip('删除缓存').first);
+    final target = cache.cachedEntries.singleWhere((e) => e.hash == '山谷');
+    final delete = find.descendant(
+      of: find.byKey(ValueKey(target.fileName)),
+      matching: find.byTooltip('删除缓存'),
+    );
+    await tester.ensureVisible(delete);
     await tester.pumpAndSettle();
-    await tester.pump(const Duration(seconds: 2));
+    expect(delete.hitTestable(), findsOneWidget);
+    await tester.tap(delete);
+    await tester.pump();
+
+    // init 的 Future 在 setUp 中创建。同步删文件、提交索引之后才通知。
+    await tester.runAsync(() async {
+      final removed = Completer<void>();
+      void check() {
+        if (!removed.isCompleted &&
+            !cache.cachedEntries.any((e) => e.fileName == target.fileName)) {
+          removed.complete();
+        }
+      }
+
+      cache.addListener(check);
+      try {
+        check();
+        await removed.future.timeout(const Duration(seconds: 5));
+      } finally {
+        cache.removeListener(check);
+      }
+      expect(await File(target.filePath).exists(), isFalse);
+      final index = File.fromUri(dir.uri.resolve('index.json'));
+      final entries = jsonDecode(await index.readAsString()) as Map;
+      expect(entries.values.map((e) => e['hash']), unorderedEquals(['海风', '夜雨']));
+    });
+    await tester.pumpAndSettle();
     expect(find.text('山谷'), findsNothing);
     expect(find.text('共 2 首'), findsOneWidget);
     expect(find.text('已用 1.5 KB / 512 MB'), findsOneWidget);

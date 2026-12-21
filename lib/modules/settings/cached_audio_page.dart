@@ -8,6 +8,7 @@ import '../../providers/player_provider.dart';
 import '../../widgets/glass/glass_dialog.dart';
 import '../../widgets/scroll_aware_app_bar.dart';
 import '../../widgets/smart_artwork_image.dart';
+import '../../widgets/studio_motion/studio_motion.dart';
 import '../player/secondary_mini_player.dart';
 
 enum _Sort {
@@ -158,8 +159,7 @@ class _CachedAudioPageState extends State<CachedAudioPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Card.filled(
-          margin: EdgeInsets.zero,
+        StudioSpotlightCard(
           color: theme.colorScheme.secondaryContainer,
           child: Padding(
             padding: const EdgeInsets.all(16),
@@ -175,11 +175,14 @@ class _CachedAudioPageState extends State<CachedAudioPage> {
                   ],
                 ),
                 const SizedBox(height: 12),
-                TweenAnimationBuilder<double>(
-                  tween: Tween<double>(end: ratio.clamp(0.0, 1.0).toDouble()),
-                  duration: const Duration(milliseconds: 240),
-                  builder: (_, value, _) => LinearProgressIndicator(value: value),
-                ),
+                if (MediaQuery.disableAnimationsOf(context))
+                  LinearProgressIndicator(value: ratio.clamp(0.0, 1.0).toDouble())
+                else
+                  TweenAnimationBuilder<double>(
+                    tween: Tween<double>(end: ratio.clamp(0.0, 1.0).toDouble()),
+                    duration: const Duration(milliseconds: 240),
+                    builder: (_, value, _) => LinearProgressIndicator(value: value),
+                  ),
                 const SizedBox(height: 12),
                 const Text('已缓存音频直接保存在本机，点击可 0 流量离线秒播'),
                 const SizedBox(height: 16),

@@ -14,6 +14,7 @@ import '../modules/user/listen_stats_page.dart';
 import '../providers/player_provider.dart';
 import '../providers/theme_provider.dart';
 import 'smart_artwork_image.dart';
+import 'studio_motion/studio_motion.dart';
 
 (String title, String subtitle) taoToneGreetingForHour(int hour) => switch (hour) {
   >= 5 && < 11 => ('晨光序曲', '用一首好歌，唤醒清晨的节拍'),
@@ -70,27 +71,25 @@ class _TaoToneNowHeroCardState extends State<TaoToneNowHeroCard> {
       ),
     );
 
+    final surface = BoxDecoration(
+      gradient: LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [
+          Color.alphaBlend(
+            colors.primary.withValues(alpha: dark ? 0.10 : 0.06),
+            colors.surfaceContainerLow,
+          ),
+          Color.alphaBlend(
+            tint.withValues(alpha: dark ? 0.24 : 0.16),
+            colors.surfaceContainerLow,
+          ),
+        ],
+      ),
+    );
     return DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(24),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            Color.alphaBlend(
-              colors.primary.withValues(alpha: dark ? 0.10 : 0.06),
-              colors.surfaceContainerLow,
-            ),
-            Color.alphaBlend(
-              tint.withValues(alpha: dark ? 0.24 : 0.16),
-              colors.surfaceContainerLow,
-            ),
-          ],
-        ),
-        border: Border.all(
-          color: colors.onSurface.withValues(alpha: dark ? 0.12 : 0.08),
-          width: 0.7,
-        ),
         boxShadow: [
           BoxShadow(
             color: tint.withValues(alpha: dark ? 0.14 : 0.10),
@@ -106,42 +105,54 @@ class _TaoToneNowHeroCardState extends State<TaoToneNowHeroCard> {
         builder: (context, playback, _) {
           final (song, playing) = playback;
           final actions = _actions(song, playing, vinyl);
-          return LayoutBuilder(
-            builder: (context, constraints) {
-              final compact = constraints.maxWidth < 480;
-              final size = constraints.maxWidth >= 640
-                  ? 128.0
-                  : (constraints.maxWidth * 0.30).clamp(80.0, 112.0).toDouble();
-              final details = _details(
-                theme,
-                song,
-                playing,
-                compact: compact,
-                actions: compact ? null : actions,
-              );
-              return Semantics(
-                container: true,
-                label: '桃音 · 此刻聆听',
-                child: Padding(
-                  padding: EdgeInsets.all(compact ? 16 : 24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(child: details),
-                          const SizedBox(width: 12),
-                          _record(song, playing, size, tint),
-                        ],
+          return StudioGlareCard(
+            borderRadius: BorderRadius.circular(24),
+            child: StudioMovingBorder(
+              active: song != null && playing,
+              borderRadius: BorderRadius.circular(24),
+              baseColor: colors.onSurface.withValues(alpha: dark ? 0.12 : 0.08),
+              glowColor: Color.lerp(tint, const Color(0xFFFFB59C), 0.32)!,
+              child: DecoratedBox(
+                decoration: surface,
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final compact = constraints.maxWidth < 480;
+                    final size = constraints.maxWidth >= 640
+                        ? 128.0
+                        : (constraints.maxWidth * 0.30).clamp(96.0, 112.0).toDouble();
+                    final details = _details(
+                      theme,
+                      song,
+                      playing,
+                      compact: compact,
+                      actions: compact ? null : actions,
+                    );
+                    return Semantics(
+                      container: true,
+                      label: '桃音 · 此刻聆听',
+                      child: Padding(
+                        padding: EdgeInsets.all(compact ? 16 : 24),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(child: details),
+                                const SizedBox(width: 12),
+                                _record(song, playing, size, tint),
+                              ],
+                            ),
+                            // 窄屏按钮可用整张卡片的宽度，字号增大时自然换行。
+                            if (compact) actions,
+                          ],
+                        ),
                       ),
-                      // 窄屏按钮可用整张卡片的宽度，字号增大时自然换行。
-                      if (compact) actions,
-                    ],
-                  ),
+                    );
+                  },
                 ),
-              );
-            },
+              ),
+            ),
           );
         },
       ),
@@ -176,12 +187,15 @@ class _TaoToneNowHeroCardState extends State<TaoToneNowHeroCard> {
                   horizontal: 10,
                   vertical: 5,
                 ),
-                child: Text(
-                  '桃音 STUDIO',
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: colors.primary,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 1,
+                child: StudioShinyText(
+                  active: song != null && playing,
+                  child: Text(
+                    '桃音 STUDIO',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: colors.primary,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 1,
+                    ),
                   ),
                 ),
               ),
@@ -317,9 +331,11 @@ class _TaoToneNowHeroCardState extends State<TaoToneNowHeroCard> {
       ],
     );
     return _focus(
-      tonal
-          ? FilledButton.tonal(onPressed: onPressed, style: style, child: child)
-          : FilledButton(onPressed: onPressed, style: style, child: child),
+      StudioClickSpark(
+        child: tonal
+            ? FilledButton.tonal(onPressed: onPressed, style: style, child: child)
+            : FilledButton(onPressed: onPressed, style: style, child: child),
+      ),
       onPressed,
     );
   }

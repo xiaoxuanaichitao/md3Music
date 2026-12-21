@@ -7,6 +7,7 @@ import '../../core/build_flags.dart';
 import '../../core/theme/app_dimens.dart';
 import '../../core/utils/app_toast.dart';
 import '../../providers/local_listen_stats_provider.dart';
+import '../../widgets/studio_motion/studio_motion.dart';
 import 'listen_archive_poster_dialog.dart';
 import 'listen_archive_rhythm.dart';
 
@@ -198,7 +199,7 @@ class _LocalListenStatsViewState extends State<LocalListenStatsView> {
     );
   }
 
-  // ---- 概览 2x2 卡（色调取 ColorScheme 容器色，同云端总览卡风格） ----
+  // 两行交错排列，给时长和双项统计留出更多宽度。
 
   Widget _buildOverview(LocalOverview ov) {
     return Column(
@@ -208,20 +209,22 @@ class _LocalListenStatsViewState extends State<LocalListenStatsView> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Expanded(
-                child: _overviewCard(
-                  tone: _CardTone.primary,
-                  icon: Icons.play_circle_outline,
-                  label: '播放次数',
-                  value: '${ov.plays} 次',
-                ),
-              ),
-              const Gap(AppSpacing.md),
-              Expanded(
+                flex: 13,
                 child: _overviewCard(
                   tone: _CardTone.secondary,
                   icon: Icons.schedule_outlined,
                   label: '净听时长',
-                  value: archiveDuration(ov.playedMs),
+                  value: Text(archiveDuration(ov.playedMs)),
+                ),
+              ),
+              const Gap(AppSpacing.md),
+              Expanded(
+                flex: 10,
+                child: _overviewCard(
+                  tone: _CardTone.primary,
+                  icon: Icons.play_circle_outline,
+                  label: '播放次数',
+                  value: StudioCountUp(value: ov.plays, formatter: (n) => '$n 次'),
                 ),
               ),
             ],
@@ -233,20 +236,22 @@ class _LocalListenStatsViewState extends State<LocalListenStatsView> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Expanded(
+                flex: 10,
                 child: _overviewCard(
                   tone: _CardTone.tertiary,
                   icon: Icons.local_fire_department_outlined,
                   label: '活跃天数',
-                  value: '${ov.activeDays} 天',
+                  value: StudioCountUp(value: ov.activeDays, formatter: (n) => '$n 天'),
                 ),
               ),
               const Gap(AppSpacing.md),
               Expanded(
+                flex: 13,
                 child: _overviewCard(
                   tone: _CardTone.surface,
                   icon: Icons.person_outline,
                   label: '曲目 / 艺人',
-                  value: '${ov.distinctTracks} / ${ov.distinctArtists}',
+                  value: Text('${ov.distinctTracks} / ${ov.distinctArtists}'),
                   hint: '去重曲目数 / 艺人数',
                 ),
               ),
@@ -261,7 +266,7 @@ class _LocalListenStatsViewState extends State<LocalListenStatsView> {
     required _CardTone tone,
     required IconData icon,
     required String label,
-    required String value,
+    required Widget value,
     String? hint,
   }) {
     final cs = Theme.of(context).colorScheme;
@@ -271,12 +276,10 @@ class _LocalListenStatsViewState extends State<LocalListenStatsView> {
       _CardTone.tertiary => (cs.tertiaryContainer, cs.onTertiaryContainer),
       _CardTone.surface => (cs.surfaceContainerHigh, cs.onSurface),
     };
-    return Container(
+    return StudioSpotlightCard(
       padding: const EdgeInsets.all(AppSpacing.md),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(AppRadius.lg),
-      ),
+      color: bg,
+      borderRadius: BorderRadius.circular(AppRadius.lg),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
@@ -296,13 +299,15 @@ class _LocalListenStatsViewState extends State<LocalListenStatsView> {
             ],
           ),
           const Gap(AppSpacing.xs),
-          Text(
-            value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.titleLarge?.copyWith(
-              fontWeight: FontWeight.w800,
-              color: fg,
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: DefaultTextStyle(
+              style: Theme.of(context).textTheme.titleLarge!.copyWith(
+                fontWeight: FontWeight.w800,
+                color: fg,
+              ),
+              child: value,
             ),
           ),
           if (hint != null) ...[
@@ -325,21 +330,33 @@ class _LocalListenStatsViewState extends State<LocalListenStatsView> {
 
   Widget _buildArchiveHeader(LocalListenStatsProvider stats) {
     Future<void> openPoster() => showListenArchivePosterDialog(context, stats);
-    final button = FilledButton.tonalIcon(
-      onPressed: openPoster,
-      icon: const Icon(Icons.auto_awesome, size: 18),
-      label: const Text('生成档案海报'),
+    final button = StudioClickSpark(
+      child: FilledButton.tonalIcon(
+        onPressed: openPoster,
+        icon: const Icon(Icons.auto_awesome, size: 18),
+        label: const Text('生成档案海报'),
+      ),
     );
     return Wrap(
       alignment: WrapAlignment.spaceBetween,
       crossAxisAlignment: WrapCrossAlignment.center,
       spacing: AppSpacing.sm,
       children: [
-        Text(
-          '桃音听歌档案',
-          style: Theme.of(context).textTheme.titleMedium?.copyWith(
-            fontWeight: FontWeight.w800,
-          ),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.album_outlined, color: Theme.of(context).colorScheme.primary),
+            const Gap(AppSpacing.sm),
+            Flexible(
+              child: Text(
+                '桃音听歌档案',
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0.6,
+                ),
+              ),
+            ),
+          ],
         ),
         if (kTvBuild)
           DpadFocusable(

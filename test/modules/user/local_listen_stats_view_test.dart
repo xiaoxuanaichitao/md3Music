@@ -15,6 +15,7 @@ import 'package:md3music/modules/user/listen_archive_poster_dialog.dart';
 import 'package:md3music/modules/user/listen_archive_rhythm.dart';
 import 'package:md3music/modules/user/local_listen_stats_view.dart';
 import 'package:md3music/providers/local_listen_stats_provider.dart';
+import 'package:md3music/widgets/studio_motion/studio_motion.dart';
 
 /// 无 IO 桩库：widget 测试不走 sqflite/path_provider（FakeAsync 下真实
 /// 异步 IO 不可靠），直接按 ListenStatsDb 的查询签名返回内存假数据。
@@ -199,7 +200,7 @@ void main() {
     );
     // postFrame 触发 force load → 桩库微任务级返回 → 两拍内收敛
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pumpAndSettle();
   }
 
   testWidgets('渲染概览卡 + 三个榜单 + 月度趋势（条目数与格式正确）',
@@ -207,6 +208,18 @@ void main() {
     db = _FakeStatsDb();
     provider = LocalListenStatsProvider(db: db);
     await pumpView(tester);
+
+    Rect card(String label) =>
+        tester.getRect(find.widgetWithText(StudioSpotlightCard, label));
+    final duration = card('净听时长');
+    final plays = card('播放次数');
+    final days = card('活跃天数');
+    final tracks = card('曲目 / 艺人');
+    expect(duration.right, lessThan(plays.left));
+    expect(days.right, lessThan(tracks.left));
+    expect(duration.bottom, lessThan(days.top));
+    expect(duration.width / plays.width, closeTo(1.3, 0.01));
+    expect(tracks.width / days.width, closeTo(1.3, 0.01));
 
     // 概览卡：次数 / 净时长（x小时y分）/ 活跃天数 / 曲目/艺人
     expect(find.text('42 次'), findsOneWidget);
