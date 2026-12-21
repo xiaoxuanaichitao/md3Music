@@ -12,7 +12,7 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 
-REPO = os.environ.get("GITHUB_REPOSITORY", "xiaoxuanaichitao/md3Music")
+REPO = "zzyoxml/md3Music"
 HISTORY = Path("assets/star-history.json")
 OUTPUT = Path("assets/star-trend.svg")
 USER_AGENT = "md3music-star-trend-updater/2.0"

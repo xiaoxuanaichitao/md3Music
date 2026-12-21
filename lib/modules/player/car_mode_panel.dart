@@ -796,10 +796,10 @@ class _CarModeDockBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final song = context.select((PlayerProvider p) => p.currentSong);
-    final playing = context.select((PlayerProvider p) => p.isPlaying);
-    final player = context.read<PlayerProvider>();
+    final player = context.watch<PlayerProvider>();
+    final song = player.currentSong;
     final colorScheme = Theme.of(context).colorScheme;
+    final playing = player.isPlaying;
 
     return Material(
       color: colorScheme.surface,

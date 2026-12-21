@@ -74,46 +74,37 @@ jobs:
       - name: Flutter analyze
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
-      - name: Configure release keystore (Secrets first, fallback fixed keystore)
+      - name: Download release keystore
         id: keystore
+        continue-on-error: true
         run: |
-          set -euo pipefail
-          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] \
-              && [ -n "${KEYSTORE_PASSWORD:-}" ] \
-              && [ -n "${KEY_PASSWORD:-}" ] \
-              && [ -n "${KEY_ALIAS:-}" ]; then
-            echo "Using Android release keystore from GitHub Secrets..."
-            printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 -d > android/app/release.keystore
-            cat > android/keystore.properties <<EOF
-          storePassword=${KEYSTORE_PASSWORD}
-          keyPassword=${KEY_PASSWORD}
-          keyAlias=${KEY_ALIAS}
-          storeFile=release.keystore
-          EOF
-            echo "keystore_available=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          echo "未配置完整签名 Secrets，回退拉取固定 release.keystore 以保持 Android 覆盖安装签名一致..."
+          set -e
+          echo "Downloading release.keystore..."
           if ! curl -fL --retry 3 -o /tmp/release.keystore \
               "https://github.com/${GITHUB_REPOSITORY}/releases/download/keystore/release.keystore"; then
+            echo "当前仓库未找到 keystore release，回退拉取固定签名 release.keystore..."
             if ! curl -fL --retry 3 -o /tmp/release.keystore \
                 "https://github.com/zzyoxml/md3Music/releases/download/keystore/release.keystore"; then
-              echo "keystore 不存在，回退使用 debug keystore"
+              echo "keystore 不存在，使用 debug keystore"
               echo "keystore_available=false" >> "$GITHUB_OUTPUT"
               exit 0
             fi
           fi
-          mv /tmp/release.keystore android/app/release.keystore
+          cp /tmp/release.keystore android/app/release.keystore
+          rm /tmp/release.keystore
+          echo "keystore_available=true" >> "$GITHUB_OUTPUT"
+
+      - name: Generate keystore.properties (for CI)
+        if: steps.keystore.outputs.keystore_available == 'true'
+        run: |
+          set -e
           cat > android/keystore.properties <<EOF
           storePassword=${KEYSTORE_PASSWORD:-android}
           keyPassword=${KEY_PASSWORD:-android}
           keyAlias=${KEY_ALIAS:-androiddebugkey}
           storeFile=release.keystore
           EOF
-          echo "keystore_available=true" >> "$GITHUB_OUTPUT"
         env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -297,19 +288,12 @@ jobs:
             - **TaoTone-${{ env.VER }}.apk** — Android 标准版 64位（arm64-v8a，Skia 渲染引擎，支持覆盖更新）
             - **TaoTone-Windows-${{ env.VER }}.zip** — Windows 64位桌面便携版（自带 VC++ 运行库与本地 Rust 服务，解压后直接双击运行 `md3Music.exe`）
 
-            ### ✨ v6.7.2 5GB 智能微缓存、透明缓存管理页与冷启动秒开提速
-            - **音频微缓存扩至最高 5 GB & 智能缓存爱听的歌**：
-              - 空间上限新增 `3 GB` / `5 GB`（共 `256MB / 512MB / 1GB / 2GB / 3GB / 5GB` 六档），单曲上限提到 `256 MB` 兼容无损 / Hi-Res
-              - **智能保活淘汰（收藏保护 + 播放热度 + LRU）**：优先淘汰只听过一次的路人歌，牢牢保住常听和收藏的爱听曲目
-              - **空闲自动预缓爱听的歌**（默认开启，流量/WiFi 均支持）：自动综合本地听歌档案常听榜、收藏与播放历史，后台低优先级轻柔预缓未缓存的爱听曲目（85% 余量保护，不抢播歌带宽）
-            - **新增「查看已缓存歌曲」全透明管理页**（「设置 → 缓存与数据 → 音频微缓存」）：
-              - 告别商业软件藏缓存套路，清晰展示每首歌的封面、歌名、歌手、音质徽章、体积、播放次数与收藏保护图标
-              - 支持按最近播放 / 常听优先 / 体积最大排序，**点击单曲或「全部播放」即可 0 流量离线秒播**，支持单首删除与一键清空
-            - **冷启动与发现页首屏刷新大幅提速**：
-              - 嵌入式 Rust API 服务提前至启动最顶部与 Dart 初始化真正并行加载；大缓存校验改后台异步不卡首帧
-              - 新增 **发现页本地快照秒开（SWR）**：打开 App 瞬间先呈现实在歌单与封面，后台静默刷新今日最新内容无感替换
-              - 顶部卡片隐藏私人 FM 时跳过首屏无效上游请求，显著缓解进软件刷新慢
-            - **包含 v6.7.0–v6.7.1 全部升级**：黑胶唱机三页左滑沉浸播放页、发现页顶部卡片自选、嵌入式 Rust 服务防 Panic 加固与双端听歌档案海报导出
+            ### ✨ v6.7.3 紧急回退稳态版（保留全部 5GB 智能微缓存与秒开新功能）
+            - **已完整回退上一批外部重构改动**（Rust 服务端源码、车机条、CI 签名步骤与 lint 规则全部恢复至 `v6.7.1` 稳定基线）
+            - **完整保留全部新功能**：
+              - 音频微缓存扩至最高 **5 GB**（`256MB / 512MB / 1GB / 2GB / 3GB / 5GB`）+ **智能缓存爱听的歌**（收藏与常听热度保活 + 空闲自动预缓）
+              - **「查看已缓存歌曲」全透明管理页**（「设置 → 缓存与数据 → 音频微缓存」）：展示封面、歌名、歌手、音质标签、单曲体积、播放次数与收藏保护，支持 0 流量离线秒播、全部播放、排序与单首删除
+              - **冷启动与发现页快照秒开（SWR）**、发现页顶部卡片自选与黑胶唱机三页左滑沉浸播放页
           prerelease: false
           make_latest: true
           generate_release_notes: false

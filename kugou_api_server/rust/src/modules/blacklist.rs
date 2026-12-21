@@ -59,7 +59,7 @@ fn encrypted_p(token: &str, clienttime: i64) -> String {
 pub fn build_items(q: &Value, label: &str, clienttime: i64) -> Value {
     if let Some(Value::String(s)) = q.get("items") {
         if let Ok(v) = serde_json::from_str::<Value>(s) {
-            if v.as_array().is_some_and(|arr| !arr.is_empty()) {
+            if v.is_array() && !v.as_array().unwrap().is_empty() {
                 return v;
             }
         }

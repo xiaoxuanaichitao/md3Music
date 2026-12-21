@@ -80,14 +80,14 @@ fn now_secs() -> u64 {
 
 /// 取有效会话；过期条目顺带清理。命中返回 `Some`。
 fn session_get(key: &str) -> Option<Session> {
-    let mut map = sessions().lock().unwrap_or_else(|e| e.into_inner());
+    let mut map = sessions().lock().unwrap();
     let now = now_secs();
     map.retain(|_, e| e.expires_at > now);
     map.get(key).map(|e| e.session.clone())
 }
 
 fn session_put(key: &str, session: Session) {
-    let mut map = sessions().lock().unwrap_or_else(|e| e.into_inner());
+    let mut map = sessions().lock().unwrap();
     if map.len() >= SESSION_MAX {
         // LRU：淘汰最早过期的一条（JS 删除 Map 的第一个 key）
         if let Some(k) = map
@@ -108,7 +108,7 @@ fn session_put(key: &str, session: Session) {
 }
 
 fn session_remove(key: &str) {
-    sessions().lock().unwrap_or_else(|e| e.into_inner()).remove(key);
+    sessions().lock().unwrap().remove(key);
 }
 
 // ---------------------------------------------------------------------------

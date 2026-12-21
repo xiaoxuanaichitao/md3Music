@@ -209,7 +209,7 @@ fn get_str(v: &Value, key: &str) -> Option<String> {
 
 /// rmservice 组操作的通用 body：{...auth, biz, groupid}。
 fn group_operation_body(q: &Value) -> Value {
-    let mut m = auth_body(q).as_object().cloned().unwrap_or_default();
+    let mut m = auth_body(q).as_object().unwrap().clone();
     m.insert("biz".into(), json!(resolve_biz(q)));
     m.insert("groupid".into(), json!(group_id(q)));
     Value::Object(m)
@@ -241,15 +241,13 @@ pub fn handle_room(q: &Value, ctx: &crate::modules::Ctx) -> Result<ModuleRespons
                 _ => default_privacy,
             };
             // pass_through_data：解析为对象后强制合并 room_privacy / cp_notice
-            let mut pass = parse_object(input.get("pass_through_data")).as_object().cloned().unwrap_or_default();
+            let mut pass = parse_object(input.get("pass_through_data")).as_object().unwrap().clone();
             pass.insert("room_privacy".into(), json!(privacy));
             pass.insert("cp_notice".into(), json!(1));
 
             let mut body = Map::new();
-            if let Some(auth_map) = auth_body(q).as_object() {
-                for (k, v) in auth_map {
-                    body.insert(k.clone(), v.clone());
-                }
+            for (k, v) in auth_body(q).as_object().unwrap() {
+                body.insert(k.clone(), v.clone());
             }
             body.insert("biz".into(), json!(biz));
 
@@ -297,7 +295,7 @@ pub fn handle_room(q: &Value, ctx: &crate::modules::Ctx) -> Result<ModuleRespons
                 Some(Value::Object(_)) => input["pass_through_data"].clone(),
                 _ => json!({ "cp_notice": 1 }),
             };
-            let mut body = group_operation_body(q).as_object().cloned().unwrap_or_default();
+            let mut body = group_operation_body(q).as_object().unwrap().clone();
             body.insert("pass_through_data".into(), pass);
             send(
                 ctx, q, "POST", GATEWAY_BASE, "/rmservice/v1/group/join",
@@ -316,7 +314,7 @@ pub fn handle_room(q: &Value, ctx: &crate::modules::Ctx) -> Result<ModuleRespons
         "status" => {
             // 概念版查账号会话用 room_id（可空）而非 groupid：
             // EchoMusic 发 {room_id, biz}，只发 groupid 会被上游以 40007 拒绝
-            let mut body = group_operation_body(q).as_object().cloned().unwrap_or_default();
+            let mut body = group_operation_body(q).as_object().unwrap().clone();
             body.insert("room_id".into(), json!(group_id(q)));
             send(
                 ctx, q, "POST", GATEWAY_BASE, "/rmservice/v1/user/get_status",
