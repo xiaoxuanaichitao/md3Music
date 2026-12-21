@@ -377,6 +377,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
   onSongUrlPrefetched;
   static void Function(String hash)? onPlaybackSourceStopped;
   static void Function(String hash)? onCachedSourceLoaded;
+  static void Function(Song song, String path)? onFileSourceLoaded;
   static Future<String?> Function(String hash, String audioUrl)?
   extractEmbeddedArtwork;
 
@@ -4251,6 +4252,8 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     _currentIndex = index;
     final cached = song.isOnline && (song.url?.startsWith('file:') ?? false);
     _markCachedSource(cached ? song.id : null);
+    final path = cached ? song.url : song.localPath;
+    if (path != null) onFileSourceLoaded?.call(song, path);
     _currentSong = cached ? _playlist[index] : song;
     _actualPlayingQuality = quality;
     // 交叉淡化接管新歌：清掉旧歌可能残留的失败态/自愈会话。
@@ -4401,6 +4404,9 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
         _markCachedSource(song.id);
         _actualPlayingQuality = _audioQuality.value;
       }
+      if (cachedPath != null || playbackUrl.startsWith('file:')) {
+        onFileSourceLoaded?.call(song, cachedPath ?? playbackUrl);
+      }
       _completionReadyRequest = playbackRequest;
       if (seekTo != null && seekTo > Duration.zero) {
         _updatePosition(seekTo);
@@ -4527,6 +4533,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
           if (!loaded) return;
           if (!_isPlaybackRequestCurrent(request)) return;
           _markCachedSource(song.id);
+          onFileSourceLoaded?.call(song, cachedPath);
           _completionReadyRequest = request;
           if (seekTo != null && seekTo > Duration.zero) {
             _updatePosition(seekTo);
@@ -5438,6 +5445,9 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       _markCachedSource(
         song != null && song.isOnline && url.startsWith('file:') ? song.id : null,
       );
+      if (song != null && url.startsWith('file:')) {
+        onFileSourceLoaded?.call(song, url);
+      }
       _completionReadyRequest = request;
       // 装载窗口内的 seek 被 fork 丢弃（且清掉了在途 initialPosition），这里用记账
       // 的落点覆盖回填：优先 pending（用户最新意图），否则退回本次装载的 seekTo。

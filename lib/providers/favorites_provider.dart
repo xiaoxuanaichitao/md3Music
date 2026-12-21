@@ -79,6 +79,7 @@ class FavoritesProvider extends ChangeNotifier {
   }
 
   List<Song>? _cloudFavoriteSongs;
+  List<Song> get cloudFavoriteSongs => _cloudFavoriteSongs ?? const <Song>[];
 
   /// 失效前的一份云端整表快照（MD3Music fork v65）。
   ///

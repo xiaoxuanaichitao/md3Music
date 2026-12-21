@@ -107,6 +107,30 @@ Future<void> _main() async {
 /// 主题模式为 null 时表示从未持久化，由 ThemeProvider 保持初值 ThemeMode.system。
 Future<(bool, bool, bool, ThemeMode?)> runBootstrap() async {
   WidgetsFlutterBinding.ensureInitialized();
+  final startupClock = Stopwatch()..start();
+  // Start loading the embedded server while preferences and diagnostics load.
+  if (!kIsWeb) {
+    final serverClock = Stopwatch()..start();
+    unawaited(
+      KugouApiServer.start()
+          .then((_) {
+            final message =
+                '[Startup] phase=api_ready elapsed_ms=${startupClock.elapsedMilliseconds} '
+                'server_ms=${serverClock.elapsedMilliseconds}';
+            debugPrint(message);
+            DiagnosticLogger.instance.i(message);
+          })
+          .catchError((Object error) {
+            final message =
+                '[Startup] phase=api_failed elapsed_ms=${startupClock.elapsedMilliseconds} '
+                'server_ms=${serverClock.elapsedMilliseconds} '
+                'error_type=${error.runtimeType}';
+            debugPrint(message);
+            DiagnosticLogger.instance.e(message);
+          }),
+    );
+  }
+
   final windowsFontFuture = WindowsDefaultFont.load();
   if (Platform.isWindows) {
     _windowsTrayChannel.setMethodCallHandler((call) async {
@@ -123,7 +147,6 @@ Future<(bool, bool, bool, ThemeMode?)> runBootstrap() async {
       }
     });
   }
-  final startupClock = Stopwatch()..start();
   void markStartup(String phase) {
     final elapsedMs = startupClock.elapsedMilliseconds;
     final message = '[Startup] phase=$phase elapsed_ms=$elapsedMs';
@@ -162,17 +185,12 @@ Future<(bool, bool, bool, ThemeMode?)> runBootstrap() async {
   // P0: 无依赖的初始化并行执行，替代串行 await，缩短 runApp 前的阻塞时间。
   // 同时预取 SharedPreferences（onboarding / 用户协议检查复用）。
   final prefsFuture = SharedPreferences.getInstance();
-  Future<void> initAudioMicroCache() async {
-    try {
-      await AudioMicroCacheService.instance.init();
-      AudioMicroCacheService.instance.attachToPlayerProvider();
-    } catch (error) {
-      debugPrint('[AudioMicroCache] 初始化失败: $error');
-    }
-  }
+  AudioMicroCacheService.instance.attachToPlayerProvider();
+  unawaited(AudioMicroCacheService.instance.init().catchError((Object error) {
+    debugPrint('[AudioMicroCache] 初始化失败: $error');
+  }));
 
   await Future.wait([
-    initAudioMicroCache(),
     // 加载歌词字号/行间距偏好（从 SharedPreferences）
     LyricPreferences.instance.load(),
     // 加载 MD3 风格播放页的独立歌词偏好（与 Apple Music 风格完全分离）
@@ -232,35 +250,6 @@ Future<(bool, bool, bool, ThemeMode?)> runBootstrap() async {
   // 云端播放历史上传（/playhistory/upload）：与 CSCC 同一切歌边沿驱动，
   // 同一开关总控；启动时补传上次失败的 pending 队列。
   PlayHistorySyncService.instance.init();
-
-  // P0: 本地 API 服务器与 DLNA 本地 HTTP 服务器改为后台启动（不阻塞 runApp）。
-  // 之前 await KugouApiServer.start() 在首帧前完成，其中
-  // DynamicLibrary.open('libkugou_server.so')（dlopen，so 可达 10MB+）与
-  // 服务器初始化可能耗时数秒 → 用户看到长时间启动画面/白屏。
-  // 现在首帧立即渲染；发现页等首屏请求通过 KugouApiClient 的
-  // 按本地服务启动代次等待ready；启动失败或停止时请求快速失败，不触碰旧端口。
-  // 桌面与 Android 都启动本地服务器（桌面走 dart:ffi 加载 kugou_server.dll）。
-  // LocalHttpServer（DLNA 拉流）不再无条件启动：仅投屏本地歌曲时由
-  // DlnaProvider.castSong 懒启动，避免 App 常驻一个局域网监听 socket。
-  if (!kIsWeb) {
-    final serverClock = Stopwatch()..start();
-    unawaited(
-      KugouApiServer.start()
-          .then((_) {
-            DiagnosticLogger.instance.i(
-              '[Startup] phase=api_ready elapsed_ms=${startupClock.elapsedMilliseconds} '
-              'server_ms=${serverClock.elapsedMilliseconds}',
-            );
-          })
-          .catchError((Object error) {
-            DiagnosticLogger.instance.e(
-              '[Startup] phase=api_failed elapsed_ms=${startupClock.elapsedMilliseconds} '
-              'server_ms=${serverClock.elapsedMilliseconds} '
-              'error_type=${error.runtimeType}',
-            );
-          }),
-    );
-  }
 
   // 注册 Android 长按应用图标 Shortcut 回调。
   // initialize 必须在 runApp 之前调用，以便冷启动时能接收到 shortcut 触发。

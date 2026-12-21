@@ -7,6 +7,7 @@ import '../data/models/artist.dart';
 import '../data/models/kugou_account.dart';
 import '../data/models/playlist.dart';
 import '../data/models/song.dart';
+import '../data/repositories/discover_snapshot_store.dart';
 import '../data/repositories/home_discover_progress_store.dart';
 import '../data/repositories/settings_repository.dart';
 import '../core/services/listening_grade_service.dart';
@@ -479,7 +480,9 @@ class KugouProvider extends ChangeNotifier {
   Future<void> _ensureHomeDiscoverProgress() async {
     if (_homeDiscoverProgressLoaded) return;
     _homeDiscoverProgressLoaded = true;
+    final user = userid;
     final progress = await _homeDiscoverStore.load();
+    if (user != userid) return;
     _homeDiscoverCursor = progress.cursor;
     _homeDiscoverSeen
       ..clear()
@@ -519,12 +522,13 @@ class KugouProvider extends ChangeNotifier {
     }
     if (merged.isEmpty) return 0;
     _homeDiscoverSongs = <KugouSongDetail>[
-      ..._homeDiscoverSongs,
+      if (!_homeFromDisk) ..._homeDiscoverSongs,
       ...merged,
     ];
     // 游标按"并进去多少"推进，而不是按"服务端推了多少"：seen 拦掉的重复项
     // 并没有真正被消费，拿它们去填 today_play_num 会让游标跑得比实际快，
     // 越刷越深、最后连服务端也取不到东西。
+    _homeFromDisk = false;
     _homeDiscoverCursor += merged.length;
     _persistHomeDiscoverProgress();
     return merged.length;
@@ -539,6 +543,7 @@ class KugouProvider extends ChangeNotifier {
       await _topUpHomeDiscoverPreview();
       return;
     }
+    final generation = _discoverGeneration;
     _beginLoading();
     _error = null;
     try {
@@ -547,6 +552,7 @@ class KugouProvider extends ChangeNotifier {
         pagesize: homeDiscoverFirstPageSize,
         todayPlayNum: _homeDiscoverCursor,
       );
+      if (generation != _discoverGeneration) return;
       if (result == null) {
         _error = '获取刷歌推荐失败';
         return;
@@ -554,13 +560,14 @@ class KugouProvider extends ChangeNotifier {
       // 整批都推过时不清空列表：宁可这一轮卡片为空、留给用户下拉重试，也不要
       // 用空列表盖掉已经拿到的歌（歌单页 _fetchSongs 是同一个道理）。
       if (result.isEmpty) return;
-      _ingestHomeDiscoverSongs(result);
+      if (_ingestHomeDiscoverSongs(result) > 0) _scheduleSaveDiscoverSnapshot();
       _dataTimestamps['homeDiscover'] = DateTime.now();
       await _topUpHomeDiscoverPreview();
     } catch (e) {
       _error = e.toString();
+    } finally {
+      _endLoading();
     }
-    _endLoading();
   }
 
   /// 上游偶尔不足 pagesize，或去重后首批少于四首时，用下一批补齐预览。
@@ -609,6 +616,7 @@ class KugouProvider extends ChangeNotifier {
     required int minCount,
     required int maxAttempts,
   }) async {
+    final generation = _discoverGeneration;
     _homeDiscoverLoadingMore = true;
     final previousFailure = _homeDiscoverLastLoadFailed;
     _homeDiscoverLastLoadFailed = false;
@@ -631,6 +639,7 @@ class KugouProvider extends ChangeNotifier {
           todayPlayNum: _homeDiscoverCursor,
           noCache: true,
         );
+        if (generation != _discoverGeneration) return const [];
         if (result == null) {
           requestFailed = true;
           continue;
@@ -662,6 +671,72 @@ class KugouProvider extends ChangeNotifier {
     }
   }
 
+  final _snapshots = DiscoverSnapshotStore();
+  Timer? _snapshotTimer;
+  int _discoverGeneration = 0;
+  bool _homeFromDisk = false;
+  bool _fmFromDisk = false;
+  bool get personalFmFromSnapshot => _fmFromDisk;
+  bool get hasFreshDiscoverRecommendations =>
+      _dataTimestamps.containsKey('recommendDaily') ||
+      (_personalFmSongs.isNotEmpty && !_fmFromDisk);
+
+  Future<bool> hydrateDiscoverSnapshot() async {
+    final generation = _discoverGeneration;
+    try {
+      await _apiClient.isLoggedInWhenReady();
+      final user = userid;
+      final snapshot = await _snapshots.load(user);
+      if (snapshot == null || generation != _discoverGeneration || user != userid) {
+        return false;
+      }
+      var changed = false;
+      if (_recommendSongs.isEmpty && snapshot.recommendSongs.isNotEmpty) {
+        _recommendSongs = snapshot.recommendSongs;
+        changed = true;
+      }
+      if (_personalFmSongs.isEmpty && snapshot.personalFmSongs.isNotEmpty) {
+        _personalFmSongs = snapshot.personalFmSongs;
+        _fmFromDisk = true;
+        changed = true;
+      }
+      if (_homeDiscoverSongs.isEmpty && snapshot.homeDiscoverSongs.isNotEmpty) {
+        _homeDiscoverSongs = snapshot.homeDiscoverSongs;
+        _homeFromDisk = true;
+        changed = true;
+      }
+      if (_newSongs.isEmpty && snapshot.newSongs.isNotEmpty) {
+        _newSongs = snapshot.newSongs;
+        _newSongSeen.addAll(_newSongs.map((song) => song.hash));
+        changed = true;
+      }
+      if (_topAlbums.isEmpty && snapshot.topAlbums.isNotEmpty) {
+        _topAlbums = snapshot.topAlbums;
+        changed = true;
+      }
+      if (changed) notifyListeners();
+      return changed;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  void _scheduleSaveDiscoverSnapshot() {
+    _snapshotTimer?.cancel();
+    final user = userid;
+    _snapshotTimer = Timer(const Duration(milliseconds: 500), () {
+      if (user != userid) return;
+      unawaited(_snapshots.save(user, DiscoverSnapshot(
+        savedAtMs: DateTime.now().millisecondsSinceEpoch,
+        recommendSongs: _recommendSongs.take(60).toList(),
+        personalFmSongs: _personalFmSongs.take(30).toList(),
+        homeDiscoverSongs: _homeDiscoverSongs.take(homeDiscoverFirstPageSize).toList(),
+        newSongs: _newSongs.take(newSongPageSize).toList(),
+        topAlbums: _topAlbums.take(30).toList(),
+      )));
+    });
+  }
+
   /// 发现页数据是否已加载过（用于避免每次进入都请求）
   bool _hasLoadedDiscoverData = false;
   bool get hasLoadedDiscoverData => _hasLoadedDiscoverData;
@@ -676,6 +751,17 @@ class KugouProvider extends ChangeNotifier {
 
   /// 清除发现页相关内存缓存（保留登录态、当前播放、用户主动进入过的详情）
   void clearMemoryCache() {
+    _clearDiscover(userid);
+    notifyListeners();
+  }
+
+  void _clearDiscover(String? previousUser) {
+    _snapshotTimer?.cancel();
+    _discoverGeneration++;
+    _homeFromDisk = false;
+    _fmFromDisk = false;
+    _topAlbums = [];
+    unawaited(_snapshots.clearForUser(previousUser));
     _rankList = null;
     _recommendSongs = [];
     // 刷歌只清展示列表：游标与 seen 是"刷到哪了"的权威态，保存在
@@ -699,7 +785,6 @@ class KugouProvider extends ChangeNotifier {
     _searchCache.clear();
     _searchResultsByType.clear();
     _lastSearchKeyword = null;
-    notifyListeners();
   }
 
   Future<void> search(String keywords, {String type = 'song'}) async {
@@ -940,20 +1025,24 @@ class KugouProvider extends ChangeNotifier {
 
   Future<void> getRecommendDaily({bool forceRefresh = false}) async {
     if (!forceRefresh && _isDataFresh('recommendDaily')) return;
+    final generation = _discoverGeneration;
     _beginLoading();
     _error = null;
     try {
       final result = await _apiClient.getRecommendDaily();
-      if (result != null) {
+      if (generation != _discoverGeneration) return;
+      if (result != null && result.isNotEmpty) {
         _recommendSongs = result;
+        _scheduleSaveDiscoverSnapshot();
         _dataTimestamps['recommendDaily'] = DateTime.now();
       } else {
         _error = '获取每日推荐失败';
       }
     } catch (e) {
       _error = e.toString();
+    } finally {
+      _endLoading();
     }
-    _endLoading();
   }
 
   Future<void> getSongUrl(String hash, {String quality = '128'}) async {
@@ -1301,6 +1390,7 @@ class KugouProvider extends ChangeNotifier {
     // 非交互的首刷补上 action=login，让上游按登录态出个性化批次；
     // 必须同时 noCache，否则这批 login 会被本地 URL 缓存原样回放，改动等于没生效。
     final isFirstPull = !isInteractive && action == null;
+    final generation = _discoverGeneration;
     _beginLoading();
     _error = null;
     try {
@@ -1321,11 +1411,15 @@ class KugouProvider extends ChangeNotifier {
           noCache: true,
         );
       }
-      if (result != null) {
+      if (generation != _discoverGeneration) return;
+      if (result != null && result.isNotEmpty) {
         _personalFmSongs = result;
+        _fmFromDisk = false;
         // 补全 albumName：红心 radio 接口不返回 album_name，但返回了 album_id，
         // 用 album_id 调 getAlbumDetail 批量补全
         await _fillPersonalFmAlbumNames();
+        if (generation != _discoverGeneration) return;
+        _scheduleSaveDiscoverSnapshot();
         if (!isInteractive) {
           _dataTimestamps['personalFm'] = DateTime.now();
         }
@@ -1334,8 +1428,9 @@ class KugouProvider extends ChangeNotifier {
       }
     } catch (e) {
       _error = e.toString();
+    } finally {
+      _endLoading();
     }
-    _endLoading();
   }
 
   /// 补全 PersonalFm 歌曲缺失的 albumName。
@@ -1365,9 +1460,10 @@ class KugouProvider extends ChangeNotifier {
         // 获取失败不影响其他歌曲
       }
     });
+    final generation = _discoverGeneration;
     await Future.wait(futures);
 
-    if (albumNameCache.isEmpty) return;
+    if (generation != _discoverGeneration || albumNameCache.isEmpty) return;
 
     // 回填 albumName
     _personalFmSongs = _personalFmSongs.map((song) {
@@ -1512,11 +1608,16 @@ class KugouProvider extends ChangeNotifier {
       if (result.status == 4 && result.token != null && result.userid != null) {
         // 登录新用户前，清除旧用户的头像缓存
         await _clearAvatarCacheIfUserChanged(result.userid!);
+        final previousUser = userid;
         await _apiClient.setLoginCookies(
           result.token!,
           result.userid!,
           vipToken: result.vipToken,
         );
+        if (previousUser != userid) {
+          _clearDiscover(previousUser);
+          _resetHomeDiscoverProgress();
+        }
         _isLoggedIn = true;
         notifyListeners();
         // 登录结果先交给页面，资料加载不阻塞扫码成功后的返回。
@@ -1692,7 +1793,12 @@ class KugouProvider extends ChangeNotifier {
     }
     try {
       await _clearAvatarCacheIfUserChanged(userid);
+      final previousUser = _apiClient.userid;
       await _apiClient.setLoginCookies(token, userid, vipToken: vipToken);
+      if (previousUser != userid) {
+        _clearDiscover(previousUser);
+        _resetHomeDiscoverProgress();
+      }
     } catch (e) {
       _error = '登录凭证保存失败，请重试';
       notifyListeners();
@@ -2045,8 +2151,10 @@ class KugouProvider extends ChangeNotifier {
   /// 切换到指定账号：切换内存凭证 + 检查登录态是否过期 + 重载该账号的用户信息与签到日历。
   /// 返回切换结果（[SwitchAccountResult.tokenExpired] 表示凭证已切换但登录已过期）。
   Future<SwitchAccountResult> switchAccount(String userid) async {
+    final previousUser = _apiClient.userid;
     final ok = await _apiClient.switchToUser(userid);
     if (!ok) return SwitchAccountResult.noCredentials;
+    _clearDiscover(previousUser);
 
     // 切号后旧账号的待执行签到必须作废，否则会拿新账号的凭证给「上一个账号」
     // 的定时任务签到（或直接给旧账号补签）。
@@ -2073,6 +2181,7 @@ class KugouProvider extends ChangeNotifier {
 
     // 重载新账号的签到日历
     _localSignedDays.clear();
+    notifyListeners();
     await _loadLocalSignedDays();
 
     if (_isLoggedIn) {
@@ -2108,8 +2217,10 @@ class KugouProvider extends ChangeNotifier {
   Future<void> removeAccount(String userid) async {
     final wasCurrent = userid == _apiClient.userid;
     await _apiClient.removeAccount(userid);
+    if (!wasCurrent) unawaited(_snapshots.clearForUser(userid));
 
     if (wasCurrent) {
+      _clearDiscover(userid);
       // 删掉的正是当前账号：待执行的自动签到作废（详见 logout 同处说明）。
       _cancelPendingSignIn();
       // 重置当前用户缓存
@@ -2124,16 +2235,16 @@ class KugouProvider extends ChangeNotifier {
       _userPreference = null;
       _localSignedDays.clear();
       _resetHomeDiscoverProgress();
+      _isLoggedIn = false;
+      notifyListeners();
 
       final remaining = _apiClient.sortedAccounts;
       if (remaining.isNotEmpty) {
         // 自动切换到最近登录的其他账号
-        _isLoggedIn = false;
         await switchAccount(remaining.first.userid);
         notifyListeners();
         return;
       }
-      _isLoggedIn = false;
       await _loadLocalSignedDays();
       _clearAvatarCache();
     }
@@ -2149,6 +2260,7 @@ class KugouProvider extends ChangeNotifier {
     // 多账号：退出当前账号；若还有其他账号则自动切换过去
     final uid = _apiClient.userid;
     if (uid == null) {
+      _clearDiscover(null);
       _isLoggedIn = false;
       notifyListeners();
       return;
@@ -3011,7 +3123,9 @@ class KugouProvider extends ChangeNotifier {
   Future<void> getTopAlbum({int page = 1, bool forceRefresh = false}) async {
     if (!forceRefresh && _isDataFresh('topAlbum')) return;
     try {
+      final generation = _discoverGeneration;
       final r = await _apiClient.getTopAlbum(page: page);
+      if (generation != _discoverGeneration) return;
       if (r != null) {
         final data = r['data'] as Map<String, dynamic>? ?? r;
         // 上游真实结构（2026-09-19 真机取证）：分语种桶 chn/eur/jpn/kor，
@@ -3027,11 +3141,14 @@ class KugouProvider extends ChangeNotifier {
               if (data[key] is List) ...(data[key] as List),
           ];
         }
-        _topAlbums = list
+        final albums = list
             .whereType<Map<String, dynamic>>()
             .map(KugouAlbumBrief.fromJson)
             .where((a) => a.id.isNotEmpty && a.name.isNotEmpty)
             .toList();
+        if (albums.isEmpty) return;
+        _topAlbums = albums;
+        _scheduleSaveDiscoverSnapshot();
         _dataTimestamps['topAlbum'] = DateTime.now();
         notifyListeners();
       }
@@ -3045,6 +3162,7 @@ class KugouProvider extends ChangeNotifier {
   /// 不盖则下次进页还能重试。与 [getHomeDiscover] 的「空批不写时间戳」同一条纪律。
   Future<void> getNewSongs({bool forceRefresh = false}) async {
     if (!forceRefresh && _isDataFresh('newSong')) return;
+    final generation = _discoverGeneration;
     _beginLoading();
     _error = null;
     try {
@@ -3052,6 +3170,7 @@ class KugouProvider extends ChangeNotifier {
         page: 1,
         pagesize: newSongPageSize,
       );
+      if (generation != _discoverGeneration) return;
       if (list == null) {
         _error = '获取新歌速递失败';
       } else if (list.isEmpty) {
@@ -3061,13 +3180,15 @@ class KugouProvider extends ChangeNotifier {
         _newSongs = [];
         _newSongPage = 1;
         _newSongs = _mergeNewSongs(list);
+        if (_newSongs.isNotEmpty) _scheduleSaveDiscoverSnapshot();
         _newSongHasMore = list.length >= newSongPageSize;
         _dataTimestamps['newSong'] = DateTime.now();
       }
     } catch (e) {
       _error = e.toString();
+    } finally {
+      _endLoading();
     }
-    _endLoading();
   }
 
   /// 追加下一页新歌速递，返回**真正新并进 [_newSongs] 的那些**
@@ -3079,11 +3200,13 @@ class KugouProvider extends ChangeNotifier {
     // 声明在 try 之外：finally 里要靠它决定要不要通知订阅者。
     final fresh = <KugouSongDetail>[];
     try {
+      final generation = _discoverGeneration;
       final next = _newSongPage + 1;
       final list = await _apiClient.getTopSong(
         page: next,
         pagesize: newSongPageSize,
       );
+      if (generation != _discoverGeneration) return const [];
       if (list == null || list.isEmpty) {
         _newSongHasMore = false;
         return const [];
@@ -3515,8 +3638,9 @@ class KugouProvider extends ChangeNotifier {
   Future<void> getRecommendSongs() async {
     _setLoading(true);
     try {
+      final generation = _discoverGeneration;
       final result = await _apiClient.getRecommendSongs();
-      if (result != null) {
+      if (generation == _discoverGeneration && result != null) {
         _recommendSongs = result;
       }
     } catch (e) {
@@ -3530,6 +3654,8 @@ class KugouProvider extends ChangeNotifier {
     // 未触发的登录后签到定时器必须取消，否则 provider 销毁后仍会跑一次签到
     // 请求（并可能 notifyListeners 抛「used after dispose」）。
     _cancelPendingSignIn();
+    _snapshotTimer?.cancel();
+    _discoverGeneration++;
     _hotSearch.dispose();
     super.dispose();
   }

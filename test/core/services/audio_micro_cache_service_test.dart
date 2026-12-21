@@ -54,7 +54,7 @@ void main() {
   late List<Uri> requests;
   late AudioCacheResponse Function(Uri) respond;
 
-  Future<void> load() async {
+  Future<void> load({bool initialize = true}) async {
     cache = AudioMicroCacheService.forTesting(
       cacheDirProvider: () async => dir,
       isWifiOrEthernetChecker: () async {
@@ -66,7 +66,10 @@ void main() {
         return respond(uri);
       },
     );
-    await cache.init();
+    if (initialize) {
+      await cache.init();
+      await cache.reconciliation;
+    }
   }
 
   Future<void> reload() async {
@@ -99,6 +102,127 @@ void main() {
     await dir.delete(recursive: true);
   });
 
+  test('metadata survives reload and offline playback uses the exact file', () async {
+    final song = _song('hash').copyWith(
+      title: '海边',
+      artist: '林间',
+      album: '夏日',
+      artworkUri: 'https://music.invalid/cover.jpg',
+      albumId: 'album-id',
+      albumAudioId: 'audio-id',
+      duration: const Duration(milliseconds: 123456),
+    );
+    await cache.onPlaybackSourceStarted(song, 'flac', _url);
+    await play('other');
+    await reload();
+    final entries = cache.cachedEntries;
+    expect(entries.map((e) => e.hash), ['other', 'hash']);
+    expect(entries.clear, throwsUnsupportedError);
+    final entry = entries.last;
+    expect(entry.title, song.title);
+    expect(entry.artist, song.artist);
+    expect(entry.artworkUri, song.artworkUri);
+    expect(entry.durationMs, 123456);
+    expect(entry.qualityLabel, '无损 FLAC');
+    expect(entry.sizeBytes, 4);
+    expect(File(entry.filePath).existsSync(), isTrue);
+    expect(await hit('hash', 'flac'), entry.filePath);
+    expect(cache.cachedEntries.first.hash, 'hash');
+    expect(entry.playCount, 1);
+    await cache.setEnabled(false);
+    final local = entry.toOfflineSong();
+    expect(local.id, song.id);
+    expect(local.title, song.title);
+    expect(local.artist, song.artist);
+    expect(local.album, song.album);
+    expect(local.albumId, song.albumId);
+    expect(local.albumAudioId, song.albumAudioId);
+    expect(local.artworkUri, song.artworkUri);
+    expect(local.duration, song.duration);
+    expect(local.isOnline, isFalse);
+    expect(local.localPath, entry.filePath);
+    expect(local.url, isNull);
+    expect(requests, hasLength(2));
+  });
+
+  test('legacy metadata is backfilled without downloading again', () async {
+    for (final id in ['play', 'next', 'smart']) {
+      await play(id);
+    }
+    final index = File('${dir.path}/index.json');
+    final data = jsonDecode(await index.readAsString()) as Map;
+    for (final entry in data.values.cast<Map>()) {
+      for (final field in [
+        'title', 'artist', 'album', 'artworkUri', 'albumId', 'albumAudioId',
+        'durationMs',
+      ]) {
+        entry.remove(field);
+      }
+    }
+    await index.writeAsString(jsonEncode(data));
+    await reload();
+    final legacy = cache.cachedEntries.first;
+    expect(legacy.title, isEmpty);
+    expect(legacy.toOfflineSong().title, legacy.hash);
+    expect(legacy.artist, isEmpty);
+    expect(legacy.artworkUri, isNull);
+    expect(legacy.durationMs, 0);
+    await play('play');
+    await next('next');
+    await cache.runSmartFavoriteCache(
+      candidates: [_song('smart')],
+      quality: '320',
+      resolveUrl: (_, _) async => fail('unexpected URL resolution'),
+    );
+    await reload();
+    expect(cache.cachedEntries.map((e) => e.title), ['smart', 'next', 'play']);
+    expect(requests, hasLength(3));
+  });
+
+  test('offline loads count only the actual file, including file URIs', () async {
+    await play('same');
+    await play('same', 'flac');
+    final track = cache.cachedEntries.last;
+    final song = track.toOfflineSong();
+    cache.onFileSourceLoaded(song, '${track.filePath}.other');
+    expect(cache.cachedEntries.first.quality, 'flac');
+    cache.onFileSourceLoaded(song, Uri.file(track.filePath).toString());
+    expect(cache.cachedEntries.first.quality, '320');
+    expect(cache.cachedEntries.first.playCount, track.playCount + 1);
+    expect(cache.cachedEntries.last.playCount, 2);
+    cache.onFileSourceLoaded(_song('same'), track.filePath);
+    expect(cache.cachedEntries.first.playCount, track.playCount + 1);
+  });
+
+  test('deletion removes only the selected quality and persists', () async {
+    await play('a');
+    await play('a', 'flac');
+    final removed = cache.cachedEntries.first;
+    var changes = 0;
+    cache.addListener(() => changes++);
+    expect(await cache.deleteEntry('a', 'flac'), isTrue);
+    expect(changes, 1);
+    expect(File(removed.filePath).existsSync(), isFalse);
+    expect(await cache.deleteEntry('a', 'flac'), isFalse);
+    expect(cache.cachedBytes, 4);
+    await reload();
+    expect(cache.cachedEntries.single.quality, '320');
+    expect(await hit('a'), isNotNull);
+    expect(await hit('a', 'flac'), isNull);
+  });
+
+  test('deleting an unfinished entry cancels publication', () async {
+    final body = _PausedBody();
+    respond = (_) => body.response;
+    final pending = play('pending');
+    await body.listening.future;
+    expect(await cache.deleteEntry('pending', '320'), isFalse);
+    await body.cancelled.future;
+    await pending;
+    expect(cache.cachedEntries, isEmpty);
+    expect(names().where((name) => name.contains('.part.')), isEmpty);
+  });
+
   test('defaults allow mobile caching and all preferences survive reload', () async {
     expect(cache.enabled, isTrue);
     expect(cache.prefetchNextEnabled, isTrue);
@@ -106,18 +230,148 @@ void main() {
     expect(cache.maxCacheBytes, 512 * _mb);
     expect(kAudioMicroCacheLimitOptions, [
       256 * _mb, 512 * _mb, 1024 * _mb, 2048 * _mb,
+      3072 * _mb, 5120 * _mb,
     ]);
     await cache.setEnabled(false);
     await cache.setPrefetchNextEnabled(false);
     await cache.setWifiOnly(true);
-    await cache.setMaxCacheBytes(2048 * _mb);
+    expect(cache.smartFavoriteCacheEnabled, isTrue);
+    await cache.setSmartFavoriteCacheEnabled(false);
+    await cache.setMaxCacheBytes(5120 * _mb);
     await reload();
     expect(cache.enabled, isFalse);
     expect(cache.prefetchNextEnabled, isFalse);
     expect(cache.wifiOnly, isTrue);
-    expect(cache.maxCacheBytes, 2048 * _mb);
+    expect(cache.smartFavoriteCacheEnabled, isFalse);
+    expect(cache.maxCacheBytes, 5120 * _mb);
     await play('disabled');
     expect(requests, isEmpty);
+  });
+
+  test('lookup awaits initialization and reads legacy indexes', () async {
+    await next('legacy');
+    final index = File('${dir.path}/index.json');
+    final data = jsonDecode(await index.readAsString()) as Map;
+    (data.values.single as Map)
+      ..remove('playCount')
+      ..remove('favorite');
+    await index.writeAsString(jsonEncode(data));
+    cache.dispose();
+    await load(initialize: false);
+    expect(await hit('legacy'), isNotNull);
+    await cache.setMaxCacheBytes(1024);
+    final updated = jsonDecode(await index.readAsString()) as Map;
+    expect(updated.values.single['playCount'], 2);
+    expect(updated.values.single['favorite'], isFalse);
+  });
+
+  test('favorites and repeat plays outrank newer casual tracks', () async {
+    await next('loved');
+    await next('frequent');
+    await hit('frequent');
+    await hit('frequent');
+    cache.syncFavoriteSongIds({'loved'});
+    await next('casual');
+    await next('casual2');
+    await reload();
+    await cache.setMaxCacheBytes(8);
+    expect(await hit('casual'), isNull);
+    expect(await hit('casual2'), isNull);
+    expect(await hit('frequent'), isNotNull);
+    expect(await hit('loved'), isNotNull);
+  });
+
+  test('recaching at a new quality carries forward plays and favorites', () async {
+    cache.syncFavoriteSongIds({'a'});
+    await next('a');
+    await hit('a');
+    await play('a', 'flac');
+    final index = File('${dir.path}/index.json');
+    final data = jsonDecode(await index.readAsString()) as Map;
+    expect(data['a|flac']['playCount'], 3);
+    expect(data['a|flac']['favorite'], isTrue);
+  });
+
+  Future<int> smart(List<String> ids, List<String> resolved) =>
+      cache.runSmartFavoriteCache(
+        candidates: [_song('local', online: false), _song(''), ...ids.map((id) => _song(id))],
+        quality: '320',
+        spacing: Duration.zero,
+        resolveUrl: (song, quality) async {
+          resolved.add(song.id);
+          return _url;
+        },
+      );
+
+  test('smart caching skips hits and stops at headroom without eviction', () async {
+    final resolved = <String>[];
+    await cache.setMaxCacheBytes(14);
+    await next('existing');
+    cache.syncFavoriteSongIds({'a', 'b', 'c'});
+    expect(await smart(['existing', 'a', 'a', 'b', 'c'], resolved), 2);
+    expect(resolved, ['a', 'b']);
+    expect(await hit('existing'), isNotNull);
+    expect(await hit('a'), isNotNull);
+    expect(await smart(['c'], resolved), 0);
+    expect(resolved, ['a', 'b']);
+    await cache.setMaxCacheBytes(15);
+    expect(await smart(['too-large'], resolved), 0);
+    expect(cache.cachedBytes, 12);
+    expect(await hit('existing'), isNotNull);
+  });
+
+  test('smart caching obeys both switches and WiFi', () async {
+    final resolved = <String>[];
+    await cache.setEnabled(false);
+    expect(await smart(['a'], resolved), 0);
+    await cache.setEnabled(true);
+    await cache.setSmartFavoriteCacheEnabled(false);
+    expect(await smart(['a'], resolved), 0);
+    await cache.setSmartFavoriteCacheEnabled(true);
+    await cache.setWifiOnly(true);
+    expect(await smart(['a'], resolved), 0);
+    expect(resolved, isEmpty);
+    wifi = true;
+    expect(await smart(['a'], resolved), 1);
+    expect(resolved, ['a']);
+  });
+
+  test('clearing during URL resolution invalidates the smart run', () async {
+    final started = Completer<void>();
+    final url = Completer<String?>();
+    final run = cache.runSmartFavoriteCache(
+      candidates: [_song('a')],
+      quality: '320',
+      resolveUrl: (_, _) {
+        started.complete();
+        return url.future;
+      },
+    );
+    await started.future;
+    await cache.clearCache();
+    url.complete(_url);
+    expect(await run, 0);
+    expect(requests, isEmpty);
+    expect(names(), isEmpty);
+  });
+
+  test('smart runs yield to foreground playback and never overlap', () async {
+    final paused = _PausedBody();
+    respond = (_) => paused.response;
+    final resolved = <String>[];
+    final first = smart(['a'], resolved);
+    await paused.listening.future;
+    expect(await smart(['b'], resolved), 0);
+    final playing = _PausedBody();
+    respond = (_) => playing.response;
+    final foreground = play('current');
+    await playing.listening.future;
+    expect(await first, 0);
+    expect(paused.cancelled.isCompleted, isTrue);
+    expect(await smart(['c'], resolved), 0);
+    expect(resolved, ['a']);
+    cache.onPlaybackSourceStopped('current');
+    await foreground;
   });
 
   test('atomic publication, exact hash and quality, safe extension and index', () async {

@@ -38,6 +38,47 @@ class _CachedDiscover extends KugouProvider {
   Future<void> getTopAlbum({int page = 1, bool forceRefresh = false}) async {}
 }
 
+class _ColdDiscover extends _CachedDiscover {
+  int fmRequests = 0;
+  final events = <String>[];
+
+  @override
+  bool get hasLoadedDiscoverData => false;
+
+  @override
+  List<KugouSongDetail> get personalFmSongs => const [];
+
+  @override
+  Future<bool> hydrateDiscoverSnapshot() async {
+    events.add('disk');
+    return false;
+  }
+
+  @override
+  Future<void> getRecommendDaily({bool forceRefresh = false}) async {
+    events.add('daily');
+  }
+
+  @override
+  Future<void> getHomeDiscover({bool forceRefresh = false}) async {}
+
+  @override
+  Future<void> getNewSongs({bool forceRefresh = false}) async {}
+
+  @override
+  Future<void> getPersonalFm({
+    String? mode,
+    int? songPoolId,
+    String? hash,
+    String? songId,
+    String? action,
+    bool noCache = false,
+    bool forceRefresh = false,
+  }) async {
+    fmRequests++;
+  }
+}
+
 class _IdlePlayer extends ChangeNotifier implements PlayerProvider {
   @override
   Song? get currentSong => null;
@@ -147,6 +188,31 @@ void main() {
       expect(find.text(mode.label), findsNWidgets(2));
     }
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('冷启动先读快照，隐藏的 FM 仅在显示时加载', (tester) async {
+    final theme = ThemeProvider();
+    final provider = _ColdDiscover();
+    addTearDown(theme.dispose);
+    addTearDown(provider.dispose);
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        ChangeNotifierProvider.value(value: theme),
+        ChangeNotifierProvider(create: (_) => TabConfigProvider()),
+        ChangeNotifierProvider<KugouProvider>.value(value: provider),
+        ChangeNotifierProvider<PlayerProvider>(create: (_) => _IdlePlayer()),
+      ],
+      child: const MaterialApp(home: DiscoverPage()),
+    ));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(provider.events, ['disk', 'daily']);
+    expect(provider.fmRequests, 0);
+    await theme.setDiscoverTopCardMode(DiscoverTopCardMode.personalFmOnly);
+    await tester.pump();
+    await tester.pump();
+    expect(provider.fmRequests, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('发现页四种模式即时切换，关闭柔光黑胶后仍能单独显示 FM', (tester) async {

@@ -144,6 +144,19 @@ class ListenStatsDb {
     });
   }
 
+  Future<Map<String, int>> topPlayedSongCounts({int limit = 40}) async {
+    final db = await _open();
+    final rows = await db.rawQuery(
+      'SELECT song_id, COUNT(*) AS plays FROM play_records '
+      "WHERE user_id = ? AND valid = 1 AND song_id <> '' "
+      'GROUP BY song_id ORDER BY plays DESC, song_id LIMIT ?',
+      <Object?>[_userId, limit],
+    );
+    return {
+      for (final row in rows) (row['song_id'] as String): row['plays'] as int,
+    };
+  }
+
   /// 统计当前账号的记录条数。[validOnly] 为 true 时只数有效播放。
   Future<int> countByUser({required bool validOnly}) async {
     final db = await _open();

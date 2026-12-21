@@ -45,6 +45,7 @@ import 'core/services/media_notification_service.dart';
 import 'core/services/music_haptics_service.dart';
 import 'core/services/vivo_mix_sync.dart';
 import 'core/services/voice_search_bridge.dart';
+import 'core/services/smart_audio_cache_coordinator.dart';
 import 'core/services/startup_auto_play.dart';
 import 'core/services/windows_fullscreen.dart';
 import 'core/services/windows_taskbar_sync.dart';
@@ -386,6 +387,8 @@ class _AppView extends StatefulWidget {
 }
 
 class _AppViewState extends State<_AppView> {
+  SmartAudioCacheCoordinator? _smartCache;
+
   // 封面动态取色桥接：监听 PlayerProvider 切歌 → 提取封面主色 → 注入 ThemeProvider。
   // 持有引用以便 dispose 时移除 listener（provider 销毁顺序晚于 _AppViewState）。
   PlayerProvider? _playerProvider;
@@ -439,6 +442,10 @@ class _AppViewState extends State<_AppView> {
       _setupCoverColorBridge();
       _setupBackgroundColorBridge();
       _setupFmWidgetSync();
+      _smartCache = SmartAudioCacheCoordinator(
+        context.read<FavoritesProvider>(),
+        context.read<PlayerProvider>(),
+      );
       // Windows 任务栏进度条 + 悬停缩略图按钮：非 Windows 平台 attach 直接
       // 返回（零通道调用），因此无需在这里再判平台。
       WindowsTaskbarSync.instance.attach(context.read<PlayerProvider>());
@@ -872,6 +879,7 @@ class _AppViewState extends State<_AppView> {
     // 不清 pending，由重建后的 _AppView postFrame 消费兜底补开。
     MediaNotificationService.onOpenCardLyric = null;
     // v40：原子随身听列表同步一并解绑（去抖 Timer、provider 监听、点播回调）。
+    _smartCache?.dispose();
     VivoMixSync.instance.dispose();
     // v66：语音点歌回调一并摘除（旧 State 的闭包不得滞留）。
     VoiceSearchBridge.instance.dispose();

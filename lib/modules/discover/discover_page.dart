@@ -219,8 +219,7 @@ class _DiscoverPageState extends State<DiscoverPage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _initIfNeeded();
-      _loadSectionConfig();
+      unawaited(_initIfNeeded());
       _watchGreetingNickname();
     });
   }
@@ -276,6 +275,7 @@ class _DiscoverPageState extends State<DiscoverPage>
   Future<void> _initIfNeeded() async {
     if (!mounted) return;
     final kugou = context.read<KugouProvider>();
+    await _loadSectionConfig();
     final prefs = await SharedPreferences.getInstance();
     if (!mounted) return;
     final lastDate = prefs.getString(_kDiscoverLastDateKey);
@@ -294,6 +294,16 @@ class _DiscoverPageState extends State<DiscoverPage>
     if (lastDate != null && lastDate != today) {
       // 跨天：重置标志，让 _loadAllData 重新拉
       kugou.resetDiscoverLoadedFlag();
+    }
+
+    await kugou.hydrateDiscoverSnapshot();
+    if (!mounted) return;
+    if (_hasAnySectionData) {
+      setState(() {
+        _isLoading = false;
+        _loadingSections.clear();
+      });
+      _markWindowsGlassContentReadyAfterPaint();
     }
 
     // KugouApiClient 的请求拦截器会等待当前 Rust 本地服务 ready（最多 8 秒），
@@ -315,6 +325,7 @@ class _DiscoverPageState extends State<DiscoverPage>
     return kugou.recommendSongs.isNotEmpty ||
         kugou.personalFmSongs.isNotEmpty ||
         kugou.homeDiscoverSongs.isNotEmpty ||
+        kugou.newSongs.isNotEmpty ||
         kugou.topAlbums.isNotEmpty;
   }
 
@@ -346,15 +357,22 @@ class _DiscoverPageState extends State<DiscoverPage>
   Future<void> _loadAllData() async {
     if (!mounted) return; // 页面已销毁则放弃，避免访问 context 触发 null check 崩溃
     final kugou = context.read<KugouProvider>();
-    final hasExistingData = kugou.hasLoadedDiscoverData;
+    final hasExistingData = kugou.hasLoadedDiscoverData || _hasAnySectionData;
+    final mode = context.read<ThemeProvider?>()?.discoverTopCardMode ??
+        DiscoverTopCardMode.studioOnly;
+    final showFm = _sectionConfig.forTopCardMode(mode).visible
+        .contains(DiscoverSection.personalFm);
     // 私人 FM 不跟着刷新走。它背后是流式接口（`action=play`，「给我下一批」），
     // 每次请求返回的都是不同的一批歌，而发现页的 FM 卡片直接渲染列表第一首。
     // 跟着下拉刷新就会静默换掉卡上显示的、甚至正在播的那首歌：卡片与播放器
     // 脱钩（按钮翻回 ▶、收藏指向别的歌），而且刷新不传档位参数，服务端回落到
     // normal/0，用户停在「探索」「小众」时内容还会被换成「红心」档的。
-    // 所以只在手上一首都没有时补一次，之后换歌只由用户自己触发
-    // （切档位 / 完整 FM 页）。
-    final needsPersonalFm = kugou.personalFmSongs.isEmpty;
+    // 仅在可见且列表为空或来自冷启动快照时补一次。
+    final needsPersonalFm = showFm &&
+        (kugou.personalFmSongs.isEmpty || kugou.personalFmFromSnapshot);
+    // Prevent the mounted card from requesting the same empty queue.
+    final deferFm = needsPersonalFm && kugou.personalFmSongs.isEmpty;
+    if (deferFm) _loadingSections.add(DiscoverSection.personalFm);
     // 已有数据时直接展示，后台静默刷新
     if (!hasExistingData) {
       setState(() {
@@ -381,7 +399,10 @@ class _DiscoverPageState extends State<DiscoverPage>
         setState(() {
           _loadingSections
             ..clear()
-            ..addAll(loading);
+            ..addAll({
+              if (!hasExistingData) ...loading,
+              if (deferFm) DiscoverSection.personalFm,
+            });
         });
       }
 
@@ -426,8 +447,7 @@ class _DiscoverPageState extends State<DiscoverPage>
       await Future.wait(reqs);
 
       // 只有确实加载到数据时才标记为已加载
-      final hasAnyData =
-          kugou.recommendSongs.isNotEmpty || kugou.personalFmSongs.isNotEmpty;
+      final hasAnyData = kugou.hasFreshDiscoverRecommendations;
       if (!mounted) return;
       if (hasAnyData) {
         kugou.markDiscoverLoaded();
@@ -813,6 +833,10 @@ class _DiscoverPageState extends State<DiscoverPage>
   }
 
   Widget _buildPersonalFmSection() {
+    // Let the page restore the saved station once before the widget's lazy load.
+    if (_loadingSections.contains(DiscoverSection.personalFm)) {
+      return const SliverToBoxAdapter(child: SizedBox.shrink());
+    }
     return const SliverToBoxAdapter(child: PersonalFmSection());
   }
 

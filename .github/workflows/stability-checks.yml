@@ -95,6 +95,8 @@ jobs:
           test/providers/player_provider_cdn_stall_position_test.dart
           test/core/services/audio_source_load_deadline_test.dart
           test/core/services/audio_micro_cache_service_test.dart
+          test/modules/settings/cached_audio_page_test.dart
+          test/data/repositories/discover_snapshot_store_test.dart
           test/providers/kugou_provider_test.dart
           test/services/player_provider_request_race_test.dart
 

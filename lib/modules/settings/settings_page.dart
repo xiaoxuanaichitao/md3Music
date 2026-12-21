@@ -101,6 +101,7 @@ import '../player/car_mode_panel.dart';
 import '../player/player_cover_shadow.dart';
 import '../../providers/car_mode_provider.dart';
 import '../sound/sounds_page.dart';
+import 'cached_audio_page.dart';
 import 'equalizer_settings_page.dart';
 import 'desktop_lyric_settings_panel.dart';
 import 'settings_group_heading.dart';
@@ -7731,7 +7732,7 @@ class _SettingsPageState extends State<SettingsPage>
           listenable: cache,
           builder: (context, _) {
             final count = cache.cachedSongCount;
-            final formattedSize = _audioCacheSize(cache.cachedBytes);
+            final formattedSize = formatAudioCacheBytes(cache.cachedBytes);
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -7750,6 +7751,13 @@ class _SettingsPageState extends State<SettingsPage>
                   value: cache.prefetchNextEnabled,
                   onChanged: cache.enabled ? cache.setPrefetchNextEnabled : null,
                 ),
+                // search: 音频缓存 收藏 高频 常听 预缓存
+                SwitchListTile(
+                  title: const Text('智能缓存爱听的歌'),
+                  subtitle: const Text('优先保留高频常听与收藏曲目，空闲时自动预缓爱听的歌'),
+                  value: cache.smartFavoriteCacheEnabled,
+                  onChanged: cache.enabled ? cache.setSmartFavoriteCacheEnabled : null,
+                ),
                 // search: 音频缓存 WiFi 无线网络 移动网络 流量
                 SwitchListTile(
                   title: const Text('仅 WiFi 下缓存'),
@@ -7760,8 +7768,23 @@ class _SettingsPageState extends State<SettingsPage>
                 // search: 音频缓存 容量 大小 限制 存储
                 ListTile(
                   title: const Text('缓存空间上限'),
-                  trailing: Text(_audioCacheSize(cache.maxCacheBytes)),
+                  trailing: Text(formatAudioCacheBytes(cache.maxCacheBytes)),
                   onTap: _pickAudioCacheLimit,
+                ),
+                // search: 音频微缓存 缓存列表 查看 管理 离线歌曲 空间
+                ListTile(
+                  title: const Text('查看已缓存歌曲'),
+                  subtitle: Text(
+                    count == 0
+                        ? '暂无已缓存音频'
+                        : '已缓存 $count 首 · $formattedSize，点击查看或离线播放',
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const CachedAudioPage(),
+                    ),
+                  ),
                 ),
                 // search: 音频微缓存 清除 删除 释放空间
                 ListTile(
@@ -7793,17 +7816,6 @@ class _SettingsPageState extends State<SettingsPage>
     );
   }
 
-  String _audioCacheSize(int bytes) {
-    const units = ['B', 'KB', 'MB', 'GB'];
-    var size = bytes.toDouble();
-    var i = 0;
-    while (size >= 1024 && i < units.length - 1) {
-      size /= 1024;
-      i++;
-    }
-    return '${size.toStringAsFixed(size % 1 == 0 ? 0 : 1)} ${units[i]}';
-  }
-
   Future<void> _pickAudioCacheLimit() async {
     final cache = AudioMicroCacheService.instance;
     final selected = await showGlassAlert<int>(
@@ -7819,7 +7831,7 @@ class _SettingsPageState extends State<SettingsPage>
               children: [
                 for (final limit in kAudioMicroCacheLimitOptions)
                   ListTile(
-                    title: Text(_audioCacheSize(limit)),
+                    title: Text(formatAudioCacheBytes(limit)),
                     selected: limit == cache.maxCacheBytes,
                     trailing: limit == cache.maxCacheBytes
                         ? const Icon(Icons.check)
