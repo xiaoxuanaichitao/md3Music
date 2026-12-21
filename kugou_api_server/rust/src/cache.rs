@@ -71,7 +71,7 @@ impl Cache {
     }
 
     pub fn get(&self, key: &str) -> Option<Arc<CacheEntry>> {
-        let state = self.state.read().unwrap();
+        let state = self.state.read().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
         match state.map.get(key) {
             Some(e) if e.expire > now => Some(Arc::clone(e)),
@@ -86,7 +86,7 @@ impl Cache {
         if size > self.max_entry_bytes || size > self.max_cache_bytes || self.max_entries == 0 {
             return;
         }
-        let mut state = self.state.write().unwrap();
+        let mut state = self.state.write().unwrap_or_else(|e| e.into_inner());
         if let Some(old) = state.map.remove(&key) {
             state.resident_bytes = state.resident_bytes.saturating_sub(entry_size(&key, &old));
         }
@@ -127,7 +127,7 @@ impl Cache {
     }
 
     pub fn clear(&self) {
-        let mut state = self.state.write().unwrap();
+        let mut state = self.state.write().unwrap_or_else(|e| e.into_inner());
         state.map.clear();
         state.resident_bytes = 0;
     }

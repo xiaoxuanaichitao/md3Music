@@ -74,37 +74,46 @@ jobs:
       - name: Flutter analyze
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
-      - name: Download release keystore
+      - name: Configure release keystore (Secrets first, fallback fixed keystore)
         id: keystore
-        continue-on-error: true
         run: |
-          set -e
-          echo "Downloading release.keystore..."
+          set -euo pipefail
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] \
+              && [ -n "${KEYSTORE_PASSWORD:-}" ] \
+              && [ -n "${KEY_PASSWORD:-}" ] \
+              && [ -n "${KEY_ALIAS:-}" ]; then
+            echo "Using Android release keystore from GitHub Secrets..."
+            printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 -d > android/app/release.keystore
+            cat > android/keystore.properties <<EOF
+          storePassword=${KEYSTORE_PASSWORD}
+          keyPassword=${KEY_PASSWORD}
+          keyAlias=${KEY_ALIAS}
+          storeFile=release.keystore
+          EOF
+            echo "keystore_available=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "未配置完整签名 Secrets，回退拉取固定 release.keystore 以保持 Android 覆盖安装签名一致..."
           if ! curl -fL --retry 3 -o /tmp/release.keystore \
               "https://github.com/${GITHUB_REPOSITORY}/releases/download/keystore/release.keystore"; then
-            echo "当前仓库未找到 keystore release，回退拉取固定签名 release.keystore..."
             if ! curl -fL --retry 3 -o /tmp/release.keystore \
                 "https://github.com/zzyoxml/md3Music/releases/download/keystore/release.keystore"; then
-              echo "keystore 不存在，使用 debug keystore"
+              echo "keystore 不存在，回退使用 debug keystore"
               echo "keystore_available=false" >> "$GITHUB_OUTPUT"
               exit 0
             fi
           fi
-          cp /tmp/release.keystore android/app/release.keystore
-          rm /tmp/release.keystore
-          echo "keystore_available=true" >> "$GITHUB_OUTPUT"
-
-      - name: Generate keystore.properties (for CI)
-        if: steps.keystore.outputs.keystore_available == 'true'
-        run: |
-          set -e
+          mv /tmp/release.keystore android/app/release.keystore
           cat > android/keystore.properties <<EOF
           storePassword=${KEYSTORE_PASSWORD:-android}
           keyPassword=${KEY_PASSWORD:-android}
           keyAlias=${KEY_ALIAS:-androiddebugkey}
           storeFile=release.keystore
           EOF
+          echo "keystore_available=true" >> "$GITHUB_OUTPUT"
         env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}

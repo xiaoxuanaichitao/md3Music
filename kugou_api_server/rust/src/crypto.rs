@@ -166,7 +166,7 @@ fn cached_rsa_key(pem: &str) -> Arc<RsaPublicKey> {
     let mut map = CACHE
         .get_or_init(|| Mutex::new(HashMap::new()))
         .lock()
-        .unwrap();
+        .unwrap_or_else(|e| e.into_inner());
     map.entry(pem.to_string())
         .or_insert_with(|| {
             Arc::new(RsaPublicKey::from_public_key_pem(&normalize_pem(pem)).expect("pem"))

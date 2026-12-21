@@ -47,7 +47,7 @@ impl DeviceConfig {
     }
 
     pub fn init_device_info(&self) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if inner.guid.is_none() {
             inner.guid = Some(get_guid());
         }
@@ -70,7 +70,7 @@ impl DeviceConfig {
     }
 
     pub fn set_dfid(&self, new_dfid: &str) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.dfid = Some(new_dfid.to_string());
         if let Some(mid) = &inner.mid {
             inner.uuid = Some(crypto_md5_str(&format!("{}{}", new_dfid, mid)));
@@ -78,7 +78,7 @@ impl DeviceConfig {
     }
 
     pub fn set_mid(&self, new_mid: &str) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.mid = Some(new_mid.to_string());
         if let Some(dfid) = &inner.dfid {
             inner.uuid = Some(crypto_md5_str(&format!("{}{}", dfid, new_mid)));
@@ -90,7 +90,7 @@ impl DeviceConfig {
     /// consistent across process restarts — otherwise every launch would
     /// generate a brand-new guid and register a brand-new device upstream.
     pub fn set_guid(&self, new_guid: &str) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.guid = Some(new_guid.to_string());
         inner.mid = Some(calculate_mid(new_guid));
         if let Some(dfid) = &inner.dfid {
@@ -99,43 +99,43 @@ impl DeviceConfig {
     }
 
     pub fn set_server_dev(&self, new_dev: &str) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.server_dev = Some(new_dev.to_string());
     }
 
     pub fn get_dfid(&self) -> String {
         self.init_device_info();
-        self.inner.lock().unwrap().dfid.clone().unwrap_or_else(|| "-".to_string())
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).dfid.clone().unwrap_or_else(|| "-".to_string())
     }
 
     pub fn get_mid(&self) -> String {
         self.init_device_info();
-        self.inner.lock().unwrap().mid.clone().unwrap_or_else(|| "-".to_string())
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).mid.clone().unwrap_or_else(|| "-".to_string())
     }
 
     pub fn get_uuid(&self) -> String {
         self.init_device_info();
-        self.inner.lock().unwrap().uuid.clone().unwrap_or_else(|| "-".to_string())
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).uuid.clone().unwrap_or_else(|| "-".to_string())
     }
 
     pub fn get_guid(&self) -> String {
         self.init_device_info();
-        self.inner.lock().unwrap().guid.clone().unwrap_or_else(|| "-".to_string())
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).guid.clone().unwrap_or_else(|| "-".to_string())
     }
 
     pub fn get_server_dev(&self) -> String {
         self.init_device_info();
-        self.inner.lock().unwrap().server_dev.clone().unwrap_or_else(|| "-".to_string())
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).server_dev.clone().unwrap_or_else(|| "-".to_string())
     }
 
     pub fn get_mac(&self) -> String {
         self.init_device_info();
-        self.inner.lock().unwrap().mac.clone().unwrap_or_else(|| "-".to_string())
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).mac.clone().unwrap_or_else(|| "-".to_string())
     }
 
     pub fn get_device_info(&self) -> Value {
         self.init_device_info();
-        let inner = self.inner.lock().unwrap();
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         json!({
             "dfid": inner.dfid.clone().unwrap_or_else(|| "-".to_string()),
             "mid": inner.mid.clone().unwrap_or_else(|| "-".to_string()),

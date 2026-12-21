@@ -161,23 +161,24 @@ pub fn handle(q: &Value, ctx: &Ctx) -> Result<ModuleResponse, ModuleResponse> {
                 "source": or_num(&input, "source", 3),
                 "task_type": task_type,
             });
-            let obj = data.as_object_mut().unwrap();
-            if task_type == 0 {
-                obj.insert("url".to_string(), json!(or_str(&input, "url", "")));
-            } else {
-                obj.insert("listid".to_string(), json!(or_num(&input, "listid", 0)));
-                if let Some(ln) = truthy_get(&input, "list_name") {
-                    obj.insert("list_name".to_string(), json!(js_coerce(ln)));
+            if let Some(obj) = data.as_object_mut() {
+                if task_type == 0 {
+                    obj.insert("url".to_string(), json!(or_str(&input, "url", "")));
+                } else {
+                    obj.insert("listid".to_string(), json!(or_num(&input, "listid", 0)));
+                    if let Some(ln) = truthy_get(&input, "list_name") {
+                        obj.insert("list_name".to_string(), json!(js_coerce(ln)));
+                    }
+                    let task_sn = or_str(&input, "task_sn", "");
+                    obj.insert(
+                        "task_sn".to_string(),
+                        json!(if task_sn.is_empty() {
+                            format!("{}{}", userid, now_ms())
+                        } else {
+                            task_sn
+                        }),
+                    );
                 }
-                let task_sn = or_str(&input, "task_sn", "");
-                obj.insert(
-                    "task_sn".to_string(),
-                    json!(if task_sn.is_empty() {
-                        format!("{}{}", userid, now_ms())
-                    } else {
-                        task_sn
-                    }),
-                );
             }
             send("/assetservice/import/v1/add_task", data)
         }

@@ -622,10 +622,9 @@ pub fn create_request(opts: &RequestOptions) -> Result<ModuleResponse, ModuleRes
         let p_uid = js_string(params.get("userid"));
         let p_appid = js_string(params.get("appid"));
         let key = helper::sign_key(&hash, &p_mid, &p_uid, &p_appid);
-        params
-            .as_object_mut()
-            .unwrap()
-            .insert("key".to_string(), json!(key));
+        if let Some(obj) = params.as_object_mut() {
+            obj.insert("key".to_string(), json!(key));
+        }
     }
 
     let has_signature = match params.get("signature") {
@@ -646,10 +645,9 @@ pub fn create_request(opts: &RequestOptions) -> Result<ModuleResponse, ModuleRes
                 }
             }
         };
-        params
-            .as_object_mut()
-            .unwrap()
-            .insert("signature".to_string(), json!(sig));
+        if let Some(obj) = params.as_object_mut() {
+            obj.insert("signature".to_string(), json!(sig));
+        }
     }
 
     // final upstream headers

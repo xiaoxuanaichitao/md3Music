@@ -56,14 +56,11 @@ pub fn handle_album(q: &Value, ctx: &Ctx) -> Result<ModuleResponse, ModuleRespon
 
 /// album_detail.js → /album/detail（专辑详情）。
 pub fn handle_album_detail(q: &Value, ctx: &Ctx) -> Result<ModuleResponse, ModuleResponse> {
-    let album_id = {
-        let v = q.get("album_id");
-        if v.is_some() {
-            v.unwrap().clone()
-        } else {
-            q.get("id").cloned().unwrap_or(Value::Null)
-        }
-    };
+    let album_id = q
+        .get("album_id")
+        .or_else(|| q.get("id"))
+        .cloned()
+        .unwrap_or(Value::Null);
     let data = json!({
         "data": [{ "album_id": album_id }],
         "is_buy": q_num(q, "is_buy", 0),
@@ -79,14 +76,11 @@ pub fn handle_album_detail(q: &Value, ctx: &Ctx) -> Result<ModuleResponse, Modul
 
 /// album_songs.js → /album/songs（专辑音乐列表，响应重塑为扁平结构）。
 pub fn handle_album_songs(q: &Value, ctx: &Ctx) -> Result<ModuleResponse, ModuleResponse> {
-    let album_id = {
-        let v = q.get("album_id");
-        if v.is_some() {
-            v.unwrap().clone()
-        } else {
-            q.get("id").cloned().unwrap_or(Value::Null)
-        }
-    };
+    let album_id = q
+        .get("album_id")
+        .or_else(|| q.get("id"))
+        .cloned()
+        .unwrap_or(Value::Null);
     let data_map = json!({
         "album_id": album_id,
         "is_buy": q_str(q, "is_buy", ""),
