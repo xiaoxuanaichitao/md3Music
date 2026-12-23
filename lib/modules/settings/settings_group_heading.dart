@@ -1,4 +1,5 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
+import '../../widgets/studio_motion/studio_motion.dart';
 
 import '../../core/theme/app_dimens.dart';
 import '../crystal_ui/crystal_ui_kit.dart';
@@ -33,12 +34,13 @@ class SettingsGroupHeading extends StatelessWidget {
     }
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final studio = studioSurfaceEnabled(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         // 分隔线画成 **full-bleed**：原实现把它放在 16dp 水平内衬里面，
         // 读起来像「一行短横线」而不是分组线——分组语义靠线条贯穿整宽表达。
-        if (!first)
+        if (!first && !studio)
           Divider(
             height: 1,
             thickness: 1,
@@ -46,7 +48,7 @@ class SettingsGroupHeading extends StatelessWidget {
           ),
         Padding(
           padding: EdgeInsets.fromLTRB(
-            AppSpacing.lg,
+            studio ? 22 : AppSpacing.lg,
             first ? AppSpacing.lg : AppSpacing.xl,
             AppSpacing.lg,
             AppSpacing.sm,
@@ -61,7 +63,7 @@ class SettingsGroupHeading extends StatelessWidget {
               // 行标题才立得住。
               style: theme.textTheme.labelLarge?.copyWith(
                 color: colors.primary,
-                fontWeight: FontWeight.w600,
+                fontWeight: studio ? FontWeight.w800 : FontWeight.w600,
                 letterSpacing: 0.5,
               ),
             ),

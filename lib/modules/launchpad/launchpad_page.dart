@@ -1,8 +1,10 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import '../../widgets/studio_motion/studio_motion.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/glass/glass_mode.dart';
 import '../../core/layout/page_layout.dart';
 import '../../core/layout/responsive_layout.dart' show gridColumnsForWidth;
 import '../../core/theme/app_dimens.dart';
@@ -112,7 +114,12 @@ class _LaunchPadPageState extends State<LaunchPadPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: kLiquidGlassEnabled,
+    builder: (context, _) => _buildPage(context, studioSurfaceEnabled(context)),
+  );
+
+  Widget _buildPage(BuildContext context, bool studio) {
     final tabConfig = context.watch<TabConfigProvider>();
     final tabs = tabConfig.allTabs
         .where((t) => t.id != 'user' && t.id != 'launchpad')
@@ -132,7 +139,7 @@ class _LaunchPadPageState extends State<LaunchPadPage> {
     return Scaffold(
       extendBodyBehindAppBar: glassAppBarFloats(),
       appBar: ScrollAwareAppBar(
-        title: 'LaunchPad',
+        title: studio ? '探索 · 功能台' : 'LaunchPad',
         tabId: 'launchpad',
         opaque: true,
         titleSpacing: sideGutter + AppSpacing.lg,
@@ -143,12 +150,18 @@ class _LaunchPadPageState extends State<LaunchPadPage> {
           // 液态玻璃：编辑入口与其它顶栏图标按钮同一套正圆玻璃；外层留出与内容
           // 同宽的边距（对齐主线 sideGutter 约定）。
           Padding(
-            padding: EdgeInsets.only(right: sideGutter),
-            child: AppIconButton(
-              icon: const Icon(Icons.edit_outlined),
-              tooltip: '编辑固定项',
-              onPressed: _showEditSheet,
-            ),
+            padding: EdgeInsets.only(right: sideGutter + (studio ? 12 : 0)),
+            child: studio
+                ? StudioGlassCircleButton(
+                    icon: Icons.edit_outlined,
+                    tooltip: '编辑固定项',
+                    onPressed: _showEditSheet,
+                  )
+                : AppIconButton(
+                    icon: const Icon(Icons.edit_outlined),
+                    tooltip: '编辑固定项',
+                    onPressed: _showEditSheet,
+                  ),
           ),
         ],
       ),
@@ -161,11 +174,17 @@ class _LaunchPadPageState extends State<LaunchPadPage> {
             ),
             if (unpinned.isNotEmpty) ...[
               _buildSectionHeader('未固定', unpinned.length, first: true),
-              _buildGrid(tabConfig, unpinned, minColumns),
+              if (studio)
+                _buildBento(unpinned, hidden: true)
+              else
+                _buildGrid(tabConfig, unpinned, minColumns),
             ],
             if (pinned.isNotEmpty) ...[
               _buildSectionHeader('已固定', pinned.length, first: unpinned.isEmpty),
-              _buildGrid(tabConfig, pinned, minColumns),
+              if (studio)
+                _buildBento(pinned, hidden: false)
+              else
+                _buildGrid(tabConfig, pinned, minColumns),
             ],
             // 玻璃模式下底部还要让出悬浮 Dock 与悬浮播放器（取较大者）。
             SliverToBoxAdapter(
@@ -245,6 +264,94 @@ class _LaunchPadPageState extends State<LaunchPadPage> {
     );
   }
 
+  Widget _card(TabItem tab, bool hidden, [LaunchPadLayout? layout]) {
+    return LaunchPadCard(
+      key: ValueKey(tab.id),
+      layout: layout,
+      icon: homeTabIcon(tab.id),
+      label: tab.label,
+      hidden: hidden,
+      onTap: hidden
+          ? () => widget.onTabOpened(tab.id)
+          : () => widget.onTabSelected(tab.id),
+      onLongPressStart: () => _onLongPressStart(tab.id, hidden),
+      onLongPressEnd: () => _onLongPressEnd(tab.id),
+    );
+  }
+
+  Widget _buildBento(List<TabItem> items, {required bool hidden}) {
+    const light = {'audiobook', 'channel', 'sheet', 'brush'};
+    final remaining = {for (final item in items) item.id: item};
+    final fm = hidden ? remaining.remove('fm') : null;
+    final priority = <TabItem>[];
+    if (hidden) {
+      for (final id in ['coverflow', 'recognition']) {
+        final item = remaining.remove(id);
+        if (item != null) priority.add(item);
+      }
+    }
+    final side = <TabItem>[];
+    if (fm != null) {
+      side.addAll(priority);
+      while (side.length < 2 && remaining.isNotEmpty) {
+        side.add(remaining.remove(remaining.keys.first)!);
+      }
+    }
+    final tiles = [
+      if (fm == null) ...priority,
+      for (final item in remaining.values)
+        if (!hidden || !light.contains(item.id)) item,
+    ];
+    final pills = remaining.values.where((t) => hidden && light.contains(t.id));
+    const gap = SizedBox(height: 12);
+    Widget tile(TabItem tab) => _card(tab, hidden, LaunchPadLayout.tile);
+    return SliverToBoxAdapter(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (fm != null)
+            SizedBox(
+              height: 168,
+              child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Expanded(flex: 11, child: _card(fm, hidden, LaunchPadLayout.feature)),
+                if (side.isNotEmpty) ...[
+                  const SizedBox(width: 12),
+                  Expanded(
+                    flex: 10,
+                    child: Column(children: [
+                      for (final tab in side) ...[
+                        if (tab != side.first) gap,
+                        Expanded(child: tile(tab)),
+                      ],
+                    ]),
+                  ),
+                ],
+              ]),
+            ),
+          for (int i = 0; i < tiles.length; i += 2) ...[
+            if (i > 0 || fm != null) gap,
+            SizedBox(
+              height: 76,
+              child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Expanded(child: tile(tiles[i])),
+                if (i + 1 < tiles.length) ...[
+                  const SizedBox(width: 12),
+                  Expanded(child: tile(tiles[i + 1])),
+                ],
+              ]),
+            ),
+          ],
+          if (pills.isNotEmpty) ...[
+            if (tiles.isNotEmpty || fm != null) gap,
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final tab in pills) _card(tab, hidden, LaunchPadLayout.pill),
+            ]),
+          ],
+        ]),
+      ),
+    );
+  }
+
   Widget _buildGrid(TabConfigProvider tabConfig, List<TabItem> items, int minColumns) {
     return SliverPadding(
       padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
@@ -264,21 +371,12 @@ class _LaunchPadPageState extends State<LaunchPadPage> {
             delegate: SliverChildBuilderDelegate((context, i) {
               final tab = items[i];
               final hidden = tabConfig.hiddenTabs.contains(tab.id);
-              return LaunchPadCard(
-            icon: homeTabIcon(tab.id),
-            label: tab.label,
-            hidden: hidden,
-            onTap: hidden
-                ? () => widget.onTabOpened(tab.id)
-                : () => widget.onTabSelected(tab.id),
-            onLongPressStart: () => _onLongPressStart(tab.id, hidden),
-            onLongPressEnd: () => _onLongPressEnd(tab.id),
+              return _card(tab, hidden);
+            }, childCount: items.length),
           );
-        }, childCount: items.length),
-      );
-    },
+        },
       ),
-  );
+    );
   }
 }
 

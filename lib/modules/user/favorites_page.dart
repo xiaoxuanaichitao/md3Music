@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:dpad/dpad.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../widgets/studio_motion/studio_motion.dart';
 import 'package:m3e_core/m3e_core.dart' hide M3EPullToRefreshIndicator;
 import '../../widgets/m3e_pull_to_refresh_fixed.dart';
 import '../../widgets/md3_pull_to_refresh.dart';
@@ -10,6 +11,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/build_flags.dart';
+import '../../core/glass/glass_mode.dart';
 import '../../core/services/player_frame_driver.dart';
 import '../../core/layout/glass_dock_raise.dart';
 import '../../core/layout/adaptive_navigator.dart';
@@ -95,12 +97,22 @@ class _FavoritesPageState extends State<FavoritesPage>
   List<String> _createdManualOrder = [];
   List<String> _collectedManualOrder = [];
 
-  // 排序模式：0=无分组在排序，1=「我创建的歌单」，2=「我收藏的歌单」。
+  // 排序模式：0=无分组在排序，1=「我创建的歌单」，2=「我收藏的歌单」，3=同时编辑两组。
   // 进入后分组标题右侧按钮变为「完成」，列表项可长按拖拽调整顺序。
   int _reorderingGroup = 0;
 
   // 拖拽产生的顺序尚未同步到云端（`/playlist/sort`）。退出排序模式时消费一次。
-  bool _listSortDirty = false;
+  final _dirtyGroups = <int>{};
+  static const _bothGroups = 3;
+
+  bool _sorting(int group) =>
+      _reorderingGroup == _bothGroups || _reorderingGroup == group;
+
+  void _flushSort() {
+    for (final group in _dirtyGroups.toList()) {
+      unawaited(_syncPlaylistOrderToCloud(group));
+    }
+  }
 
   // 歌单访问排序：歌单 ID → 最后访问时间戳（毫秒）
   // 点击歌单后记录时间，列表按最近访问排序（最近访问的排最前）
@@ -111,7 +123,11 @@ class _FavoritesPageState extends State<FavoritesPage>
   final SettingsRepository _settingsRepository = SettingsRepository();
   bool _sortByLatestClick = false;
   // 双列显示开关（持久化，支持在单列与双列之间一键切换）
-  bool _twoColumn = false;
+  bool? _columnPreference;
+  bool _studio = false;
+  bool get _browsing => !_isManaging && _reorderingGroup == 0;
+  bool get _gallery => _studio && _browsing;
+  bool get _twoColumn => _browsing && (_columnPreference ?? _studio);
 
   // 管理模式（批量选择）
   bool _isManaging = false;
@@ -165,7 +181,8 @@ class _FavoritesPageState extends State<FavoritesPage>
       await _loadAccessOrder();
       _sortByLatestClick = await _settingsRepository
           .getSortCollectedByLatestClick();
-      _twoColumn = await _settingsRepository.getFavoritesTwoColumn();
+      final preference = await _settingsRepository.getFavoritesColumnPreference();
+      _columnPreference ??= preference;
       _createdManualOrder = await _settingsRepository.getCreatedPlaylistOrder();
       _collectedManualOrder = await _settingsRepository
           .getCollectedPlaylistOrder();
@@ -196,10 +213,7 @@ class _FavoritesPageState extends State<FavoritesPage>
     // 排序模式下直接离开页面（返回/切 tab）时补一次云端同步：
     // 否则用户拖完顺序就退出，云端永远停在旧顺序，下次启动又会拉回来覆盖本地。
     // 不 await（dispose 不能异步），失败路径已由 mounted 守卫挡住 toast。
-    if (_listSortDirty && _reorderingGroup != 0) {
-      // ignore: discarded_futures
-      _syncPlaylistOrderToCloud(_reorderingGroup);
-    }
+    _flushSort();
     _networkProbeTimer?.cancel();
     _previewTimer?.cancel();
     _playlistCollectionNotifier?.removeListener(_onCollectionChanged);
@@ -527,7 +541,7 @@ class _FavoritesPageState extends State<FavoritesPage>
       } else {
         _collectedManualOrder = order;
       }
-      _listSortDirty = true;
+      _dirtyGroups.add(group);
     });
     if (group == 1) {
       _settingsRepository.setCreatedPlaylistOrder(order);
@@ -540,11 +554,12 @@ class _FavoritesPageState extends State<FavoritesPage>
   ///
   /// 退出时把该组的顺序同步到云端（`/playlist/sort`）。进入时不发请求。
   void _toggleReorderingGroup(int group) {
-    final leaving = _reorderingGroup == group;
+    final leaving = _sorting(group);
+    final wasSorting = _reorderingGroup != 0;
     setState(
       () => _reorderingGroup = leaving ? 0 : group,
     );
-    if (leaving) _syncPlaylistOrderToCloud(group);
+    if (wasSorting) _flushSort();
   }
 
   /// 把分组的当前顺序同步到云端（`/playlist/sort`）。
@@ -554,7 +569,7 @@ class _FavoritesPageState extends State<FavoritesPage>
   ///
   /// 失败不撤回本地顺序：本地顺序才是用户刚操作过的意图，云端下次同步会再提交一次。
   Future<void> _syncPlaylistOrderToCloud(int group) async {
-    if (!_listSortDirty) return;
+    if (!_dirtyGroups.contains(group)) return;
     final api = KugouApiClient();
     if (!api.isLoggedIn) return;
 
@@ -564,7 +579,7 @@ class _FavoritesPageState extends State<FavoritesPage>
     if (data.isEmpty) return;
 
     // 消费脏标记：本次是「退出排序模式」这次机会，后续无改动不必重复提交
-    _listSortDirty = false;
+    _dirtyGroups.remove(group);
 
     final result = await api.sortPlaylists(
       data,
@@ -950,7 +965,10 @@ class _FavoritesPageState extends State<FavoritesPage>
 
   /// tab 切换完成后重建页签选中态，并自动退出批量管理模式（避免歌单/专辑选中错位）
   void _onTabChanged() {
-    if (_tabController.indexIsChanging) return;
+    if (_tabController.indexIsChanging) {
+      if (_gallery && mounted) setState(() {});
+      return;
+    }
     if (_isManaging) {
       _exitManageMode(); // 内部已 setState
     } else if (mounted) {
@@ -1071,13 +1089,37 @@ class _FavoritesPageState extends State<FavoritesPage>
 
   void _toggleTwoColumn() {
     final next = !_twoColumn;
-    setState(() => _twoColumn = next);
+    setState(() => _columnPreference = next);
     unawaited(_settingsRepository.setFavoritesTwoColumn(next));
   }
 
-  /// 页签条：从原 AppBar.bottom 原样提取，参数全部保留。
+  /// 顶栏编辑两组，分组菜单仍可只排序当前组。
+  Widget _buildSortButton() {
+    final editing = _reorderingGroup == _bothGroups;
+    final icon = editing ? Icons.check : Icons.tune;
+    final label = editing ? '退出编辑模式' : '编辑模式';
+    void toggle() => _toggleReorderingGroup(_bothGroups);
+    return _gallery
+        ? Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: StudioGlassCircleButton(icon: icon, tooltip: label, onPressed: toggle),
+          )
+        : AppIconButton(icon: Icon(icon), tooltip: label, onPressed: toggle);
+  }
+
   Widget _buildTabStrip(TextTheme textTheme, {bool crystal = false}) {
     final cs = Theme.of(context).colorScheme;
+    if (_gallery) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        child: StudioGlassPillTabs(
+          labels: const ['歌单', '专辑', '歌手'],
+          selectedIndex: _tabController.index,
+          onChanged: (index) => _tabController.animateTo(index,
+              duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : null),
+        ),
+      );
+    }
     return GlassTabBar(
       labels: const ['歌单', '专辑', '歌手'],
       selectedIndex: _tabController.index,
@@ -1170,7 +1212,15 @@ class _FavoritesPageState extends State<FavoritesPage>
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: kLiquidGlassEnabled,
+    builder: (context, _) {
+      _studio = studioSurfaceEnabled(context);
+      return _buildPage(context);
+    },
+  );
+
+  Widget _buildPage(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final bool crystal = isCrystalUi(context);
     // 批量管理模式下拦截系统返回：退出管理模式而非退出 App
@@ -1214,7 +1264,20 @@ class _FavoritesPageState extends State<FavoritesPage>
                 ),
           actions: [
             // 常规态提供单列 / 双列显示切换按钮；批量管理模式下保留删除按钮。
-            if (!_isManaging)
+            if (_tabController.index == 0 && !_isManaging && !kTvBuild &&
+                _playlists.isNotEmpty &&
+                (_reorderingGroup == 0 || _reorderingGroup == _bothGroups))
+              _buildSortButton(),
+            if (_gallery)
+              Padding(
+                padding: const EdgeInsets.only(right: 10),
+                child: StudioGlassCircleButton(
+                  icon: _twoColumn ? Icons.view_list_outlined : Icons.grid_view,
+                  tooltip: _twoColumn ? '切换为单列显示' : '切换为双列显示',
+                  onPressed: _toggleTwoColumn,
+                ),
+              )
+            else if (_browsing)
               Padding(
                 padding: const EdgeInsets.only(right: 4),
                 child: ColumnToggleButton(
@@ -1394,6 +1457,64 @@ class _FavoritesPageState extends State<FavoritesPage>
       );
     }
 
+    final favorite = _gallery ? _myFavoritePlaylist : null;
+    final created = _createdPlaylists..removeWhere((p) => identical(p, favorite));
+    final collected = _collectedPlaylists..removeWhere((p) => identical(p, favorite));
+    final indices = Map<KugouPlaylistBrief, int>.identity();
+    for (var i = 0; i < _playlists.length; i++) {
+      indices[_playlists[i]] = i;
+    }
+
+    // 大封面逐行进入 ListView 的缓存区后再创建图片和播放器订阅。
+    final doubleColumn = _twoColumn;
+    Widget tile(KugouPlaylistBrief item) => _buildPlaylistTile(
+      item, indices[item]!, compact: doubleColumn,
+    );
+    List<Widget> group(int id, List<KugouPlaylistBrief> items, bool expanded) {
+      final own = id == 1;
+      final step = doubleColumn ? 2 : 1;
+      return [
+        _GroupSection(
+          key: ValueKey(id),
+          title: own ? '我创建的歌单' : '我收藏的歌单',
+          enTag: own ? 'CREATED' : 'COLLECTED',
+          expanded: expanded,
+          onToggle: () => setState(() {
+            if (own) {
+              _createdExpanded = !expanded;
+            } else {
+              _collectedExpanded = !expanded;
+            }
+          }),
+          playlists: items,
+          headerOnly: _gallery,
+          twoColumn: doubleColumn,
+          reordering: _sorting(id),
+          onReorder: (from, to) => _reorderGroup(id, from, to),
+          keyFor: _playlistKey,
+          onBuildTile: tile,
+          trailing: _isManaging ? null : _buildGroupTrailing(id),
+        ),
+        if (_gallery && expanded)
+          for (int i = 0; i < items.length; i += step)
+            Builder(
+              key: ValueKey((id, _playlistKey(items[i]))),
+              builder: (_) {
+                if (!doubleColumn) return tile(items[i]);
+                return Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+                  child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Expanded(child: tile(items[i])),
+                    const SizedBox(width: 12),
+                    Expanded(child: i + 1 < items.length
+                        ? tile(items[i + 1]) : const SizedBox.shrink()),
+                  ]),
+                );
+              },
+            ),
+      ];
+    }
+
     return NotificationListener<ScrollNotification>(
       onNotification: (notification) {
         if (notification is ScrollEndNotification &&
@@ -1420,47 +1541,10 @@ class _FavoritesPageState extends State<FavoritesPage>
           ),
           children: [
             // 分组标题常驻（即使暂无自建歌单），保证分组操作入口始终可达
-            _GroupSection(
-              title: '我创建的歌单',
-              enTag: 'CREATED',
-              expanded: _createdExpanded,
-              onToggle: () =>
-                  setState(() => _createdExpanded = !_createdExpanded),
-              playlists: _createdPlaylists,
-              twoColumn: _twoColumn,
-              reordering: _reorderingGroup == 1,
-              onReorder: (oldIndex, newIndex) =>
-                  _reorderGroup(1, oldIndex, newIndex),
-              keyFor: _playlistKey,
-              onBuildTile: (playlist) => _buildPlaylistTile(
-                playlist,
-                _playlists.indexOf(playlist),
-                compact: _twoColumn && _reorderingGroup != 1,
-              ),
-              // 新建/导入/排序/批量管理收进 ⋯ 弹层：分组头只留一个操作点，
-              // 该组进入排序模式时原位变 ✓ 退出按钮
-              trailing: _isManaging ? null : _buildGroupTrailing(1),
-            ),
-            if (_collectedPlaylists.isNotEmpty)
-              _GroupSection(
-                title: '我收藏的歌单',
-                enTag: 'COLLECTED',
-                expanded: _collectedExpanded,
-                onToggle: () =>
-                    setState(() => _collectedExpanded = !_collectedExpanded),
-                playlists: _collectedPlaylists,
-                twoColumn: _twoColumn,
-                reordering: _reorderingGroup == 2,
-                onReorder: (oldIndex, newIndex) =>
-                    _reorderGroup(2, oldIndex, newIndex),
-                keyFor: _playlistKey,
-                onBuildTile: (playlist) => _buildPlaylistTile(
-                  playlist,
-                  _playlists.indexOf(playlist),
-                  compact: _twoColumn && _reorderingGroup != 2,
-                ),
-                trailing: _isManaging ? null : _buildGroupTrailing(2),
-              ),
+            if (favorite != null)
+              _buildPlaylistTile(favorite, indices[favorite]!, featured: true),
+            ...group(1, created, _createdExpanded),
+            if (collected.isNotEmpty) ...group(2, collected, _collectedExpanded),
             // 底部加载更多指示器
             if (_isLoadingMorePlaylists)
               const Padding(
@@ -1491,7 +1575,7 @@ class _FavoritesPageState extends State<FavoritesPage>
   /// （退出语义与旧排序按钮一致：同步该组顺序到云端）。
   Widget _buildGroupTrailing(int group) {
     final cs = Theme.of(context).colorScheme;
-    if (_reorderingGroup == group) {
+    if (_sorting(group)) {
       return IconButton(
         icon: Icon(Icons.check, size: 20, color: cs.primary),
         visualDensity: VisualDensity.compact,
@@ -1639,7 +1723,7 @@ class _FavoritesPageState extends State<FavoritesPage>
   }
 
   /// 52×52 圆角封面图（含占位/错误兜底）。
-  Widget _coverImage(String? url, ColorScheme cs) {
+  Widget _coverImage(String? url, ColorScheme cs, {int pixels = 156}) {
     final placeholder = Container(
       color: cs.surfaceContainerHighest,
       child: Icon(Icons.queue_music, size: 24, color: cs.onSurfaceVariant),
@@ -1647,8 +1731,8 @@ class _FavoritesPageState extends State<FavoritesPage>
     if (url == null || url.isEmpty) return placeholder;
     return CachedNetworkImage(
       imageUrl: url,
-      memCacheWidth: 156,
-      memCacheHeight: 156,
+      memCacheWidth: pixels,
+      memCacheHeight: pixels,
       fit: BoxFit.cover,
       // 这份封面会被歌单连贯过渡的飞行层拿去画（`PlaylistCoverHero` 的来源端内容）：
       // OctoImage 默认「图片淡入 500ms + 占位淡出 1s」，飞行层每次都是新建元素，
@@ -1671,20 +1755,22 @@ class _FavoritesPageState extends State<FavoritesPage>
     bool crystal = false,
     bool compact = false,
   }) {
+    final large = _gallery && compact;
+    final radius = large ? BorderRadius.circular(20) : AppRadius.smAll;
     final isMyFavorite = playlist.name == '我喜欢';
     final reordering = _isCreated(playlist)
-        ? _reorderingGroup == 1
-        : _reorderingGroup == 2;
+        ? _sorting(1)
+        : _sorting(2);
     final loading = _coverPlayingIndices.contains(index);
     final double size = crystal
         ? (compact ? 44.0 : 46.0)
         : (compact ? 46.0 : 52.0);
 
     final Widget cover = isMyFavorite
-        ? Selector<FavoritesProvider, String?>(
+        ? Selector<FavoritesProvider?, String?>(
             // FavoritesProvider.favorites 本地点红心按新增时间**倒序**（最新在前，
             // toggleFavorite insert(0)），取 first 即最新收藏。封面随最新红心实时更新。
-            selector: (_, fav) => fav.favorites.isNotEmpty
+            selector: (_, fav) => fav != null && fav.favorites.isNotEmpty
                 ? fav.favorites.first.artworkUri
                 : null,
             builder: (context, newestArt, _) {
@@ -1694,7 +1780,7 @@ class _FavoritesPageState extends State<FavoritesPage>
               return _coverImage(url, cs);
             },
           )
-        : _coverImage(playlist.coverUrl, cs);
+        : _coverImage(playlist.coverUrl, cs, pixels: large ? 512 : 156);
 
     final Widget stack = SizedBox(
       width: size,
@@ -1706,7 +1792,7 @@ class _FavoritesPageState extends State<FavoritesPage>
             tag: playlistCoverHeroTag(
               playlist.globalCollectionId ?? playlist.id,
             ),
-            radius: crystal ? BorderRadius.zero : AppRadius.smAll,
+            radius: crystal ? BorderRadius.zero : radius,
             child: cover,
           ),
           // 封面状态机 overlay（空闲/预览/播放/暂停/加载，改版计划四）：
@@ -1732,10 +1818,10 @@ class _FavoritesPageState extends State<FavoritesPage>
 
     final Widget clipped = crystal
         ? CrystalArtworkFrame(size: size, bevel: 5, child: stack)
-        : ClipRRect(borderRadius: AppRadius.smAll, child: stack);
+        : ClipRRect(borderRadius: radius, child: stack);
 
     // 管理/排序模式下不劫持封面点击，交给整行的选择/拖拽逻辑
-    if (_isManaging || reordering) return clipped;
+    if (_isManaging || reordering || (isMyFavorite && _gallery)) return clipped;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: loading ? null : () => _onPlaylistCoverTap(playlist, index),
@@ -1743,18 +1829,56 @@ class _FavoritesPageState extends State<FavoritesPage>
     );
   }
 
+  Future<void> _playlistMenu(KugouPlaylistBrief playlist, VoidCallback manage) async {
+    final edit = await showGlassM3EModalSheet<bool>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(leading: const Icon(Icons.edit_outlined), title: const Text('编辑歌单'),
+              onTap: () => Navigator.pop(ctx, true)),
+          ListTile(leading: const Icon(Icons.checklist), title: const Text('批量管理'),
+              onTap: () => Navigator.pop(ctx, false)),
+        ]),
+      ),
+    );
+    if (!mounted || edit == null || !_playlists.contains(playlist)) return;
+    if (edit) {
+      await _showEditPlaylistDialog(playlist);
+    } else {
+      manage();
+    }
+  }
+
+  Widget _glassRow(Widget row, bool compact, VoidCallback onTap,
+      [VoidCallback? onLongPress]) {
+    return StudioGlassCard(
+      blur: false,
+      margin: compact ? EdgeInsets.zero : const EdgeInsets.fromLTRB(16, 0, 16, 10),
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: onTap,
+          onLongPress: onLongPress,
+          child: Padding(padding: const EdgeInsets.all(10), child: row),
+        ),
+      ),
+    );
+  }
+
   Widget _buildPlaylistTile(
     KugouPlaylistBrief playlist,
     int index, {
     bool compact = false,
+    bool featured = false,
   }) {
     final colorScheme = Theme.of(context).colorScheme;
     final bool crystal = isCrystalUi(context);
     final isSelected = _selectedIndices.contains(index);
     // 排序模式下禁用点击跳转与长按管理，长按留给 M3E 列表的整行拖拽
     final reordering = _isCreated(playlist)
-        ? _reorderingGroup == 1
-        : _reorderingGroup == 2;
+        ? _sorting(1)
+        : _sorting(2);
 
     final VoidCallback? tapAction = reordering
         ? null
@@ -1788,6 +1912,78 @@ class _FavoritesPageState extends State<FavoritesPage>
             setState(() => _selectedIndices.add(index));
           };
 
+    if (_gallery) {
+      final palette = StudioGlassPalette.of(context);
+      final title = Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(playlist.name, maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: featured ? 23 : 15,
+                  fontWeight: FontWeight.w800, color: palette.ink)),
+          const SizedBox(height: 3),
+          Text('${playlist.songCount} 首', maxLines: 1,
+              style: TextStyle(fontSize: 13, color: palette.inkMuted)),
+        ],
+      );
+      final cover = _buildPlaylistCover(playlist, index, colorScheme, compact: compact);
+      return StudioGlassCard(
+        emphasized: featured,
+        blur: featured,
+        margin: compact ? EdgeInsets.zero : const EdgeInsets.fromLTRB(16, 4, 16, 8),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            onTap: tapAction,
+            onLongPress: _isCreated(playlist)
+                ? () => _playlistMenu(playlist, longPressAction!)
+                : longPressAction,
+            child: compact
+                ? Padding(
+                    padding: const EdgeInsets.fromLTRB(7, 7, 7, 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        AspectRatio(
+                          aspectRatio: 1,
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(20),
+                              boxShadow: [BoxShadow(color: palette.shadow,
+                                  blurRadius: 12, offset: const Offset(0, 4))],
+                            ),
+                            child: cover,
+                          ),
+                        ),
+                        Padding(padding: const EdgeInsets.fromLTRB(6, 10, 6, 0), child: title),
+                      ],
+                    ),
+                  )
+                : Padding(
+                    padding: EdgeInsets.all(featured ? 18 : 10),
+                    child: Row(children: [
+                      cover,
+                      const SizedBox(width: 12),
+                      Expanded(child: title),
+                      if (featured)
+                        StudioClickSpark(
+                          child: IconButton.filled(
+                            tooltip: '播放我喜欢',
+                            style: IconButton.styleFrom(
+                              backgroundColor: colorScheme.primary,
+                              foregroundColor: colorScheme.onPrimary,
+                              fixedSize: const Size.square(50),
+                            ),
+                            onPressed: () => _playPlaylistFromCover(playlist, index),
+                            icon: const Icon(Icons.play_arrow_rounded, size: 30),
+                          ),
+                        ),
+                    ]),
+                  ),
+          ),
+        ),
+      );
+    }
     final Widget rowInner = Row(
       children: [
         if (_isManaging)
@@ -2139,6 +2335,7 @@ class _FavoritesPageState extends State<FavoritesPage>
       ],
     );
 
+    if (_gallery) return _glassRow(row, compact, onTap, onLongPress);
     if (crystal && compact) {
       return CrystalBeveledCard(
         onTap: onTap,
@@ -2350,6 +2547,7 @@ class _FavoritesPageState extends State<FavoritesPage>
       ],
     );
 
+    if (_gallery) return _glassRow(row, compact, openArtist);
     if (crystal && compact) {
       return CrystalBeveledCard(
         onTap: openArtist,
@@ -2491,6 +2689,7 @@ class _GroupSection extends StatefulWidget {
   final List<KugouPlaylistBrief> playlists;
   final Widget Function(KugouPlaylistBrief) onBuildTile;
   final bool twoColumn;
+  final bool headerOnly;
 
   /// 是否处于自由排序模式：分组主体切换为可拖拽的 M3E 列表。
   final bool reordering;
@@ -2505,6 +2704,8 @@ class _GroupSection extends StatefulWidget {
   final Widget? trailing;
 
   const _GroupSection({
+    super.key,
+    required this.headerOnly,
     required this.title,
     this.enTag,
     required this.expanded,
@@ -2659,6 +2860,8 @@ class _GroupSectionState extends State<_GroupSection>
               ),
             ),
           );
+
+    if (widget.headerOnly) return header;
 
     Widget buildBody() {
       if (widget.reordering) {

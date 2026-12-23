@@ -5,6 +5,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:md3music/modules/launchpad/launchpad_page.dart';
 import 'package:md3music/providers/tab_config_provider.dart';
 import 'package:md3music/providers/theme_provider.dart';
+import 'package:md3music/core/build_flags.dart';
+import 'package:md3music/widgets/studio_motion/studio_glass.dart';
 
 /// 手机竖屏窄格回归（2026-11-21 真机两轮反馈 + 本轮「整组居中」口径）：
 ///
@@ -48,6 +50,37 @@ void main() {
 
   // 卡片根是 Material（大色块模式 surfaceContainerLow、壁纸模式透明），
   // finder 不预设颜色，按「Material 且直接子是 Listener」识别卡片。
+  testWidgets('Studio 功能台主卡与侧卡对齐，入口不重复且仅主卡模糊', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final theme = ThemeProvider();
+    await pumpPage(tester, theme);
+    Finder card(String title) => find.widgetWithText(StudioGlassCard, title);
+    final fm = tester.getRect(card('私人FM'));
+    final cover = tester.getRect(card('封面流'));
+    expect(fm.height, 168);
+    expect(fm.top, cover.top);
+    expect(fm.right, lessThan(cover.left));
+    expect(fm.width / cover.width, closeTo(1.1, .01));
+    expect(tester.widget<StudioGlassCard>(card('私人FM')).emphasized, isTrue);
+    for (final tab in kAllAvailableTabs) {
+      if (tab.id == 'user' || tab.id == 'launchpad') continue;
+      expect(card(tab.label), findsOneWidget);
+      expect(tester.widget<StudioGlassCard>(card(tab.label)).blur, tab.id == 'fm');
+    }
+    final config = tester.element(find.byType(LaunchPadPage)).read<TabConfigProvider>();
+    for (final id in ['coverflow', 'fm', 'fm', 'coverflow']) {
+      await config.toggleTabVisibility(id);
+      await tester.pumpAndSettle();
+      for (final tab in kAllAvailableTabs) {
+        if (tab.id == 'user' || tab.id == 'launchpad') continue;
+        expect(card(tab.label), findsOneWidget);
+      }
+      expect(tester.widget<StudioGlassCard>(card('私人FM')).emphasized,
+          config.hiddenTabs.contains('fm'));
+    }
+    expect(tester.takeException(), isNull);
+  }, skip: kTvBuild);
+
   Finder firstCard() => find.descendant(
         of: find.byType(LaunchPadPage),
         matching: find.byWidgetPredicate(
@@ -56,7 +89,7 @@ void main() {
       ).first;
 
   testWidgets('大色块（关壁纸）：图标+标签整组垂直居中、不溢出', (tester) async {
-    SharedPreferences.setMockInitialValues({'use_background_image': false});
+    SharedPreferences.setMockInitialValues({'use_background_image': false, 'settings_taotone_studio_enabled': false});
     final theme = ThemeProvider();
     await pumpPage(tester, theme);
 

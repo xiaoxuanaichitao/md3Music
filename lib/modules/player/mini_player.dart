@@ -26,7 +26,7 @@ import '../../widgets/smart_artwork_image.dart';
 import '../../widgets/player_artwork_image.dart';
 import '../../widgets/playback_status_feedback.dart';
 import 'full_player_route.dart';
-import 'full_player_vinyl.dart' show openVinylQueue;
+import '../../widgets/studio_motion/studio_glass.dart';
 import 'bottom_bar_morph_overlay.dart';
 import 'player_bar_progress_painter.dart';
 import 'player_cover_morph.dart';
@@ -154,29 +154,18 @@ class MiniPlayerFrame extends StatelessWidget {
   // 外边距由宿主承担，常驻条、手势原点和封面探针共享同一坐标系。
   @override
   Widget build(BuildContext context) {
-    final enabled = _studioBarEnabled(context);
     return ValueListenableBuilder<bool>(
       valueListenable: kLiquidGlassEnabled,
       child: const MiniPlayer(),
-      builder: (_, glass, child) => Padding(
-        padding: EdgeInsets.symmetric(horizontal: enabled && !glass ? 12 : 0),
+      builder: (context, _, child) => Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: studioSurfaceEnabled(context) ? 14 : 0,
+        ),
         child: child,
       ),
     );
   }
 }
-
-bool _studioBarEnabled(BuildContext context) {
-  final enabled = context.select<ThemeProvider?, bool>(
-    (t) => t?.taoToneStudioEnabled ?? false,
-  );
-  final blocked = context.select<ThemeProvider?, bool>(
-    (t) => t == null || t.useBackgroundImage || t.crystalUiEnabled,
-  );
-  return enabled && !kTvBuild && !blocked;
-}
-
-const _peach = Color(0xFFFFB59C);
 
 /// 底部常驻迷你播放条。
 ///
@@ -196,6 +185,8 @@ class MiniPlayer extends StatefulWidget {
 
 class _MiniPlayerState extends State<MiniPlayer>
     with TickerProviderStateMixin {
+  // 形变从玻璃本体出发，外侧安全区仍由常驻条负责。
+  final _glassSurfaceKey = GlobalKey();
   // 拖动期间内容水平偏移（px），实时跟随手指
   double _dragOffset = 0.0;
   // 切歌方向：1=下一首(向左滑)，-1=上一首(向右滑)；驱动 AnimatedSwitcher 进出场方向
@@ -741,7 +732,6 @@ class _MiniPlayerState extends State<MiniPlayer>
     // 公开版偏好：启用自定义背景时，MiniPlayer 用半透明背景透出背景图
     final theme = context.watch<ThemeProvider?>();
     final useBackgroundImage = theme?.useBackgroundImage ?? false;
-    final tint = theme?.coverSeedColor ?? theme?.effectiveSeedColor ?? _peach;
 
     // 仅在本实例观察到 null→有歌 的转变时播放入场动画；
     // 页面切换重建（_hadSong 初始 true）不触发
@@ -849,7 +839,6 @@ class _MiniPlayerState extends State<MiniPlayer>
             animation: collapse,
             child: _surface(
               studio,
-              tint,
               _buildContent(context, playerProvider, currentSong, colorScheme,
                   collapse, alone, studio),
             ),
@@ -979,7 +968,8 @@ class _MiniPlayerState extends State<MiniPlayer>
       _syncAnchorToViewport();
       if (inBottomBarFormFlight()) return;
       if (_residentRoute?.isCurrent != true || !_tickerModeEnabled) return;
-      final box = context.findRenderObject() as RenderBox?;
+      final surface = _glassSurfaceKey.currentContext ?? context;
+      final box = surface.findRenderObject() as RenderBox?;
       // attached：post-frame 回调执行前本条可能已被卸载（tab 切换/转场），
       // 挂着的 box 引用拿去做 localToGlobal 会触发
       // 「RenderObject.getTransformTo: attached」断言（2026-10-16 TV 真机刷屏）。
@@ -1010,28 +1000,14 @@ class _MiniPlayerState extends State<MiniPlayer>
     );
   }
 
-  Widget _surface(bool studio, Color tint, Widget child) {
+  Widget _surface(bool studio, Widget child) {
     if (!studio) return child;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: const Color(0x55FFD3C2), width: .85),
-        gradient: RadialGradient(
-          center: const Alignment(-.72, -.6),
-          radius: 3.4,
-          colors: [
-            Color.alphaBlend(tint.withValues(alpha: .34), const Color(0xFF18141D)),
-            const Color(0xFF18141D),
-          ],
-        ),
-        boxShadow: const [
-          BoxShadow(color: Color(0x3828161D), blurRadius: 12, offset: Offset(0, 4)),
-        ],
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 3),
-        child: child,
-      ),
+    return StudioGlassCard(
+      key: _glassSurfaceKey,
+      emphasized: true,
+      borderRadius: BorderRadius.circular(20),
+      padding: const EdgeInsets.only(top: 6),
+      child: child,
     );
   }
 
@@ -1055,13 +1031,15 @@ class _MiniPlayerState extends State<MiniPlayer>
     // 两处若各算一次，`TextStyle` 的 `==` 仍成立，但共享实例更省事、也不会漂移。
     final textTheme = Theme.of(context).textTheme;
     final miniTitleStyle = studio
-        ? textTheme.bodyMedium?.copyWith(color: Colors.white, fontWeight: FontWeight.w700)
+        ? textTheme.bodyMedium?.copyWith(
+            color: colorScheme.onSurface, fontWeight: FontWeight.w700)
         : textTheme.bodyMedium;
     final miniSubtitleStyle = textTheme.bodySmall?.copyWith(
-      color: studio ? Colors.white70 : colorScheme.onSurfaceVariant,
+      color: colorScheme.onSurfaceVariant,
     );
     // tv: 进度条加粗 2→4dp 并移到内容行下方（非 TV 保持顶置 2dp 原样）。
-    final double progressStroke = kTvBuild ? 4.0 : kPlayerBarProgressLineStroke;
+    final double progressStroke =
+        studio ? 2.0 : (kTvBuild ? 4.0 : kPlayerBarProgressLineStroke);
     // 进度只对变化敏感：用 ValueListenableBuilder 只订阅 position 通道，
     // 封面/标题/按钮等静态内容不再随 200ms 进度刷新重建。
     Widget buildProgressLine() => ValueListenableBuilder<Duration>(
@@ -1087,7 +1065,9 @@ class _MiniPlayerState extends State<MiniPlayer>
                 painter: PlayerBarProgressPainter(
                   progress: progress.clamp(0.0, 1.0),
                   formT: 0.0,
-                  trackColor: colorScheme.surfaceContainerHighest,
+                  trackColor: studio
+                      ? StudioGlassPalette.of(context).hairline
+                      : colorScheme.surfaceContainerHighest,
                   activeColor: colorScheme.primary,
                   cornerRadius: 0.0,
                   gapSize: kPlayerBarProgressLineGap,
@@ -1220,7 +1200,8 @@ class _MiniPlayerState extends State<MiniPlayer>
                                     child: cover,
                                   ),
                                   child: ClipRRect(
-                                    borderRadius: AppRadius.coverAll,
+                                    borderRadius: studio
+                                        ? BorderRadius.circular(12) : AppRadius.coverAll,
                                     child: SizedBox(
                                       width: BottomChromeDimens
                                           .miniPlayerCoverSize,
@@ -1233,7 +1214,7 @@ class _MiniPlayerState extends State<MiniPlayer>
                                         songId: currentSong.id,
                                         size: BottomChromeDimens
                                             .miniPlayerCoverSize,
-                                        borderRadius: AppRadius.cover,
+                                        borderRadius: studio ? 12 : AppRadius.cover,
                                       ),
                                     ),
                                   ),
@@ -1267,13 +1248,6 @@ class _MiniPlayerState extends State<MiniPlayer>
                 // （完整播放页 / 通知栏 / 遥控媒体键均有等价入口）。
                 if (!kTvBuild)
                   const PlayerBarLyricButton(opacity: 1.0, widthFactor: 1.0),
-                if (studio)
-                  IconButton(
-                    tooltip: '播放列表',
-                    visualDensity: VisualDensity.compact,
-                    icon: const Icon(Icons.queue_music, color: Colors.white),
-                    onPressed: () => openVinylQueue(context),
-                  ),
                 PlayerBarTransport(
                   player: playerProvider,
                   showNext: !kTvBuild,
@@ -1283,7 +1257,7 @@ class _MiniPlayerState extends State<MiniPlayer>
             ),
             builder: (context, child) => Padding(
               padding: EdgeInsets.only(
-                left: lerpMiniPlayerClearance(
+                left: (studio ? 4.0 : 0.0) + lerpMiniPlayerClearance(
                   alone: alone,
                   t: _collapseT(context, collapse),
                 ).horizontal,
@@ -1333,24 +1307,10 @@ class _MiniPlayerBarBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final enabled = _studioBarEnabled(context);
     return ValueListenableBuilder<bool>(
       valueListenable: kLiquidGlassEnabled,
-      builder: (context, glass, _) {
-        if (!enabled || glass) return _state._buildPlayerBar(context, false);
-        final theme = Theme.of(context);
-        return Theme(
-          data: theme.copyWith(
-            colorScheme: theme.colorScheme.copyWith(
-              primary: _peach,
-              onSurfaceVariant: Colors.white,
-              surfaceContainerHighest: Colors.white24,
-            ),
-            iconTheme: theme.iconTheme.copyWith(color: Colors.white),
-          ),
-          child: Builder(builder: (ctx) => _state._buildPlayerBar(ctx, true)),
-        );
-      },
+      builder: (context, _, _) =>
+          _state._buildPlayerBar(context, studioSurfaceEnabled(context)),
     );
   }
 }

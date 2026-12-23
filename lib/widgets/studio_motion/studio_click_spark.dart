@@ -6,7 +6,7 @@ class StudioClickSpark extends StatelessWidget {
   const StudioClickSpark({
     super.key,
     required this.child,
-    this.color = const Color(0xFFFFB59C),
+    this.color,
     this.sparkCount = 8,
     this.sparkRadius = 22,
     this.sparkSize = 9,
@@ -14,7 +14,7 @@ class StudioClickSpark extends StatelessWidget {
   });
 
   final Widget child;
-  final Color color;
+  final Color? color;
   final int sparkCount;
   final double sparkRadius;
   final double sparkSize;
@@ -75,7 +75,8 @@ class _BurstState extends State<_Burst> with SingleTickerProviderStateMixin {
           Positioned.fill(
             child: IgnorePointer(
               child: CustomPaint(
-                painter: _Rays(widget.effect, _origin!, _phase!),
+                    painter: _Rays(widget.effect, _origin!, _phase!,
+                        widget.effect.color ?? Theme.of(context).colorScheme.primary),
               ),
             ),
           ),
@@ -85,7 +86,8 @@ class _BurstState extends State<_Burst> with SingleTickerProviderStateMixin {
 }
 
 class _Rays extends CustomPainter {
-  _Rays(this.effect, this.origin, this.phase) : super(repaint: phase);
+  _Rays(this.effect, this.origin, this.phase, this.color) : super(repaint: phase);
+  final Color color;
   final StudioClickSpark effect;
   final Offset origin;
   final Animation<double> phase;
@@ -98,7 +100,7 @@ class _Rays extends CustomPainter {
     final paint = Paint()
       ..strokeWidth = 1.7
       ..strokeCap = StrokeCap.round
-      ..color = effect.color.withValues(alpha: effect.color.a * (1 - t * t));
+      ..color = color.withValues(alpha: color.a * (1 - t * t));
     for (var i = 0; i < effect.sparkCount; i++) {
       final dir = Offset.fromDirection(2 * math.pi * i / effect.sparkCount);
       canvas.drawLine(origin + dir * radius, origin + dir * (radius + length), paint);
@@ -106,5 +108,5 @@ class _Rays extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_Rays old) => old.origin != origin || old.effect != effect;
+  bool shouldRepaint(_Rays old) => old.origin != origin || old.effect != effect || old.color != color;
 }

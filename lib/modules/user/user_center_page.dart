@@ -3,9 +3,7 @@ import 'dart:async';
 import 'package:dpad/dpad.dart';
 
 import '../../core/glass/glass_mode.dart';
-import '../../providers/theme_provider.dart';
 import '../../widgets/studio_motion/studio_motion.dart';
-import '../../widgets/studio_motion/studio_stage.dart';
 import '../../core/build_flags.dart';
 import '../../core/layout/glass_dock_raise.dart';
 import '../../core/layout/page_layout.dart';
@@ -162,6 +160,17 @@ class _UserCenterPageState extends State<UserCenterPage> {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
 
+    Widget action(IconData icon, String label, VoidCallback onPressed) {
+      return studio
+          ? Padding(
+              padding: const EdgeInsets.only(right: 10),
+              child: StudioGlassCircleButton(
+                icon: icon, tooltip: label, onPressed: onPressed,
+              ),
+            )
+          : AppIconButton(icon: Icon(icon), tooltip: label, onPressed: onPressed);
+    }
+
     return Scaffold(
       extendBodyBehindAppBar: glassAppBarFloats(),
       appBar: ScrollAwareAppBar(
@@ -174,17 +183,19 @@ class _UserCenterPageState extends State<UserCenterPage> {
             ? const CrystalDiscoverStatusPill()
             : null,
         actions: [
-          AppIconButton(
-            icon: const Icon(Icons.settings),
-            onPressed: () => Navigator.of(
+          action(
+            studio ? Icons.settings_outlined : Icons.settings,
+            '设置',
+            () => Navigator.of(
               context,
             rootNavigator: true,
             ).push(MaterialPageRoute(builder: (_) => const SettingsPage())),
           ),
           Consumer<KugouProvider>(
-            builder: (context, kugou, _) => AppIconButton(
-              icon: Icon(kugou.isLoggedIn ? Icons.logout : Icons.login),
-              onPressed: kugou.isLoggedIn
+            builder: (context, kugou, _) => action(
+              kugou.isLoggedIn ? Icons.logout : Icons.login,
+              kugou.isLoggedIn ? '退出登录' : '登录',
+              kugou.isLoggedIn
                   ? () => _confirmLogout(context, kugou)
                   : () => Navigator.of(context, rootNavigator: true).push(
                       MaterialPageRoute(builder: (_) => const LoginPage()),
@@ -369,15 +380,51 @@ class _UserCenterPageState extends State<UserCenterPage> {
     bool studio,
   ) {
     final grade = kugou.gradeInfo;
-    final tint = context.select<ThemeProvider?, Color>(
-      (t) => t?.coverSeedColor ?? t?.effectiveSeedColor ?? studioPeach,
-    );
     if (studio) {
-      cs = cs.copyWith(
-        primary: studioPeach,
-        surface: studioPeach,
-        primaryContainer: const Color(0xFF38252C),
-        onPrimaryContainer: Colors.white,
+      final palette = StudioGlassPalette.of(context);
+      return SliverToBoxAdapter(
+        child: StudioGlassCard(
+          margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+          emphasized: true,
+          child: StudioGlareCard(
+            child: Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                onTap: () => _showAccountManager(context, kugou),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+                  child: Row(children: [
+                    Semantics(
+                      button: true,
+                      label: '编辑资料',
+                      child: _buildAvatarEntry(kugou, cs, _kAvatarRing, studio: true),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(kugou.userInfo?.nickname ?? '用户',
+                              maxLines: 1, overflow: TextOverflow.ellipsis,
+                              style: tt.titleLarge?.copyWith(
+                                  color: cs.onSurface, fontWeight: FontWeight.w800)),
+                          Text('ID: ${kugou.userid ?? ''}',
+                              maxLines: 1, overflow: TextOverflow.ellipsis,
+                              style: tt.labelSmall?.copyWith(color: palette.inkMuted)),
+                          if (grade != null) ...[
+                            const SizedBox(height: 10),
+                            _buildGradeInfo(cs, tt, grade, kugou, studio: true),
+                          ],
+                        ],
+                      ),
+                    ),
+                    Icon(Icons.chevron_right_rounded, size: 18, color: palette.inkMuted),
+                  ]),
+                ),
+              ),
+            ),
+          ),
+        ),
       );
     }
     final bool crystal = isCrystalUi(context);
@@ -395,7 +442,7 @@ class _UserCenterPageState extends State<UserCenterPage> {
     );
 
     final card = Material(
-      color: studio ? Colors.transparent : crystal
+      color: crystal
           ? crystalCardSurface(context, emphasized: true)
           : cs.primaryContainer,
       surfaceTintColor: Colors.transparent,
@@ -419,7 +466,7 @@ class _UserCenterPageState extends State<UserCenterPage> {
       child: Stack(
         children: [
           // 与头像同心的两道弧，被卡片裁去大半，只在左上留下扩散感
-          if (!studio) _buildAvatarHalo(
+          _buildAvatarHalo(
             cs,
             cx: haloCx,
             cy: haloCy,
@@ -427,7 +474,7 @@ class _UserCenterPageState extends State<UserCenterPage> {
             alpha: crystal ? 0.22 : 0.11,
             colorOverride: crystal ? gold : null,
           ),
-          if (!studio) _buildAvatarHalo(
+          _buildAvatarHalo(
             cs,
             cx: haloCx,
             cy: haloCy,
@@ -463,7 +510,6 @@ class _UserCenterPageState extends State<UserCenterPage> {
                                 grade,
                                 kugou,
                                 crystal: crystal,
-                                studio: studio,
                               ),
                       ),
                       Padding(
@@ -544,12 +590,7 @@ class _UserCenterPageState extends State<UserCenterPage> {
         child: Stack(
           clipBehavior: Clip.none,
           children: [
-            if (studio)
-              StudioGlareCard(
-                child: StudioStage(tint: tint, profile: true, child: card),
-              )
-            else
-              card,
+            card,
             Positioned(
               left: -overhangX,
               top: -overhangY,
@@ -567,6 +608,7 @@ class _UserCenterPageState extends State<UserCenterPage> {
     KugouProvider kugou,
     ColorScheme cs,
     double ring, {
+    bool studio = false,
     bool crystal = false,
   }) {
     final Color gold = crystalGoldColor(context);
@@ -574,15 +616,17 @@ class _UserCenterPageState extends State<UserCenterPage> {
       decoration: BoxDecoration(
         shape: BoxShape.circle,
         border: Border.all(
-          color: crystal ? gold.withValues(alpha: 0.72) : cs.surface,
+          color: studio ? Colors.white : crystal ? gold.withValues(alpha: 0.72) : cs.surface,
           width: crystal ? 1.6 : ring,
         ),
         boxShadow: crystal
             ? null
             : [
                 BoxShadow(
-                  color: cs.shadow.withValues(alpha: 0.16),
-                  blurRadius: 10,
+                  color: studio
+                      ? cs.primary.withValues(alpha: .26)
+                      : cs.shadow.withValues(alpha: .16),
+                  blurRadius: studio ? 18 : 10,
                   offset: const Offset(0, 3),
                 ),
               ],
@@ -655,44 +699,60 @@ class _UserCenterPageState extends State<UserCenterPage> {
   }) {
     final sec = grade.dSec ?? grade.duration ?? 0;
     final gradeNum = grade.pGrade ?? 0;
-    final Color fg = crystal ? cs.onSurface : cs.onPrimaryContainer;
+    final Color fg = crystal || studio ? cs.onSurface : cs.onPrimaryContainer;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.baseline,
-          textBaseline: TextBaseline.alphabetic,
-          children: [
-            Text(
-              'LV',
-              style: tt.labelSmall?.copyWith(
-                fontWeight: FontWeight.w700,
-                letterSpacing: 1.6,
-                color: crystal || studio ? cs.primary : fg.withValues(alpha: 0.55),
-              ),
+        if (studio) ...[
+          Text('LV $gradeNum · ${_formatGradeSeconds(sec)}',
+              style: tt.labelMedium?.copyWith(color: cs.onSurfaceVariant,
+                  fontWeight: FontWeight.w700)),
+          const SizedBox(height: 6),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: M3ELinearProgressIndicator(
+              value: _gradeProgress(grade),
+              minHeight: 5,
+              backgroundColor: StudioGlassPalette.of(context).pillFill,
+              valueColor: AlwaysStoppedAnimation<Color>(cs.primary),
             ),
-            const Gap(AppSpacing.xs),
-            Text(
-              '$gradeNum',
-              style: tt.titleLarge?.copyWith(
-                fontWeight: crystal ? FontWeight.w600 : FontWeight.w800,
-                color: crystal || studio ? cs.primary : fg,
-              ),
-            ),
-            const Gap(AppSpacing.md),
-            Flexible(
-              child: Text(
-                _formatGradeSeconds(sec),
-                style: tt.labelMedium?.copyWith(
-                  color: fg.withValues(alpha: 0.75),
+          ),
+          const SizedBox(height: 4),
+        ] else
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Text(
+                'LV',
+                style: tt.labelSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 1.6,
+                  color: crystal ? cs.primary : fg.withValues(alpha: 0.55),
                 ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
               ),
-            ),
-          ],
-        ),
+              const Gap(AppSpacing.xs),
+              Text(
+                '$gradeNum',
+                style: tt.titleLarge?.copyWith(
+                  fontWeight: crystal ? FontWeight.w600 : FontWeight.w800,
+                  color: crystal ? cs.primary : fg,
+                ),
+              ),
+              const Gap(AppSpacing.md),
+              Flexible(
+                child: Text(
+                  _formatGradeSeconds(sec),
+                  style: tt.labelMedium?.copyWith(
+                    color: fg.withValues(alpha: 0.75),
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
         TextButton.icon(
           onPressed: _syncingGrade ? null : () => _syncGradeFromCloud(kugou),
           icon: _syncingGrade
@@ -707,7 +767,7 @@ class _UserCenterPageState extends State<UserCenterPage> {
               : Icon(
                   Icons.cloud_sync_outlined,
                   size: 14,
-                  color: (crystal ? cs.primary : fg).withValues(alpha: 0.8),
+                  color: (studio || crystal ? cs.primary : fg).withValues(alpha: 0.8),
                 ),
           label: Text(
             _syncingGrade ? '同步中…' : '同步云端时长',
@@ -1201,6 +1261,7 @@ class _UserCenterPageState extends State<UserCenterPage> {
   ///
   /// 日历本体已移到 [SignInCalendarPage]（原来直接挂在本页底部）。
   Widget _buildVipCard(ColorScheme cs, TextTheme tt, KugouProvider kugou, bool studio) {
+    final palette = studio ? StudioGlassPalette.of(context) : null;
     final vip = kugou.vipInfo;
     final busiList = vip?.busiVipList;
     final tvip = findActiveBusiVip(busiList, 'tvip');
@@ -1213,7 +1274,7 @@ class _UserCenterPageState extends State<UserCenterPage> {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _buildCalendarEntry(cs, tt, crystal: crystal),
+            _buildCalendarEntry(cs, tt, crystal: crystal, palette: palette),
             const Gap(AppSpacing.md),
             Expanded(
               child: Column(
@@ -1225,6 +1286,7 @@ class _UserCenterPageState extends State<UserCenterPage> {
                     active: tvip,
                     title: '畅听会员',
                     icon: Icons.headphones,
+                    palette: palette,
                     iconBg: cs.secondaryContainer,
                     iconFg: cs.onSecondaryContainer,
                     crystal: crystal,
@@ -1236,6 +1298,7 @@ class _UserCenterPageState extends State<UserCenterPage> {
                     active: svip,
                     title: '概念会员',
                     icon: Icons.workspace_premium,
+                    palette: palette,
                     iconBg: cs.primaryContainer,
                     iconFg: cs.onPrimaryContainer,
                     crystal: crystal,
@@ -1252,8 +1315,7 @@ class _UserCenterPageState extends State<UserCenterPage> {
       return SliverToBoxAdapter(
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
-          child: StudioSpotlightCard(
-            color: cs.surfaceContainerLowest,
+          child: StudioGlassCard(
             child: Material(color: Colors.transparent, child: inner),
           ),
         ),
@@ -1298,6 +1360,7 @@ class _UserCenterPageState extends State<UserCenterPage> {
     ColorScheme cs,
     TextTheme tt, {
     bool crystal = false,
+    StudioGlassPalette? palette,
   }) {
     void openCalendar() => Navigator.of(context, rootNavigator: true).push(
       MaterialPageRoute(builder: (_) => const SignInCalendarPage()),
@@ -1305,7 +1368,7 @@ class _UserCenterPageState extends State<UserCenterPage> {
     final Widget body = Column(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        Icon(Icons.event_available, color: cs.primary),
+        Icon(Icons.event_available, color: palette?.accent ?? cs.primary),
         const Gap(AppSpacing.xs),
         Text(
           '签到日历',
@@ -1334,7 +1397,7 @@ class _UserCenterPageState extends State<UserCenterPage> {
     return Container(
       width: 76,
       decoration: BoxDecoration(
-        color: cs.surfaceContainerHighest,
+        color: palette?.pillFill ?? cs.surfaceContainerHighest,
         borderRadius: AppRadius.mdAll,
       ),
       clipBehavior: Clip.antiAlias,
@@ -1351,6 +1414,7 @@ class _UserCenterPageState extends State<UserCenterPage> {
     required Map<String, dynamic>? active,
     required String title,
     required IconData icon,
+    required StudioGlassPalette? palette,
     required Color iconBg,
     required Color iconFg,
     bool crystal = false,
@@ -1380,12 +1444,12 @@ class _UserCenterPageState extends State<UserCenterPage> {
                 )
               : BoxDecoration(
                   borderRadius: AppRadius.smAll,
-                  color: dimmed ? cs.surfaceContainerHighest : iconBg,
+                  color: palette?.pillFill ?? (dimmed ? cs.surfaceContainerHighest : iconBg),
                 ),
           child: Icon(
             icon,
             size: 16,
-            color: dimmed ? cs.onSurfaceVariant : (crystal ? cs.primary : iconFg),
+            color: palette?.accent ?? (dimmed ? cs.onSurfaceVariant : (crystal ? cs.primary : iconFg)),
           ),
         ),
         const Gap(AppSpacing.sm),
@@ -1441,10 +1505,10 @@ class _UserCenterPageState extends State<UserCenterPage> {
       builder: (context, constraints) {
         // 窄屏按三列排齐两行，宽屏沿用原有的均匀间距。额外入口也可换行。
         final width = constraints.maxWidth;
-        final compact = width < actions.length * 64;
+        final compact = width < actions.length * (studio ? 72 : 64);
         return Wrap(
           alignment: WrapAlignment.spaceAround,
-          runSpacing: AppSpacing.lg,
+          runSpacing: studio ? 10 : AppSpacing.lg,
           children: [
             for (final action in actions)
               if (studio)
@@ -1468,7 +1532,7 @@ class _UserCenterPageState extends State<UserCenterPage> {
       child: Padding(
         padding: EdgeInsets.symmetric(
           horizontal: AppSpacing.lg,
-          vertical: crystal ? AppSpacing.sm : AppSpacing.lg,
+          vertical: studio ? 0 : crystal ? AppSpacing.sm : AppSpacing.lg,
         ),
         child: crystal
             ? Column(
@@ -1498,58 +1562,31 @@ class _UserCenterPageState extends State<UserCenterPage> {
     final Color gold = crystalGoldColor(context);
     // 图标 + 文字：触摸与 TV 共用同一份视觉。
     if (studio) {
-      final accent = switch (label) {
-        '历史' => const Color(0xFF528680),
-        '排行' => const Color(0xFFA7712F),
-        '年度总结' => const Color(0xFFAE5268),
-        '云盘' => const Color(0xFF41768D),
-        '已购' => const Color(0xFF6B8044),
-        _ => const Color(0xFFC95436),
-      };
-      final archive = label == '听歌档案';
-      final dark = cs.brightness == Brightness.dark;
-      return StudioSpotlightCard(
-        borderRadius: BorderRadius.circular(18),
-        color: archive
-            ? Color.alphaBlend(studioPeach.withValues(alpha: .2), cs.surfaceContainerLowest)
-            : cs.surfaceContainerLowest,
-        child: StudioClickSpark(
-          child: Material(
-            color: Colors.transparent,
-            child: InkWell(
-              onTap: onTap,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 2),
-                child: Column(
-                  children: [
-                    Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: accent.withValues(alpha: dark ? .25 : .13),
-                        boxShadow: archive
-                            ? const [BoxShadow(color: Color(0x66FFB59C), blurRadius: 12)]
-                            : null,
-                      ),
-                      child: Icon(icon, size: 22,
-                          color: dark ? Color.lerp(accent, Colors.white, .55) : accent),
-                    ),
-                    const SizedBox(height: 7),
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(label, style: TextStyle(
-                        fontSize: 12, fontWeight: FontWeight.w700, color: cs.onSurface,
-                      )),
-                    ),
-                  ],
-                ),
-              ),
+      final palette = StudioGlassPalette.of(context);
+      return StudioClickSpark(
+        child: StudioGlassCard(
+          blur: false,
+          borderRadius: BorderRadius.circular(20),
+          onTap: onTap,
+          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 2),
+          child: Column(children: [
+            CircleAvatar(
+              radius: 20,
+              backgroundColor: palette.pillFill,
+              child: Icon(icon, size: 22, color: palette.accent),
             ),
-          ),
+            const SizedBox(height: 7),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(label, style: TextStyle(
+                fontSize: 12, fontWeight: FontWeight.w700, color: palette.ink,
+              )),
+            ),
+          ]),
         ),
       );
     }
+
     final visual = Column(
       mainAxisSize: MainAxisSize.min,
       children: [

@@ -29,11 +29,10 @@ import '../crystal_ui/crystal_discover_widgets.dart';
 import '../../services/kugou_api/kugou_models.dart';
 import '../../widgets/scroll_aware_app_bar.dart';
 import '../../widgets/song_list_item.dart';
-import '../../widgets/studio_motion/studio_stage.dart';
-import '../../widgets/studio_motion/studio_click_spark.dart';
-import '../../widgets/taotone_discover_bento_strip.dart';
+import '../../data/models/song.dart';
+import '../../widgets/smart_artwork_image.dart';
+import '../../widgets/studio_motion/studio_motion.dart';
 import '../../widgets/taotone_now_hero_card.dart';
-import '../../widgets/taotone_studio_aura.dart';
 import 'home_discover_refill.dart';
 import 'discover_skeleton.dart';
 import '../personal_fm/personal_fm_core.dart';
@@ -257,14 +256,22 @@ class _DiscoverPageState extends State<DiscoverPage>
     _greetingShownThisLaunch = true;
     _greetingProvider?.removeListener(_onGreetingNicknameChanged);
     _greetingProvider = null;
-    _greetingController.forward();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _greetingController.value = 1;
+    } else {
+      _greetingController.forward();
+    }
     _greetingTimer = Timer(_kGreetingDwell, _collapseGreeting);
   }
 
   void _collapseGreeting() {
     _greetingTimer = null;
     if (!mounted) return;
-    _greetingController.reverse();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _greetingController.value = 0;
+    } else {
+      _greetingController.reverse();
+    }
   }
 
   /// 恢复发现页区块的布局配置（顺序 / 显隐）
@@ -474,7 +481,12 @@ class _DiscoverPageState extends State<DiscoverPage>
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: kLiquidGlassEnabled,
+    builder: (context, _) => _buildPage(context, studioSurfaceEnabled(context)),
+  );
+
+  Widget _buildPage(BuildContext context, bool studio) {
     final colorScheme = Theme.of(context).colorScheme;
 
     return Scaffold(
@@ -495,6 +507,7 @@ class _DiscoverPageState extends State<DiscoverPage>
         actions: [
           const DiscoverTopCardPicker(compact: true),
           _buildActionIcon(
+            studio: studio,
             icon: Icons.search,
             // 页面形态（非搜索 tab）也要能出双栏：包 TwoPanePage 让详情入口有
             // 面板作用域可分派；窄屏由 TwoPanePage 内部退化成单栏整屏，手机不变。
@@ -508,6 +521,7 @@ class _DiscoverPageState extends State<DiscoverPage>
               child: KeyedSubtree(
                 key: _recognitionActionKey,
                 child: _buildActionIcon(
+                  studio: studio,
                   icon: Icons.mic_outlined,
                   onPressed: () => _openRecognition(context),
                 ),
@@ -515,18 +529,7 @@ class _DiscoverPageState extends State<DiscoverPage>
             ),
         ],
       ),
-      body: ListenableBuilder(
-        listenable: kLiquidGlassEnabled,
-        builder: (context, _) {
-          final studio = studioSurfaceEnabled(context);
-          return Stack(
-            children: [
-              if (studio) const TaoToneStudioAura(),
-              _buildDiscoverContent(context, colorScheme, studio),
-            ],
-          );
-        },
-      ),
+      body: _buildDiscoverContent(context, colorScheme, studio),
     );
   }
 
@@ -555,13 +558,7 @@ class _DiscoverPageState extends State<DiscoverPage>
               const SliverToBoxAdapter(
                 child: Padding(
                   padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
-                  child: Column(
-                    children: [
-                      TaoToneNowHeroCard(),
-                      SizedBox(height: 12),
-                      TaoToneDiscoverBentoStrip(),
-                    ],
-                  ),
+                  child: TaoToneNowHeroCard(),
                 ),
               ),
             DiscoverSectionsSliver(
@@ -645,6 +642,8 @@ class _DiscoverPageState extends State<DiscoverPage>
                     ? _buildInlineEmpty(context, '暂无新碟')
                     : CompactAlbumGrid(
                         albums: albums,
+                        dividerColor: studioSurfaceEnabled(context)
+                            ? StudioGlassPalette.of(context).hairline : null,
                         // 4 个（原 8）且强制单列 = 4 行。
                         // 宽屏这一块与「新歌速递」（4 行单列）并排；若按宽度
                         // 自适应成 2 列，4 个只排 2 行，右半边空一大块、与邻居
@@ -719,9 +718,20 @@ class _DiscoverPageState extends State<DiscoverPage>
   /// 36dp 的框，`visualDensity` 改的是 MD3 垫在外面那层 48dp 的布局尺寸——不动它
   /// 按钮画小了、占位照旧。
   Widget _buildActionIcon({
+    required bool studio,
     required IconData icon,
     required VoidCallback onPressed,
   }) {
+    if (studio) {
+      return Padding(
+        padding: const EdgeInsets.only(left: 6),
+        child: StudioGlassCircleButton(
+          icon: icon,
+          tooltip: icon == Icons.search ? '搜索' : '听歌识曲',
+          onPressed: onPressed,
+        ),
+      );
+    }
     return AppIconButton(
       visualDensity: const VisualDensity(horizontal: -3, vertical: -2),
       constraints: const BoxConstraints.tightFor(
@@ -851,15 +861,7 @@ class _DiscoverPageState extends State<DiscoverPage>
     return const SliverToBoxAdapter(child: PersonalFmSection());
   }
 
-  /// 每日推荐：竖排前四首。
-  ///
-  /// 原来是 76dp 高的横滑条，是全页最矮的区块——语义最重的内容拿到了最轻的
-  /// 视觉权重。而且卡内布局是「封面在左、文字在右」的列表项形态，被硬塞进横滑
-  /// 列表：横滑方向和卡内阅读方向一致，眼睛不知道该往哪走。
-  ///
-  /// 改成竖排后它同时打断了「五连横滑」的单一节奏，并且复用 [SongListItem]，
-  /// 顺带拿到「正在播」高亮、收藏、更多菜单（含 MV）——原来的 _DailySongCard 一个都没有。
-  /// 全部 30 首仍在标题右侧的 `›` 里。
+  /// Studio 横向预览前十二首，其他布局保留四行列表。点击均使用完整队列。
   Widget _buildDailySection(ColorScheme cs) {
     return Selector<KugouProvider, List<KugouSongDetail>>(
       selector: (_, kugou) => kugou.recommendSongs,
@@ -887,13 +889,15 @@ class _DiscoverPageState extends State<DiscoverPage>
                         ),
                       ),
                     ),
-                    child: Padding(
+                    gallery: true,
+                    child: studioSurfaceEnabled(context)
+                        ? StudioDailyGallery(songs: all)
+                        : Padding(
                       // SongListItem 自带 horizontal 10 的内边距，补 6 凑成
                       // 与其他区块一致的 16dp 页边距。
                       padding: const EdgeInsets.symmetric(horizontal: 6),
                       child: Builder(
                         builder: (ctx) {
-                          final studio = studioSurfaceEnabled(ctx);
                           final crystalUi =
                               ctx.watch<ThemeProvider?>()?.crystalUiEnabled ??
                               false;
@@ -909,8 +913,6 @@ class _DiscoverPageState extends State<DiscoverPage>
                                             .playOnlinePlaylist(all, i),
                                       )
                                     : SongListItem(
-                                        compact: studio,
-                                        showDivider: !studio || i < top.length - 1,
                                         song: top[i],
                                         showDuration: false,
                                         // 每日推荐：右侧仅收藏按钮（见改版计划二）。
@@ -932,11 +934,7 @@ class _DiscoverPageState extends State<DiscoverPage>
     );
   }
 
-  /// 刷歌推荐：竖排前四首，形态与 [_buildDailySection] 完全一致。
-  ///
-  /// 刻意复用 [SongListItem] 而不是再造一张卡：这一块和每日推荐在视觉上是同一类
-  /// 内容（"挑几首听"），用户不该在同一个页面看到两种行样式；而复用顺带拿到
-  /// 「正在播」高亮与收藏按钮，别的都得重写一遍。
+  /// 刷歌推荐沿用紧凑歌曲行，保留播放状态和收藏入口。
   ///
   /// 只渲染前 4 首：这是"刷"的第一屏，越少越像一屏；更多的一批在右侧 `›` 的
   /// 详情页里靠上滑继续（[KugouProvider.fetchMoreHomeDiscover]）。
@@ -988,7 +986,8 @@ class _DiscoverPageState extends State<DiscoverPage>
                                       )
                                     : SongListItem(
                                         compact: studio,
-                                        showDivider: !studio || i < top.length - 1,
+                                        dividerColor: studio && i < top.length - 1
+                                            ? StudioGlassPalette.of(ctx).hairline : null,
                                         song: top[i],
                                         showDuration: false,
                                         // 与每日推荐一致：右侧仅收藏按钮，时长对"刷"没有参考价值。
@@ -1065,7 +1064,8 @@ class _DiscoverPageState extends State<DiscoverPage>
                                       )
                                     : SongListItem(
                                         compact: studio,
-                                        showDivider: !studio || i < top.length - 1,
+                                        dividerColor: studio && i < top.length - 1
+                                            ? StudioGlassPalette.of(ctx).hairline : null,
                                         song: top[i],
                                         showDuration: false,
                                         // 与每日推荐/刷歌一致：右侧仅收藏按钮。
@@ -1899,18 +1899,87 @@ Widget _buildInlineEmpty(BuildContext context, String text) {
   );
 }
 
-/// 发现页区块容器：标题行 + 内容。
-/// 标题行右侧可放额外 widget（如"查看更多"按钮）。
+/// 只限制预览数量，播放时保留每日推荐的完整顺序。
+class StudioDailyGallery extends StatelessWidget {
+  const StudioDailyGallery({super.key, required this.songs});
+
+  final List<Song> songs;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = StudioGlassPalette.of(context);
+    final scale = MediaQuery.textScalerOf(context);
+    final lines = (scale.scale(14) + scale.scale(12)) * 1.3;
+    return SizedBox(
+      height: math.max(196.0, 158 + lines),
+      child: ListView.separated(
+        primary: false,
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        itemCount: math.min(12, songs.length),
+        separatorBuilder: (_, _) => const SizedBox(width: 14),
+        itemBuilder: (context, i) {
+          final song = songs[i];
+          return SizedBox(
+            width: 140,
+            child: Semantics(
+              button: true,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(20),
+                onTap: () => context.read<PlayerProvider>().playOnlinePlaylist(songs, i),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const SizedBox(height: 4),
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(20),
+                        boxShadow: [BoxShadow(color: p.shadow,
+                            blurRadius: 14, offset: const Offset(0, 5))],
+                      ),
+                      child: SizedBox.square(
+                        dimension: 140,
+                        child: SmartArtworkImage(
+                          key: ValueKey(song.id),
+                          artworkUri: song.artworkUri,
+                          fallbackFilePath: song.localPath,
+                          songId: song.id,
+                          size: 140,
+                          borderRadius: 20,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(song.displayName, maxLines: 1, overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: p.ink, fontSize: 14,
+                            height: 1.3, fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 2),
+                    Text(song.artist, maxLines: 1, overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: p.inkMuted, fontSize: 12, height: 1.3)),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+
 class _SectionBlock extends StatelessWidget {
   const _SectionBlock({
     required this.title,
     required this.child,
     this.trailing,
+    this.gallery = false,
   });
 
   final String title;
   final Widget child;
   final Widget? trailing;
+  final bool gallery;
 
   @override
   Widget build(BuildContext context) {
@@ -1918,80 +1987,31 @@ class _SectionBlock extends StatelessWidget {
     final crystalUi =
         context.watch<ThemeProvider?>()?.crystalUiEnabled ?? false;
     if (studioSurfaceEnabled(context)) {
-      final cs = Theme.of(context).colorScheme;
-      final dark = cs.brightness == Brightness.dark;
-      final accent = dark ? studioPeach : const Color(0xFFA5452E);
-      final tag = switch (title) {
-        '每日推荐' => '今日精选',
-        '刷歌推荐' => '灵感漫游',
-        '新歌速递' => '新鲜发行',
-        '新碟上架' => '专辑严选',
-        _ => null,
-      };
-      final base = dark ? const Color(0xFF211C24) : cs.surfaceContainerLowest;
-      return Container(
-        margin: const EdgeInsets.fromLTRB(16, AppSpacing.xl, 16, 0),
-        padding: const EdgeInsets.only(bottom: 8),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(24),
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [Color.alphaBlend(studioPeach.withValues(alpha: .07), base), base],
-          ),
-          border: Border.all(width: .85, color: accent.withValues(alpha: .16)),
-          boxShadow: const [
-            BoxShadow(color: Color(0x10783F2E), blurRadius: 16, offset: Offset(0, 5)),
-          ],
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 8, 10, 4),
-              child: Row(
-                children: [
-                  Container(
-                    width: 3.5,
-                    height: 16,
-                    decoration: ShapeDecoration(color: accent, shape: const StadiumBorder()),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Row(
-                      children: [
-                        Flexible(
-                          flex: 3,
-                          child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis,
-                            style: tt.titleMedium?.copyWith(fontSize: 17, fontWeight: FontWeight.w800)),
-                        ),
-                        if (tag != null) ...[
-                          const SizedBox(width: 7),
-                          Flexible(
-                            flex: 2,
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                                decoration: ShapeDecoration(
-                                  color: accent.withValues(alpha: .09),
-                                  shape: const StadiumBorder(),
-                                ),
-                                child: Text(tag, style: TextStyle(fontSize: 11, color: accent)),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                  ?trailing,
-                ],
+      final header = Padding(
+        padding: const EdgeInsets.fromLTRB(16, 6, 12, 4),
+        child: Row(children: [
+          Expanded(
+            child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: tt.titleMedium?.copyWith(
+                color: Theme.of(context).colorScheme.onSurface,
+                fontSize: 18, fontWeight: FontWeight.w800,
               ),
             ),
-            child,
-          ],
-        ),
+          ),
+          ?trailing,
+        ]),
+      );
+      final content = Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [header, child],
+      );
+      if (gallery) {
+        return Padding(padding: const EdgeInsets.only(top: 8), child: content);
+      }
+      return StudioGlassCard(
+        margin: const EdgeInsets.fromLTRB(16, AppSpacing.xl, 16, 0),
+        padding: const EdgeInsets.only(bottom: 8),
+        child: content,
       );
     }
     return Column(
@@ -2049,13 +2069,14 @@ class _SectionMore extends StatelessWidget {
     if (!studioSurfaceEnabled(context)) {
       return AppIconButton(onPressed: onPressed, icon: const Icon(Icons.chevron_right));
     }
-    final dark = Theme.of(context).brightness == Brightness.dark;
+    final p = StudioGlassPalette.of(context);
     return StudioClickSpark(
       child: TextButton(
         style: TextButton.styleFrom(
           shape: const StadiumBorder(),
-          foregroundColor: dark ? studioPeach : const Color(0xFF813F2E),
-          backgroundColor: studioPeach.withValues(alpha: .17),
+          foregroundColor: p.accent,
+          backgroundColor: p.cardFill,
+          side: BorderSide(color: p.border),
           padding: const EdgeInsets.only(left: 12, right: 6),
           minimumSize: const Size(0, 32),
         ),

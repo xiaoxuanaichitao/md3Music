@@ -14,7 +14,6 @@ import '../providers/player_provider.dart';
 import '../services/kugou_api/kugou_models.dart';
 import 'smart_artwork_image.dart';
 import 'studio_motion/studio_motion.dart';
-import 'studio_motion/studio_stage.dart';
 
 class TaoToneDiscoverBentoStrip extends StatelessWidget {
   const TaoToneDiscoverBentoStrip({super.key});
@@ -54,13 +53,13 @@ class TaoToneDiscoverBentoStrip extends StatelessWidget {
                           alignment: Alignment.centerLeft,
                           child: FittedBox(
                             fit: BoxFit.scaleDown,
-                            child: _covers([for (final s in songs.take(3)) s.toSong()]),
+                      child: _covers(cs, [for (final s in songs.take(3)) s.toSong()]),
                           ),
                         )),
-                        const CircleAvatar(
+                  CircleAvatar(
                           radius: 17,
-                          backgroundColor: studioPeach,
-                          child: Icon(Icons.play_arrow_rounded, color: Color(0xFF2E1618)),
+                          backgroundColor: cs.primary,
+                    child: Icon(Icons.play_arrow_rounded, color: cs.onPrimary),
                         ),
                       ],
                     ),
@@ -74,7 +73,7 @@ class TaoToneDiscoverBentoStrip extends StatelessWidget {
                   ],
                 ),
               ),
-              color: Color.alphaBlend(studioPeach.withValues(alpha: .18), cs.surfaceContainerLow),
+              color: Color.alphaBlend(cs.primary.withValues(alpha: .18), cs.surfaceContainerLow),
             ),
           ),
           const SizedBox(width: 8),
@@ -127,7 +126,7 @@ class TaoToneDiscoverBentoStrip extends StatelessWidget {
         : tile;
   }
 
-  Widget _covers(List<Song> songs) => SizedBox(
+  Widget _covers(ColorScheme cs, List<Song> songs) => SizedBox(
     width: 86,
     height: 48,
     child: Stack(
@@ -145,12 +144,12 @@ class TaoToneDiscoverBentoStrip extends StatelessWidget {
                 clipBehavior: Clip.antiAlias,
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(11),
-                  color: const [Color(0xFF34232A), Color(0xFFAD6155), studioPeach][i],
+              color: cs.primaryContainer,
                   border: Border.all(color: Colors.white54),
                   boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 5)],
                 ),
                 child: songs.isEmpty
-                    ? const Icon(Icons.album_rounded, color: studioPeach)
+                ? Icon(Icons.album_rounded, color: cs.primary)
                     : SmartArtworkImage(
                         artworkUri: songs[i].artworkUri,
                         fallbackFilePath: songs[i].localPath,
@@ -166,15 +165,15 @@ class TaoToneDiscoverBentoStrip extends StatelessWidget {
   );
 
   Widget _shortcut(BuildContext context, IconData icon, String title, String note) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
+    final cs = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8),
       child: Row(
         children: [
           CircleAvatar(
             radius: 14,
-            backgroundColor: studioPeach.withValues(alpha: .25),
-            child: Icon(icon, size: 18, color: dark ? studioPeach : const Color(0xFFA44932)),
+            backgroundColor: cs.primary.withValues(alpha: .25),
+            child: Icon(icon, size: 18, color: cs.primary),
           ),
           const SizedBox(width: 6),
           Expanded(child: _copy(context, title, note)),

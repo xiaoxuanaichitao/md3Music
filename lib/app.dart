@@ -137,6 +137,7 @@ import 'providers/grid_columns_provider.dart';
 import 'providers/shortcut_config_provider.dart';
 import 'providers/tab_config_provider.dart';
 import 'providers/theme_provider.dart';
+import 'widgets/studio_motion/studio_glass.dart';
 import 'providers/comment_display_provider.dart';
 import 'providers/song_match_provider.dart';
 import 'providers/car_mode_provider.dart';
@@ -470,7 +471,8 @@ class _AppViewState extends State<_AppView> {
     // 预测性返回 + 封面连贯过渡：两个开关互斥，冷启动一起载入并纠正历史同开的值
     // （裁决见 resolveCoverBackExclusivity，封面连贯过渡优先）。
     unawaited(_loadCoverAndBackSwitches());
-    kPredictiveBackEnabled.addListener(_onPredictiveBackChanged);
+    kPredictiveBackEnabled.addListener(_onThemeSettingsChanged);
+    kLiquidGlassEnabled.addListener(_onThemeSettingsChanged);
     // Windows：F11 全局快捷键 + 启动时校正全屏状态镜像（原生窗口可能被
     // 上次会话/外部工具改成全屏，标题栏按钮要按真实状态显示）。
     _windowsF11Dispose = installWindowsF11Handler(
@@ -603,24 +605,20 @@ class _AppViewState extends State<_AppView> {
     final player = context.read<PlayerProvider>();
     _playerProvider = player;
     player.addListener(_onPlayerChanged);
+    context.read<ThemeProvider>().addListener(_onPlayerChanged);
     // 启动时按当前歌曲提取一次（若 App 有恢复播放）
     _onPlayerChanged();
   }
 
-  /// 切歌回调：当前歌曲封面 url 变化时异步提取主色并注入 ThemeProvider。
-  ///
-  /// **仅在「封面动态取色」开启时提取**（[ThemeProvider.useCoverSeedColor]）：
-  /// 该开关关闭时 `effectiveSeedColor` 优先级链根本不会消费封面色（回落到
-  /// 系统壁纸色/手动色），而 palette 量化整段跑在主 isolate 上——每首歌一次
-  /// 的中位数切分 + 像素直方图实测可把事件循环拖住几十~上百毫秒，与「新歌起播
-  /// 时阻塞 UI」的时间点精确重合。发现页顶光复用取色结果，不额外触发提取。
+  // 开关和曲目共享同一个缓存键，启用 Studio 时也能补取当前封面。
   Future<void> _onPlayerChanged() async {
-    final url = context.read<PlayerProvider>().currentSong?.artworkUri;
+    final theme = context.read<ThemeProvider>();
+    final url = theme.useCoverSeedColor || theme.taoToneStudioEnabled
+        ? context.read<PlayerProvider>().currentSong?.artworkUri
+        : null;
     if (url == _lastCoverUrl) return;
     _lastCoverUrl = url;
-    final theme = context.read<ThemeProvider>();
-    if (url == null || !theme.useCoverSeedColor) {
-      // 顶光也读取缓存色。无封面或不再取色时不能沿用上一首的颜色。
+    if (url == null || url.isEmpty) {
       theme.setCoverSeedColor(null);
       return;
     }
@@ -690,8 +688,8 @@ class _AppViewState extends State<_AppView> {
     }
   }
 
-  /// 预测性返回开关变化 → 重建 MaterialApp（换 pageTransitionsTheme）。
-  void _onPredictiveBackChanged() {
+  // 路由动效和玻璃开关都会影响根主题。
+  void _onThemeSettingsChanged() {
     if (mounted) setState(() {});
   }
 
@@ -887,7 +885,9 @@ class _AppViewState extends State<_AppView> {
     _shortcutConfig?.removeListener(_applyDesktopShortcuts);
     _playerProvider?.removeListener(_onPlayerChanged);
     _backgroundThemeProvider?.removeListener(_onBackgroundChanged);
-    kPredictiveBackEnabled.removeListener(_onPredictiveBackChanged);
+    _backgroundThemeProvider?.removeListener(_onPlayerChanged);
+    kLiquidGlassEnabled.removeListener(_onThemeSettingsChanged);
+    kPredictiveBackEnabled.removeListener(_onThemeSettingsChanged);
     WindowsTaskbarSync.instance.detach();
     super.dispose();
   }
@@ -916,6 +916,11 @@ class _AppViewState extends State<_AppView> {
     // bundled/custom 模式为对应字体名。加载失败时降级为 null。
     final fontFamily = themeProvider.effectiveFontFamily;
     final predictiveBack = kPredictiveBackEnabled.value;
+    final studioGlassActive = studioGlassEnabled(themeProvider);
+    final seed = studioGlassActive
+        ? themeProvider.studioSeedColor : themeProvider.effectiveSeedColor;
+    final applyOverrides = studioGlassActive
+        ? _applyStudioGlassOverrides : _applyBackgroundOverrides;
 
     return MaterialApp(
       title: '桃音',
@@ -925,17 +930,12 @@ class _AppViewState extends State<_AppView> {
       // UiLocalizations，否则会 assert。Material / Widgets 默认本地化由
       // MaterialApp 自动补全，这里只补 prism 这一份。
       localizationsDelegates: const [GlassUiLocalizations.delegate],
-      // 同时传 theme 和 darkTheme，并根据 ThemeProvider.effectiveSeedColor
-      // 动态生成（支持「莫奈色」开关切换系统主色）。
-      // darkTheme 额外接收 useOledBlack 开关，开启时 surface 系列覆盖为纯黑。
-      // fontFamily 透传给 ThemeData，影响所有 Material Widget 的默认字体。
-      // 启用自定义背景图时，通过 _applyBackgroundOverrides 把主要表面改为透明，
-      // 让底层 AppBackgroundLayer 的模糊背景图透出。
-      theme: _applyBackgroundOverrides(
+      theme: applyOverrides(
         AppTheme.lightThemeFromSeed(
-          themeProvider.effectiveSeedColor,
+          seed,
           fontFamily: fontFamily,
-          textColor: themeProvider.customTextColor,
+          textColor: studioGlassActive
+              ? const Color(0xFF141824) : themeProvider.customTextColor,
           emphasized: themeProvider.emphasizedTypographyEnabled,
           labelBehavior: themeProvider.navLabelBehavior,
           predictiveBack: predictiveBack,
@@ -944,12 +944,13 @@ class _AppViewState extends State<_AppView> {
         ),
         themeProvider,
       ),
-      darkTheme: _applyBackgroundOverrides(
+      darkTheme: applyOverrides(
         AppTheme.darkThemeFromSeed(
-          themeProvider.effectiveSeedColor,
-          useOledBlack: themeProvider.useOledBlack,
+          seed,
+          useOledBlack: !studioGlassActive && themeProvider.useOledBlack,
           fontFamily: fontFamily,
-          textColor: themeProvider.customTextColor,
+          textColor: studioGlassActive
+              ? const Color(0xFFF5F7FC) : themeProvider.customTextColor,
           emphasized: themeProvider.emphasizedTypographyEnabled,
           labelBehavior: themeProvider.navLabelBehavior,
           predictiveBack: predictiveBack,
@@ -959,15 +960,10 @@ class _AppViewState extends State<_AppView> {
         themeProvider,
       ),
       themeMode: _effectiveThemeMode(context, themeProvider),
-      // 封面取色驱动的主题切换（切歌 → 封面主色 → ThemeProvider → 这里）在
-      // 视频观感里明显慢于封面滑动：封面先滑到位、标题随后、背景色最后收敛。
-      // MaterialApp 内建 AnimatedTheme 的默认 200ms 太快，拉长到 520ms 后
-      // 三层编排的先后顺序才看得出来。
-      //
-      // **这是全局改动**：手动切深色模式、换主题色等也会走 520ms。若验收时
-      // 觉得其它入口变拖沓，把它调回 300ms 左右即可（只影响观感，不影响正确性）。
-      themeAnimationDuration: const Duration(milliseconds: 520),
-      themeAnimationCurve: Curves.easeInOut,
+      themeAnimationDuration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : Duration(milliseconds: studioGlassActive ? 650 : 520),
+      themeAnimationCurve: studioGlassActive ? Curves.easeOutCubic : Curves.easeInOut,
       // 根据主题设置系统导航栏颜色
       builder: (context, child) {
         // 全局「显示大小」：整个 App 唯一的缩放点，页面侧一律直接写 dp。
@@ -990,7 +986,11 @@ class _AppViewState extends State<_AppView> {
                       ),
                     // 全局背景层（主页/底层背景）：复用 AppBackground 组件。
                     // 二级页面由路由过渡内嵌 AppBackground，随页面位移入场。
-                    Positioned.fill(child: AppBackground()),
+                    Positioned.fill(
+                      child: studioGlassActive
+                          ? const StudioGlassCanvas()
+                          : const AppBackground(),
+                    ),
                     // 车机模式：把整棵 Navigator 与常驻播放器面板并排。
                     // 必须包在 Navigator **之外**（就是这里）——面板要同时覆盖
                     // push 出来的所有二级页面，放进任何路由内部都覆盖不到。
@@ -1160,6 +1160,36 @@ class _AppViewState extends State<_AppView> {
         }
         return null;
       },
+    );
+  }
+
+  ThemeData _applyStudioGlassOverrides(ThemeData base, ThemeProvider _) {
+    final p = StudioGlassPalette.fromScheme(base.colorScheme);
+    return base.copyWith(
+      scaffoldBackgroundColor: Colors.transparent,
+      appBarTheme: base.appBarTheme.copyWith(
+        backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        shadowColor: Colors.transparent,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+      ),
+      dividerTheme: base.dividerTheme.copyWith(color: p.hairline, thickness: .6),
+      cardTheme: base.cardTheme.copyWith(
+        color: p.cardFill,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(24),
+          side: BorderSide(color: p.border),
+        ),
+      ),
+      navigationRailTheme: base.navigationRailTheme.copyWith(
+        backgroundColor: p.cardFill,
+        selectedIconTheme: IconThemeData(color: p.accent),
+        selectedLabelTextStyle: base.navigationRailTheme.selectedLabelTextStyle
+            ?.copyWith(color: p.accent),
+      ),
     );
   }
 

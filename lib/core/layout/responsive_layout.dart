@@ -7,6 +7,7 @@ import 'package:prism_ui/prism_ui.dart' as prism;
 import 'package:provider/provider.dart';
 
 import '../../widgets/studio_motion/studio_floating_dock.dart';
+import '../../widgets/studio_motion/studio_glass.dart';
 import '../build_flags.dart';
 import '../platform_capabilities.dart';
 import 'bottom_chrome_dimens.dart';
@@ -1965,6 +1966,9 @@ class _CapsuleBounceState extends State<_CapsuleBounce>
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final tp = context.watch<ThemeProvider?>();
+    final indicator = studioGlassEnabled(tp)
+        ? StudioGlassPalette.fromScheme(colorScheme).pillFill
+        : colorScheme.secondaryContainer;
     // 背景图模式下隐藏胶囊（与原生覆写行为一致）
     final useBackgroundImage = tp?.useBackgroundImage ?? false;
     final crystalUi = tp?.crystalUiEnabled ?? false;
@@ -2003,7 +2007,7 @@ class _CapsuleBounceState extends State<_CapsuleBounce>
                       height: 32,
                       decoration: showCapsule
                           ? ShapeDecoration(
-                              color: colorScheme.secondaryContainer,
+                              color: indicator,
                               shape: const StadiumBorder(),
                             )
                           : null,

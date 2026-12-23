@@ -2,12 +2,15 @@ import 'dart:io' show Platform;
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+import '../../widgets/studio_motion/studio_motion.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/theme/app_dimens.dart';
 import '../../providers/theme_provider.dart';
 import '../../widgets/ink/long_press_ripple.dart';
 import '../crystal_ui/crystal_ui_kit.dart';
+
+enum LaunchPadLayout { feature, tile, pill }
 
 /// LaunchPad 网格卡片：图标 + 名称。
 ///
@@ -50,6 +53,7 @@ import '../crystal_ui/crystal_ui_kit.dart';
 /// `test/modules/launchpad/launchpad_card_ink_test.dart`）；若日后长按再次失灵，
 /// 优先怀疑这里的竞技场共存问题。
 class LaunchPadCard extends StatelessWidget {
+  final LaunchPadLayout? layout;
   final IconData icon;
   final String label;
   final bool hidden;
@@ -65,6 +69,7 @@ class LaunchPadCard extends StatelessWidget {
     required this.onLongPressStart,
     required this.onLongPressEnd,
     this.hidden = false,
+    this.layout,
   });
 
   /// 设计基准边长：格子按 `格宽 / 84` 求缩放系数（沿用改卡片栅格时的口径，
@@ -78,8 +83,97 @@ class LaunchPadCard extends StatelessWidget {
   /// 大色块模式标签预留：单行约 20dp + 余量。
   static const double _blockLabelReserve = 24;
 
+  Widget _interaction(ShapeBorder? shape, BorderRadius? radius, Widget content) =>
+          Listener(
+            onPointerDown: (_) => kLaunchPadCardPressed.value = true,
+            onPointerUp: (_) {
+              kLaunchPadCardPressed.value = false;
+              onLongPressEnd();
+            },
+            onPointerCancel: (_) {
+              kLaunchPadCardPressed.value = false;
+              onLongPressEnd();
+            },
+            child: InkWell(
+              onTap: onTap,
+              onLongPress: onLongPressStart,
+              onLongPressUp: onLongPressEnd,
+              customBorder: shape,
+              borderRadius: radius,
+              splashFactory: const LongPressRippleFactory(),
+              enableFeedback: false,
+              child: content,
+            ),
+          );
+
+  Widget _bento(BuildContext context, LaunchPadLayout layout) {
+    final p = StudioGlassPalette.of(context);
+    final feature = layout == LaunchPadLayout.feature;
+    final pill = layout == LaunchPadLayout.pill;
+    final radius = BorderRadius.circular(pill ? 40 : 22);
+    final title = Text(label, maxLines: 1, overflow: TextOverflow.ellipsis,
+        style: TextStyle(color: p.ink, fontWeight: FontWeight.w800,
+            fontSize: feature ? 20 : (pill ? 14 : 15)));
+    final content = feature
+        ? Stack(fit: StackFit.expand, children: [
+            Positioned(
+              top: -28, right: -18,
+              child: Stack(alignment: Alignment.center, children: [
+                for (final size in [152.0, 132.0, 112.0, 92.0, 72.0])
+                  Container(width: size, height: size, decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: p.accent.withValues(alpha: .045),
+                    border: Border.all(color: p.hairline),
+                  )),
+                Icon(icon, color: p.accent, size: 36),
+              ]),
+            ),
+            Positioned(
+              left: 14, bottom: 14, right: 12,
+              child: Row(children: [
+                Expanded(child: FittedBox(fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft, child: title)),
+                CircleAvatar(radius: 19, backgroundColor: p.accent,
+                    foregroundColor: Theme.of(context).colorScheme.onPrimary,
+                    child: const Icon(Icons.play_arrow_rounded)),
+              ]),
+            ),
+          ])
+        : Padding(
+            padding: EdgeInsets.symmetric(horizontal: 12, vertical: pill ? 11 : 0),
+            child: Row(mainAxisSize: pill ? MainAxisSize.min : MainAxisSize.max,
+              children: [
+                if (pill) ...[
+                  Icon(icon, color: p.accent, size: 18),
+                  const SizedBox(width: 6),
+                  Flexible(child: title),
+                ] else ...[
+                  Expanded(child: FittedBox(fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft, child: title)),
+                  const SizedBox(width: 4),
+                  CircleAvatar(radius: 17, backgroundColor: p.pillFill,
+                      foregroundColor: p.accent, child: Icon(icon, size: 20)),
+                ],
+              ],
+            ),
+          );
+    return StudioGlassCard(
+      emphasized: feature,
+      blur: feature,
+      borderRadius: radius,
+      child: StudioClickSpark(
+        enabled: !feature,
+        child: Material(
+          type: MaterialType.transparency,
+          child: _interaction(null, radius, content),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (layout != null) return _bento(context, layout!);
     final cs = Theme.of(context).colorScheme;
 
     // 全尺寸自适应：按格子实际宽度等比缩放，上限跟随当前格子高度（1.6），
@@ -155,25 +249,10 @@ class LaunchPadCard extends StatelessWidget {
               : null,
           borderRadius: crystalBlock ? null : AppRadius.lgAll,
           clipBehavior: Clip.antiAlias,
-          child: Listener(
-            onPointerDown: (_) => kLaunchPadCardPressed.value = true,
-            onPointerUp: (_) {
-              kLaunchPadCardPressed.value = false;
-              onLongPressEnd();
-            },
-            onPointerCancel: (_) {
-              kLaunchPadCardPressed.value = false;
-              onLongPressEnd();
-            },
-            child: InkWell(
-              onTap: onTap,
-              onLongPress: onLongPressStart,
-              onLongPressUp: onLongPressEnd,
-              customBorder: crystalBlock ? crystalShape : null,
-              borderRadius: crystalBlock ? null : AppRadius.lgAll,
-              splashFactory: const LongPressRippleFactory(),
-              enableFeedback: false,
-              child: Stack(
+          child: _interaction(
+            crystalBlock ? crystalShape : null,
+            crystalBlock ? null : AppRadius.lgAll,
+            Stack(
                 children: [
                   if (crystalBlock && !hidden)
                     Positioned(
@@ -252,8 +331,7 @@ class LaunchPadCard extends StatelessWidget {
                   ),
                 ],
               ),
-            ), // InkWell
-          ), // Listener
+          ),
         ); // Material
       },
     ); // LayoutBuilder

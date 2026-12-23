@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'studio_click_spark.dart';
+import 'studio_glass.dart';
 
 class StudioFloatingDock extends StatelessWidget {
   const StudioFloatingDock({
@@ -24,13 +25,12 @@ class StudioFloatingDock extends StatelessWidget {
   Widget build(BuildContext context) {
     if (destinations.isEmpty) return const SizedBox.shrink();
     final theme = Theme.of(context);
-    final dark = theme.brightness == Brightness.dark;
+    final palette = StudioGlassPalette.of(context);
     final labels = labelBehavior ?? theme.navigationBarTheme.labelBehavior ??
         NavigationDestinationLabelBehavior.alwaysShow;
     final duration = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
         : const Duration(milliseconds: 260);
-    final glow = Color.lerp(const Color(0xFFFFB59C), theme.colorScheme.primary, .2)!;
     return SafeArea(
       top: false,
       child: Padding(
@@ -42,22 +42,10 @@ class StudioFloatingDock extends StatelessWidget {
               children: [
                 Positioned.fill(
                   bottom: 6,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: dark ? const Color(0xFF1B1720) : const Color(0xF7FFFBF8),
-                      borderRadius: BorderRadius.circular(28),
-                      border: Border.all(
-                        width: .9,
-                        color: dark ? const Color(0x45FFB59C) : const Color(0x21A5533F),
-                      ),
-                      boxShadow: const [
-                        BoxShadow(
-                          color: Color(0x22702F23),
-                          blurRadius: 14,
-                          offset: Offset(0, 3),
-                        ),
-                      ],
-                    ),
+                  child: StudioGlassCard(
+                    emphasized: true,
+                    borderRadius: BorderRadius.circular(28),
+                    child: const SizedBox.expand(),
                   ),
                 ),
                 AnimatedPositionedDirectional(
@@ -72,8 +60,13 @@ class StudioFloatingDock extends StatelessWidget {
                     margin: const EdgeInsets.symmetric(horizontal: 4),
                     decoration: ShapeDecoration(
                       shape: const StadiumBorder(),
-                      color: glow.withValues(alpha: dark ? .23 : .42),
-                      shadows: [BoxShadow(color: glow.withValues(alpha: .17), blurRadius: 9)],
+                      color: palette.pillFill,
+                      shadows: [
+                        BoxShadow(
+                          color: palette.accent.withValues(alpha: .075),
+                          blurRadius: 9,
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -92,7 +85,7 @@ class StudioFloatingDock extends StatelessWidget {
                     for (var i = 0; i < destinations.length; i++)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 6),
-                        child: _item(context, i, labels, duration, dark),
+                        child: _item(i, labels, duration, palette),
                       ),
                   ],
                 ),
@@ -104,15 +97,13 @@ class StudioFloatingDock extends StatelessWidget {
     );
   }
 
-  Widget _item(BuildContext context, int index,
-      NavigationDestinationLabelBehavior labels, Duration duration, bool dark) {
+  Widget _item(int index, NavigationDestinationLabelBehavior labels,
+      Duration duration, StudioGlassPalette palette) {
     final item = destinations[index];
     final selected = selectedIndex == index;
     final show = labels == NavigationDestinationLabelBehavior.alwaysShow ||
         (selected && labels == NavigationDestinationLabelBehavior.onlyShowSelected);
-    final color = selected
-        ? (dark ? const Color(0xFFFFD3C2) : const Color(0xFF682D24))
-        : Theme.of(context).colorScheme.onSurfaceVariant;
+    final color = selected ? palette.accent : palette.inkMuted;
     final icon = selected ? item.selectedIcon ?? item.icon : item.icon;
     final tap = item.enabled ? () => onDestinationSelected(index) : null;
     return Semantics(

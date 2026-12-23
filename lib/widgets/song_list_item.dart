@@ -131,6 +131,7 @@ class SongListItem extends StatelessWidget {
 
   /// 绯晶模式下是否绘制底部细线分隔（外层已套切角卡片时传 false，避免底边双线重叠）。
   final bool showDivider;
+  final Color? dividerColor;
 
   const SongListItem({
     super.key,
@@ -152,6 +153,7 @@ class SongListItem extends StatelessWidget {
     this.trackNumber,
     this.compact = false,
     this.showDivider = true,
+    this.dividerColor,
   });
 
   /// 菜单头信息徽章的 privilege/lite 拉取函数。
@@ -827,6 +829,9 @@ class SongListItem extends StatelessWidget {
                     : null,
               )
             : BoxDecoration(
+                border: dividerColor == null ? null : Border(
+                  bottom: BorderSide(color: dividerColor!, width: .6),
+                ),
                 color: isSelectMode && isSelected
                     ? colorScheme.primaryContainer.withValues(alpha: 0.3)
                     : Colors.transparent,

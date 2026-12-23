@@ -554,9 +554,12 @@ class SettingsRepository {
   /// 「我的收藏」双列显示开关（默认关闭，用户可一键在单列 / 双列间切换并持久化）。
   static const String _keyFavoritesTwoColumn = 'settings_favorites_two_column';
 
-  Future<bool> getFavoritesTwoColumn() async {
+  Future<bool> getFavoritesTwoColumn() async =>
+      await getFavoritesColumnPreference() ?? false;
+
+  Future<bool?> getFavoritesColumnPreference() async {
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getBool(_keyFavoritesTwoColumn) ?? false;
+    return prefs.getBool(_keyFavoritesTwoColumn);
   }
 
   Future<void> setFavoritesTwoColumn(bool value) async {

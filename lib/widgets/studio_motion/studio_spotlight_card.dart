@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/build_flags.dart';
 import 'studio_glare_card.dart';
+import 'studio_glass.dart';
 
 class StudioSpotlightCard extends StatelessWidget {
   const StudioSpotlightCard({
@@ -21,35 +22,19 @@ class StudioSpotlightCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final dark = scheme.brightness == Brightness.dark;
-    final base = color ?? scheme.surfaceContainerLow;
-    const peach = Color(0xFFFFB59C);
-    final surface = DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: borderRadius,
-        border: Border.all(
-          width: 0.8,
-          color: scheme.onSurface.withValues(alpha: dark ? 0.14 : 0.09),
-        ),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            Color.alphaBlend(Colors.white.withValues(alpha: dark ? 0.05 : 0.36), base),
-            base,
-            Color.alphaBlend(peach.withValues(alpha: dark ? 0.09 : 0.16), base),
-          ],
-        ),
-      ),
-      child: Padding(padding: padding, child: child),
+    final palette = StudioGlassPalette.of(context);
+    final surface = StudioGlassCard(
+      color: color,
+      borderRadius: borderRadius,
+      padding: padding,
+      child: child,
     );
     if (kTvBuild || MediaQuery.disableAnimationsOf(context)) {
       return ClipRRect(borderRadius: borderRadius, child: surface);
     }
     return StudioPointerSurface(
       radius: borderRadius,
-      color: dark ? peach : const Color(0xFFE85D88),
+      color: palette.accent,
       pressScale: pressScale,
       child: surface,
     );

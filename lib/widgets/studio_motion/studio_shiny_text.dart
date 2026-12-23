@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:material_ui/material_ui.dart';
 
 class StudioShinyText extends StatelessWidget {
@@ -7,17 +5,17 @@ class StudioShinyText extends StatelessWidget {
     super.key,
     required this.child,
     this.active = false,
-    this.color = const Color(0xFFFFB59C),
+    this.color,
   });
 
   final Widget child;
   final bool active;
-  final Color color;
+  final Color? color;
 
   @override
   Widget build(BuildContext context) {
     if (!active || MediaQuery.disableAnimationsOf(context)) return child;
-    return _Sweep(color: color, child: child);
+    return _Sweep(color: color ?? Theme.of(context).colorScheme.primary, child: child);
   }
 }
 
@@ -35,25 +33,15 @@ class _SweepState extends State<_Sweep> with SingleTickerProviderStateMixin {
     vsync: this,
     duration: const Duration(milliseconds: 1650),
   );
-  Timer? _rest;
 
   @override
   void initState() {
     super.initState();
-    _phase.addStatusListener((status) {
-      if (status == AnimationStatus.completed) {
-        // 停顿期间不请求帧，暂停播放或切到减弱动效时随组件取消。
-        _rest = Timer(const Duration(milliseconds: 2950), () {
-          if (mounted) _phase.forward(from: 0);
-        });
-      }
-    });
     _phase.forward();
   }
 
   @override
   void dispose() {
-    _rest?.cancel();
     _phase.dispose();
     super.dispose();
   }
@@ -63,6 +51,7 @@ class _SweepState extends State<_Sweep> with SingleTickerProviderStateMixin {
     animation: _phase,
     child: widget.child,
     builder: (_, child) {
+      if (_phase.isCompleted) return child!;
       final x = -1.8 + 3.6 * _phase.value;
       final color = widget.color;
       return ShaderMask(

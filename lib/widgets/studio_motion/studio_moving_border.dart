@@ -9,8 +9,8 @@ class StudioMovingBorder extends StatelessWidget {
     required this.child,
     this.borderRadius = const BorderRadius.all(Radius.circular(24)),
     this.borderWidth = 1.2,
-    this.baseColor = const Color(0x33FFB59C),
-    this.glowColor = const Color(0xFFFFB59C),
+    this.baseColor,
+    this.glowColor,
     this.active = false,
     this.duration = const Duration(milliseconds: 3800),
   }) : assert(borderWidth > 0);
@@ -18,8 +18,8 @@ class StudioMovingBorder extends StatelessWidget {
   final Widget child;
   final BorderRadius borderRadius;
   final double borderWidth;
-  final Color baseColor;
-  final Color glowColor;
+  final Color? baseColor;
+  final Color? glowColor;
   final bool active;
   final Duration duration;
 
@@ -61,7 +61,8 @@ class _BorderLayerState extends State<_BorderLayer>
       return;
     }
     final phase = _phase ??= AnimationController(vsync: this);
-    phase.repeat(period: widget.border.duration);
+    phase.duration = widget.border.duration;
+    phase.forward(from: 0);
   }
 
   @override
@@ -87,12 +88,14 @@ class _BorderLayerState extends State<_BorderLayer>
 
   @override
   Widget build(BuildContext context) => CustomPaint(
-    painter: _BorderPainter(widget.border, widget.running ? _phase : null),
+    painter: _BorderPainter(widget.border, widget.running ? _phase : null,
+        Theme.of(context).colorScheme.primary),
   );
 }
 
 class _BorderPainter extends CustomPainter {
-  _BorderPainter(this.border, this.phase) : super(repaint: phase);
+  _BorderPainter(this.border, this.phase, this.accent) : super(repaint: phase);
+  final Color accent;
 
   final StudioMovingBorder border;
   final Animation<double>? phase;
@@ -107,9 +110,9 @@ class _BorderPainter extends CustomPainter {
     final paint = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = width
-      ..color = border.baseColor;
+      ..color = border.baseColor ?? accent.withValues(alpha: .20);
     canvas.drawRRect(rrect, paint);
-    if (phase == null) return;
+    if (phase == null || phase!.isCompleted) return;
     if (_outline != rrect) {
       _outline = rrect;
       final path = Path()..addRRect(rrect);
@@ -119,7 +122,7 @@ class _BorderPainter extends CustomPainter {
     final distance = phase!.value * metric.length;
     final head = metric.getTangentForOffset(distance)?.position;
     if (head == null) return;
-    final glow = border.glowColor;
+    final glow = border.glowColor ?? accent;
     final tail = math.min(84.0, metric.length * 0.17);
     paint.strokeCap = StrokeCap.round;
     // 在路径起点两侧连续采样，尾迹随圆角转弯。
@@ -149,7 +152,7 @@ class _BorderPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_BorderPainter old) =>
-      old.phase != phase ||
+      old.phase != phase || old.accent != accent ||
       old.border.borderRadius != border.borderRadius ||
       old.border.borderWidth != border.borderWidth ||
       old.border.baseColor != border.baseColor ||

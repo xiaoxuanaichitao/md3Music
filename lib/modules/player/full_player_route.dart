@@ -437,6 +437,7 @@ void openFullPlayer(
   PlayerMorphScene? scene,
   bool bypassCarGuardOnce = false,
   Rect? waveSource,
+  bool vinyl = false,
 }) {
   // MD3Music fork v43：恢复 v21 守卫（车机面板常驻播放器 + 全屏页 = 双实例
   // 双动画，v21 实测帧率翻倍+发热），深链经 bypassCarGuardOnce 旁路一次——
@@ -456,7 +457,8 @@ void openFullPlayer(
     }
     return;
   }
-  navigator.push(fullPlayerRoute(context, scene: scene, waveSource: waveSource));
+  navigator.push(fullPlayerRoute(context,
+      scene: scene, waveSource: waveSource, vinyl: vinyl));
 }
 
 /// 路由、拖拽预览、双栏详情和车机面板共用同一个样式分派入口。
@@ -490,6 +492,7 @@ DraggablePlayerRoute<void> fullPlayerRoute(
   double? screenHeight,
   double? dragOriginBottom,
   Rect? waveSource,
+  bool vinyl = false,
 }) {
   return DraggablePlayerRoute<void>(
     // Windows 上把波边缘 SDF 圆角换成窗口实际 DWM 圆角（screenCenter 的 62
@@ -501,8 +504,8 @@ DraggablePlayerRoute<void> fullPlayerRoute(
       windowWillBeFullscreen: WindowsFullscreen.active.value,
     ),
     lightweightDesktopEntry:
-        context.read<ThemeProvider>().playerPageStyle != PlayerPageStyle.md3,
-    builder: (_) => buildStyledFullPlayer(),
+        vinyl || context.read<ThemeProvider>().playerPageStyle != PlayerPageStyle.md3,
+    builder: (_) => vinyl ? const VinylStudioFullPlayer() : buildStyledFullPlayer(),
     scene: scene,
     dragOriginTop: dragOriginTop,
     screenHeight: screenHeight,

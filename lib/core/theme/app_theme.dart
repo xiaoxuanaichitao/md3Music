@@ -14,7 +14,8 @@ import 'crystal_ui_theme.dart';
 bool _usesWallpaper(BuildContext context) {
   final tp = context.watch<ThemeProvider?>();
   if (tp != null) {
-    return tp.useBackgroundImage || tp.crystalUiEnabled;
+    return tp.useBackgroundImage || tp.crystalUiEnabled ||
+        Theme.of(context).scaffoldBackgroundColor == Colors.transparent;
   }
   return Theme.of(context).scaffoldBackgroundColor == Colors.transparent;
 }

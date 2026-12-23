@@ -1,6 +1,5 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:dpad/dpad.dart';
-import 'package:flutter/material.dart' as flutter;
 import 'package:material_ui/material_ui.dart';
 import '../core/layout/responsive_layout.dart';
 import '../core/remote/tv_card_focus.dart';
@@ -22,9 +21,11 @@ class CompactAlbumGrid extends StatelessWidget {
     this.maxItems = 6,
     this.columns,
     this.favoriteBuilder,
+    this.dividerColor,
   });
 
   final List<Album> albums;
+  final Color? dividerColor;
   final ValueChanged<int> onTap;
   final int maxItems;
 
@@ -75,6 +76,10 @@ class CompactAlbumGrid extends StatelessWidget {
                     : const SizedBox.shrink(),
               ),
             );
+          }
+          if (i > 0 && dividerColor != null) {
+            rows.add(Divider(color: dividerColor, thickness: .6, height: 1,
+                indent: 16, endIndent: 16));
           }
           rows.add(
             Padding(
@@ -204,8 +209,8 @@ class CompactAlbumGrid extends StatelessWidget {
     return TvCardFocus(
       onSelect: () => onTap(index),
       debugLabel: 'explore-mini-row',
-      child: flutter.Material(
-        type: flutter.MaterialType.transparency,
+      child: Material(
+        type: MaterialType.transparency,
         child: row,
       ),
     );

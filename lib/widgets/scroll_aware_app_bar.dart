@@ -7,6 +7,7 @@ import '../core/theme/crystal_ui_theme.dart';
 import '../providers/theme_provider.dart';
 import 'glass/glass_controls.dart';
 import 'glass/glass_top_mask.dart';
+import 'studio_motion/studio_glass.dart';
 
 const double _kTitleTrailingGap = 8.0;
 
@@ -223,9 +224,10 @@ class _ScrollAwareAppBarState extends State<ScrollAwareAppBar> {
 
   void _onScroll() {
     if (!mounted) return;
-    final offset = widget.scrollController?.offset ?? 0;
-    if ((offset - _scrollOffset).abs() > 0.5) {
-      setState(() => _scrollOffset = offset);
+    final offset = widget.scrollController?.offset ?? 0.0;
+    final visible = offset.clamp(0.0, widget.fadeRange).toDouble();
+    if (visible != _scrollOffset) {
+      setState(() => _scrollOffset = visible);
     }
   }
 
@@ -270,7 +272,11 @@ class _ScrollAwareAppBarState extends State<ScrollAwareAppBar> {
     // 液态玻璃模式：栏体完全透明，改由 [GlassTopMask] 画参考同款的
     // 「顶部不透明 → 栏底渐隐」遮罩，内容可从栏下滚过。
     final bool glass = glassAppBarFloats();
-    final backgroundColor = glass
+    final studio = studioSurfaceEnabled(context);
+    final backgroundColor = studio
+        ? (t == 0 ? Colors.transparent : StudioGlassPalette.of(context)
+            .cardFill.withValues(alpha: .76 * Curves.easeOut.transform(t)))
+        : glass
         ? Colors.transparent
         : widget.opaque
         ? (useBackgroundImage

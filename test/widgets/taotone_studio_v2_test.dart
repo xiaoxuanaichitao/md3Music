@@ -1,3 +1,5 @@
+import 'dart:ui' show SemanticsAction;
+
 import 'package:dpad/dpad.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -16,6 +18,7 @@ import 'package:md3music/providers/player_provider.dart';
 import 'package:md3music/services/kugou_api/kugou_models.dart';
 import 'package:md3music/widgets/smart_artwork_image.dart';
 import 'package:md3music/widgets/studio_motion/studio_floating_dock.dart';
+import 'package:md3music/widgets/studio_motion/studio_glass.dart';
 import 'package:md3music/widgets/taotone_discover_bento_strip.dart';
 
 class _Recommendations extends ChangeNotifier implements KugouProvider {
@@ -51,6 +54,81 @@ class _Player extends ChangeNotifier implements PlayerProvider {
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  testWidgets('玻璃卡片关闭模糊只移除背景滤镜，保留渐变、镜边与阴影', (tester) async {
+    for (final blur in [true, false]) {
+      await tester.pumpWidget(MaterialApp(
+        home: Center(child: StudioGlassCard(
+          blur: blur, child: const SizedBox.square(dimension: 80),
+        )),
+      ));
+      final card = find.byType(StudioGlassCard);
+      expect(find.descendant(of: card, matching: find.byType(BackdropFilter)),
+          blur ? findsOneWidget : findsNothing);
+      final boxes = tester.widgetList<DecoratedBox>(
+        find.descendant(of: card, matching: find.byType(DecoratedBox)),
+      ).map((box) => box.decoration).whereType<BoxDecoration>();
+      expect(boxes.any((box) => box.gradient is LinearGradient &&
+          box.border?.dimensions.horizontal == 2), isTrue);
+      expect(boxes.any((box) => box.boxShadow?.isNotEmpty == true), isTrue);
+    }
+  });
+
+  for (final reduced in [false, true]) {
+    testWidgets('分段指示器逐项居中并停止调帧，减弱动效 $reduced', (tester) async {
+      var selected = 0;
+      const labels = ['歌单', '专辑', '歌手'];
+      await tester.pumpWidget(MaterialApp(
+        home: MediaQuery(
+          data: MediaQueryData(disableAnimations: reduced),
+          child: Scaffold(body: Center(child: StatefulBuilder(
+            builder: (_, update) => StudioGlassPillTabs(
+              labels: labels,
+              selectedIndex: selected,
+              onChanged: (i) => update(() => selected = i),
+            ),
+          ))),
+        ),
+      ));
+      final indicator = find.descendant(
+        of: find.byKey(const ValueKey('studio-pill-indicator')),
+        matching: find.byType(DecoratedBox),
+      );
+      for (final i in [2, 1, 0]) {
+        final label = find.text(labels[i]);
+        await tester.tap(label);
+        await tester.pump();
+        expect(selected, i);
+        if (!reduced) await tester.pumpAndSettle();
+        expect(tester.getCenter(indicator).dx, closeTo(tester.getCenter(label).dx, .5));
+        await tester.pumpAndSettle();
+        expect(tester.binding.hasScheduledFrame, isFalse);
+        expect(tester.binding.transientCallbackCount, 0);
+      }
+    });
+  }
+
+  testWidgets('玻璃圆钮保留提示、无障碍点击与禁用态', (tester) async {
+    final handle = tester.ensureSemantics();
+    addTearDown(handle.dispose);
+    var clicks = 0;
+    for (final enabled in [true, false]) {
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(body: Center(child: StudioGlassCircleButton(
+          icon: Icons.edit_outlined,
+          tooltip: '编辑固定项',
+          onPressed: enabled ? () => clicks++ : null,
+        ))),
+      ));
+      expect(find.byTooltip('编辑固定项'), findsOneWidget);
+      final button = find.byType(IconButton);
+      final data = tester.getSemantics(button).getSemanticsData();
+      expect(data.hasAction(SemanticsAction.tap), enabled);
+      if (enabled) await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(clicks, 1);
+    }
+  });
 
   for (final mode in NavigationDestinationLabelBehavior.values) {
     for (final reduced in [false, true]) {
@@ -216,5 +294,28 @@ void main() {
     expect(player.start, 0);
     expect(player.queue?.map((s) => s.displayName), ['晨光', '日落', '薄暮', '夜雨']);
     expect(tester.binding.hasScheduledFrame, isFalse);
+  });
+
+  testWidgets('每日画廊仅预览十二首，点最后一张从第十二首起播完整队列', (tester) async {
+    final player = _Player();
+    addTearDown(player.dispose);
+    final songs = List.generate(30, (i) =>
+        KugouSongDetail(hash: 'test-$i', songName: '推荐 $i').toSong());
+    await tester.pumpWidget(ChangeNotifierProvider<PlayerProvider>.value(
+      value: player,
+      child: MaterialApp(
+        home: Scaffold(body: StudioDailyGallery(songs: songs)),
+      ),
+    ));
+    expect(tester.getSize(find.byType(StudioDailyGallery)).height, 196);
+    expect(tester.widget<SmartArtworkImage>(find.byType(SmartArtworkImage).first).size, 140);
+    await tester.drag(find.byType(ListView), const Offset(-2000, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('推荐 12'), findsNothing);
+    await tester.tap(find.text('推荐 11'));
+    await tester.pumpAndSettle();
+    expect(player.start, 11);
+    expect(player.queue, same(songs));
+    expect(tester.takeException(), isNull);
   });
 }

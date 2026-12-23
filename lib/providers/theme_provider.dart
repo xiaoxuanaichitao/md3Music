@@ -148,6 +148,9 @@ class ThemeProvider extends ChangeNotifier {
   Color? get systemSeedColor => _systemSeedColor;
   bool get useCoverSeedColor => _useCoverSeedColor;
   Color? get coverSeedColor => _coverSeedColor;
+  static const Color defaultStudioSeedColor = Color(0xFF5674D6);
+  Color get studioSeedColor =>
+      _coverSeedColor ?? _manualSeedColor ?? defaultStudioSeedColor;
   bool get taoToneStudioEnabled => _taoToneStudioEnabled;
   DiscoverTopCardMode get discoverTopCardMode => _discoverTopCardMode;
   PlayerPageStyle get playerPageStyle => _playerPageStyle;

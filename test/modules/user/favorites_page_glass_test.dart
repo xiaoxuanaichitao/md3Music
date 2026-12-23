@@ -28,6 +28,9 @@ import 'package:md3music/core/glass/glass_localizations.dart';
 import 'package:md3music/core/glass/glass_mode.dart';
 import 'package:md3music/core/glass/glass_style.dart';
 import 'package:md3music/modules/user/favorites_page.dart';
+import 'package:md3music/core/build_flags.dart';
+import 'package:md3music/providers/theme_provider.dart';
+import 'package:md3music/widgets/studio_motion/studio_glass.dart';
 import 'package:md3music/providers/playlist_collection_notifier.dart';
 import 'package:md3music/providers/player_provider.dart';
 import 'package:md3music/providers/tab_config_provider.dart';
@@ -40,11 +43,12 @@ import '../../test_helpers/fake_secure_storage.dart';
 
 /// 两个自建歌单的假网络：够渲染出「我创建的歌单」分组与两行歌单。
 class _FavoritesAdapter implements HttpClientAdapter {
-  _FavoritesAdapter({this.playlistCount = 2});
+  _FavoritesAdapter({this.playlistCount = 2, this.favorite = false});
 
   /// 歌单条数。收起页签那条用例需要列表**真的能滚**（内容超过一屏），
   /// 否则 drag 只会 overscroll、`pixels` 恒 0，滞回判定永远不会触发。
   final int playlistCount;
+  final bool favorite;
 
   @override
   Future<ResponseBody> fetch(
@@ -65,7 +69,7 @@ class _FavoritesAdapter implements HttpClientAdapter {
                 'specialid': '${10 + i}',
                 // 两行拿到同一个 key 时 M3E 会当成无变化静默丢弃，必须唯一。
                 'global_collection_id': 'gid_${10 + i}',
-                'name': i == 0 ? '歌单一' : (i == 1 ? '歌单二' : '歌单${i + 1}'),
+                'name': i == 0 ? (favorite ? '我喜欢' : '歌单一') : (i == 1 ? '歌单二' : '歌单${i + 1}'),
                 'list_create_userid': '10086',
                 'type': 0,
                 'source': 0,
@@ -123,10 +127,12 @@ void main() {
     WidgetTester tester, {
     required bool glass,
     int playlistCount = 2,
+    bool studio = false,
   }) async {
     kLiquidGlassEnabled.value = glass;
     KugouApiClient().dio.httpClientAdapter = _FavoritesAdapter(
       playlistCount: playlistCount,
+      favorite: studio,
     );
     // 视口显式定死且 DPR=1：tester.view.padding 是**物理像素**。
     // 状态栏 24 → 玻璃态内衬 = 24 + 56 = 80。
@@ -153,6 +159,7 @@ void main() {
     await tester.pumpWidget(
       MultiProvider(
         providers: [
+          if (studio) ChangeNotifierProvider(create: (_) => ThemeProvider()),
           ChangeNotifierProvider<PlaylistCollectionNotifier>.value(
             value: notifier,
           ),
@@ -175,6 +182,28 @@ void main() {
     );
     await pumpFrames(tester);
   }
+
+  testWidgets('Studio 收藏置顶我喜欢，默认两列，可切换并滑动同步页签', (tester) async {
+    await pumpPage(tester, glass: false, studio: true, playlistCount: 3);
+    expect(find.text('我喜欢'), findsOneWidget);
+    expect(find.byTooltip('播放我喜欢'), findsOneWidget);
+    expect(find.byTooltip('编辑歌单'), findsNothing);
+    double y(String title) => tester.getTopLeft(find.text(title)).dy;
+    expect(y('我喜欢'), lessThan(y('歌单二')));
+    expect(y('歌单二'), y('歌单3'));
+    await tester.tap(find.byTooltip('切换为单列显示'));
+    await pumpFrames(tester);
+    expect(y('歌单二'), lessThan(y('歌单3')));
+    int selected() => tester.widget<StudioGlassPillTabs>(
+        find.byType(StudioGlassPillTabs)).selectedIndex;
+    await tester.tap(find.text('专辑'));
+    await pumpFrames(tester);
+    expect(selected(), 1);
+    await tester.drag(find.byType(TabBarView), const Offset(-320, 0));
+    await pumpFrames(tester);
+    expect(selected(), 2);
+    expect(tester.takeException(), isNull);
+  }, skip: kTvBuild);
 
   double appBarBottomOf(WidgetTester tester) =>
       tester.getRect(find.byType(AppBar)).bottom;

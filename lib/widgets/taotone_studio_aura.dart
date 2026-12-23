@@ -12,7 +12,7 @@ class TaoToneStudioAura extends StatelessWidget {
     final tint = context.select<ThemeProvider?, Color?>((theme) {
       if (theme == null) return null;
       if (!theme.taoToneStudioEnabled || theme.useBackgroundImage) return null;
-      return theme.coverSeedColor ?? theme.effectiveSeedColor;
+      return theme.studioSeedColor;
     });
     if (tint == null) return const SizedBox.shrink();
 
@@ -61,10 +61,9 @@ class _Aurora extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
-    final peach = Color.lerp(tint, const Color(0xFFFFB59C), 0.68)!;
     for (final (x, y, angle, color) in [
       (0.26, 0.12, 0.16, tint),
-      (0.73, 0.18, -0.18, peach),
+      (0.73, 0.18, -0.18, tint),
     ]) {
       canvas.save();
       canvas.translate(size.width * x, size.height * y);

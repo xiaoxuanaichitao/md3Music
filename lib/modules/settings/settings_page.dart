@@ -4,6 +4,7 @@ import 'dart:ui';
 
 import 'package:dpad/dpad.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../widgets/studio_motion/studio_motion.dart';
 import 'package:flutter/services.dart';
 import 'package:m3e_core/m3e_core.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
@@ -1405,6 +1406,8 @@ class _SettingsPageState extends State<SettingsPage>
     openFullPlayer(context);
   }
 
+  bool _studio = false;
+
   @override
   Widget build(BuildContext context) {
     if (Platform.isWindows) {
@@ -1419,79 +1422,97 @@ class _SettingsPageState extends State<SettingsPage>
       // extendBodyBehindAppBar 与 body 顶部内衬才会同帧换型（嵌套的
       // ValueListenableBuilder 只重建开关那一行，更新不到顶栏）。
       listenable: kLiquidGlassEnabled,
-      builder: (context, _) => PopScope(
-      // 非总览页时拦截系统返回键：逐级回退（三级→二级→总览），而非直接退出设置页
-      canPop: level == SettingsLevel.overview,
-      onPopInvokedWithResult: (didPop, _) {
-        // 真正 pop（总览页系统返回）也要释放焦点：路由 dispose 帧的焦点清理
-        // 可能晚于 ImeCollapse 的恢复通知，主动 unfocus 保底。
-        if (didPop) {
-          _dismissImeBeforeNavigate();
-          return;
-        }
-        _onBackInvoked();
+      builder: (context, _) {
+        _studio = studioSurfaceEnabled(context);
+        return PopScope(
+          // 非总览页时拦截系统返回键：逐级回退（三级→二级→总览），而非直接退出设置页
+          canPop: level == SettingsLevel.overview,
+          onPopInvokedWithResult: (didPop, _) {
+            // 真正 pop（总览页系统返回）也要释放焦点：路由 dispose 帧的焦点清理
+            // 可能晚于 ImeCollapse 的恢复通知，主动 unfocus 保底。
+            if (didPop) {
+              _dismissImeBeforeNavigate();
+              return;
+            }
+            _onBackInvoked();
+          },
+          child: Scaffold(
+            backgroundColor: _studio ? Colors.transparent : null,
+            // 液态玻璃：顶栏浮在内容之上，alpha 渐变遮罩平滑渐隐；
+            // body 从 y=0 起，顶部内衬见 _buildSinglePaneBody / _buildTwoPaneBody。
+            extendBodyBehindAppBar: glassAppBarFloats(),
+            appBar: AppBar(
+              // 玻璃模式：总览页的返回键也走正圆玻璃（此前交给 Material 自动
+              // leading，是一枚裸图标，既不是圆形也不在玻璃体系内）。
+              leading: _studio && (level != SettingsLevel.overview || Navigator.canPop(context))
+                  ? Center(
+                      child: StudioGlassCircleButton(
+                        icon: Icons.arrow_back_rounded,
+                        tooltip: '返回',
+                        onPressed: () {
+                          if (level == SettingsLevel.overview) {
+                            Navigator.maybePop(context);
+                          } else {
+                            _onBackInvoked();
+                          }
+                        },
+                      ),
+                    )
+                  : level == SettingsLevel.overview
+                  ? glassBackLeading(context)
+                  : AppIconButton(
+                      icon: const Icon(Icons.arrow_back),
+                      onPressed: level == SettingsLevel.subpage
+                          ? _closeSubpage
+                          : _closeSection,
+                    ),
+              title: _buildAppBarTitle(level, category),
+              // 播放页样式相关页面顶栏右侧常驻「预览真实播放页」入口：
+              // 取代原来 4 个手写模拟预览卡（与真实渲染必然有偏差，且是播放页的
+              // 第二实现）。点击直接进 FullPlayer 看当前设置的真实效果。
+              actions: [
+                // 二级/三级页没有搜索框：给一个搜索入口，一键回总览并聚焦输入框。
+                // 桌面外壳仍隐藏（左栏分类树已足够）；TV 无文本输入也隐藏。
+                if (!kDesktopModeEnabled.value && !kTvBuild && level != SettingsLevel.overview)
+                  IconButton(
+                    icon: const Icon(Icons.search),
+                    tooltip: '搜索设置',
+                    onPressed: _jumpToSearch,
+                  ),
+                if (_activeSection == '播放页样式')
+                  ..._buildPlayerPreviewActions(),
+              ],
+              // 玻璃态栏体透明 + alpha 遮罩（与听书页同款，关掉 elevation 边界）；
+              // 非玻璃态保持原 AppBar 默认栏体，逐像素不变。
+              backgroundColor: _studio || glassAppBarFloats() ? Colors.transparent : null,
+              scrolledUnderElevation: 0,
+              surfaceTintColor: Colors.transparent,
+              flexibleSpace: glassAppBarFloats() ? const GlassTopMask() : null,
+              // 统一对齐规则：设置页内部的一/二/三级页面一律居中；
+              // 总览页则按「是否为底部导航栏可直达的一级页面」判定
+              centerTitle:
+                  level != SettingsLevel.overview ||
+                  centerPageTitle(context, tabId: 'settings'),
+            ),
+            // 页面切换过渡：先淡出旧层 → 切换内容 → 再淡入新层（严格串行）。
+            // 淡入方向按层级方向区分：下钻自右侧推进、返回自左侧退回。
+            //
+            // 大屏由 ContentWidth 按局部面板宽度自适应留白；手机（含横屏）沿用原限宽。
+            body: Platform.isWindows && _windowsSettingsLoading
+                ? const Center(child: CircularProgressIndicator())
+                : Platform.isWindows && _windowsSettingsReadFailed
+                ? Center(
+                    child: TextButton(
+                      onPressed: _loadSettings,
+                      child: const Text('读取设置失败，点击重试'),
+                    ),
+                  )
+                : _useTwoPane
+                ? _buildTwoPaneBody(colorScheme, level, category)
+                : _buildSinglePaneBody(colorScheme, level, category),
+          ),
+          );
       },
-      child: Scaffold(
-        // 液态玻璃：顶栏浮在内容之上，alpha 渐变遮罩平滑渐隐；
-        // body 从 y=0 起，顶部内衬见 _buildSinglePaneBody / _buildTwoPaneBody。
-        extendBodyBehindAppBar: glassAppBarFloats(),
-        appBar: AppBar(
-          // 玻璃模式：总览页的返回键也走正圆玻璃（此前交给 Material 自动
-          // leading，是一枚裸图标，既不是圆形也不在玻璃体系内）。
-          leading: level == SettingsLevel.overview
-              ? glassBackLeading(context)
-              : AppIconButton(
-                  icon: const Icon(Icons.arrow_back),
-                  onPressed: level == SettingsLevel.subpage
-                      ? _closeSubpage
-                      : _closeSection,
-                ),
-          title: _buildAppBarTitle(level, category),
-          // 播放页样式相关页面顶栏右侧常驻「预览真实播放页」入口：
-          // 取代原来 4 个手写模拟预览卡（与真实渲染必然有偏差，且是播放页的
-          // 第二实现）。点击直接进 FullPlayer 看当前设置的真实效果。
-          actions: [
-            // 二级/三级页没有搜索框：给一个搜索入口，一键回总览并聚焦输入框。
-            // 桌面外壳仍隐藏（左栏分类树已足够）；TV 无文本输入也隐藏。
-            if (!kDesktopModeEnabled.value && !kTvBuild && level != SettingsLevel.overview)
-              IconButton(
-                icon: const Icon(Icons.search),
-                tooltip: '搜索设置',
-                onPressed: _jumpToSearch,
-              ),
-            if (_activeSection == '播放页样式')
-              ..._buildPlayerPreviewActions(),
-          ],
-          // 玻璃态栏体透明 + alpha 遮罩（与听书页同款，关掉 elevation 边界）；
-          // 非玻璃态保持原 AppBar 默认栏体，逐像素不变。
-          backgroundColor: glassAppBarFloats() ? Colors.transparent : null,
-          scrolledUnderElevation: 0,
-          surfaceTintColor: Colors.transparent,
-          flexibleSpace: glassAppBarFloats() ? const GlassTopMask() : null,
-          // 统一对齐规则：设置页内部的一/二/三级页面一律居中；
-          // 总览页则按「是否为底部导航栏可直达的一级页面」判定
-          centerTitle:
-              level != SettingsLevel.overview ||
-              centerPageTitle(context, tabId: 'settings'),
-        ),
-        // 页面切换过渡：先淡出旧层 → 切换内容 → 再淡入新层（严格串行）。
-        // 淡入方向按层级方向区分：下钻自右侧推进、返回自左侧退回。
-        //
-        // 大屏由 ContentWidth 按局部面板宽度自适应留白；手机（含横屏）沿用原限宽。
-        body: Platform.isWindows && _windowsSettingsLoading
-            ? const Center(child: CircularProgressIndicator())
-            : Platform.isWindows && _windowsSettingsReadFailed
-            ? Center(
-                child: TextButton(
-                  onPressed: _loadSettings,
-                  child: const Text('读取设置失败，点击重试'),
-                ),
-              )
-            : _useTwoPane
-            ? _buildTwoPaneBody(colorScheme, level, category)
-            : _buildSinglePaneBody(colorScheme, level, category),
-      ),
-      ),
     );
   }
 
@@ -1563,7 +1584,7 @@ class _SettingsPageState extends State<SettingsPage>
                     horizontal: AppSpacing.lg,
                   ),
                   minVerticalPadding: AppSpacing.sm,
-                  iconColor: colorScheme.onSurfaceVariant,
+                  iconColor: _studio ? colorScheme.primary : colorScheme.onSurfaceVariant,
                   child: _buildSectionContent(
                     level: level,
                     category: category,
@@ -1658,7 +1679,7 @@ class _SettingsPageState extends State<SettingsPage>
                       horizontal: AppSpacing.lg,
                     ),
                     minVerticalPadding: AppSpacing.sm,
-                    iconColor: colorScheme.onSurfaceVariant,
+                    iconColor: _studio ? colorScheme.primary : colorScheme.onSurfaceVariant,
                     child: _buildSectionContent(
                       level: level,
                       category: category,
@@ -2113,16 +2134,23 @@ class _SettingsPageState extends State<SettingsPage>
       }
     }
     final leading = category.leading;
+    final entries = category.subpages.where((s) => !s.hideEntry).toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (leading != null) leading(colorScheme),
-        for (final subpage in category.subpages.where((s) => !s.hideEntry))
-          _buildSubpageEntry(
-            subpage,
-            colorScheme,
-            first: leading == null && subpage == category.subpages.first,
-          ),
+        if (_studio && entries.isNotEmpty)
+          _glassGroup([
+            for (final subpage in entries)
+              _buildSubpageEntry(subpage, colorScheme, first: false),
+          ])
+        else
+          for (final subpage in entries)
+            _buildSubpageEntry(
+              subpage,
+              colorScheme,
+              first: leading == null && subpage == category.subpages.first,
+            ),
         if (category.body != null) category.body!(colorScheme),
       ],
     );
@@ -2183,14 +2211,39 @@ class _SettingsPageState extends State<SettingsPage>
       if (inGroup.isEmpty) continue;
       result.add(_buildGroupLabel(group.label, colorScheme, first: first));
       first = false;
-      for (final c in inGroup) {
-        result.add(_buildCategoryEntry(c, colorScheme));
+      final rows = [for (final c in inGroup) _buildCategoryEntry(c, colorScheme)];
+      if (_studio) {
+        result.add(_glassGroup(rows));
+      } else {
+        result.addAll(rows);
       }
     }
     return result;
   }
 
   /// 分类条目（一级 → 二级）
+  Widget _glassGroup(List<Widget> rows) {
+    final palette = StudioGlassPalette.of(context);
+    return StudioGlassCard(
+      borderRadius: BorderRadius.circular(24),
+      margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+      child: Material(
+        type: MaterialType.transparency,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (int i = 0; i < rows.length; i++) ...[
+              if (i > 0)
+                Divider(height: 1, thickness: .5, indent: 56, endIndent: 18,
+                    color: palette.hairline),
+              rows[i],
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildCategoryEntry(
     SettingsCategory category,
     ColorScheme colorScheme,
@@ -2231,10 +2284,11 @@ class _SettingsPageState extends State<SettingsPage>
     required ColorScheme colorScheme,
     required VoidCallback onTap,
   }) {
+    final palette = _studio ? StudioGlassPalette.of(context) : null;
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
         minVerticalPadding: AppSpacing.sm,
-      leading: Icon(icon, color: colorScheme.primary),
+      leading: Icon(icon, color: palette?.accent ?? colorScheme.primary),
       title: Text(
         title,
         style: Theme.of(
@@ -2250,7 +2304,7 @@ class _SettingsPageState extends State<SettingsPage>
               ),
             ),
       trailing: Icon(
-        Icons.chevron_right,
+        _studio ? Icons.chevron_right_rounded : Icons.chevron_right,
         size: 20,
         color: colorScheme.onSurfaceVariant,
       ),
@@ -2383,7 +2437,7 @@ class _SettingsPageState extends State<SettingsPage>
       textInputAction: TextInputAction.search,
       decoration: InputDecoration(
         hintText: '搜索设置项',
-        prefixIcon: const Icon(Icons.search, size: 20),
+        prefixIcon: Icon(Icons.search, size: 20, color: _studio ? colorScheme.primary : null),
         suffixIcon: _searchQuery.isEmpty
             ? null
             : AppIconButton(
@@ -2397,7 +2451,9 @@ class _SettingsPageState extends State<SettingsPage>
         filled: true,
         fillColor: glass
             ? Colors.transparent
-            : colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
+            : _studio
+              ? colorScheme.primary.withValues(alpha: .025)
+              : colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
         border: OutlineInputBorder(
           borderRadius: AppRadius.xlAll,
           borderSide: BorderSide.none,
@@ -2426,7 +2482,13 @@ class _SettingsPageState extends State<SettingsPage>
                 ),
               ),
             )
-          : field,
+          : _studio
+              ? StudioGlassCard(
+                  borderRadius: BorderRadius.circular(28),
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                  child: field,
+                )
+              : field,
     );
   }
 
@@ -8732,25 +8794,25 @@ class _SettingsVinylStylePreview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const peach = Color(0xffffb59c);
+    final cs = Theme.of(context).colorScheme;
     return DecoratedBox(
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [Color(0xffa56254), Color(0xff271921), Color(0xff100e14)],
+          colors: [cs.primaryContainer, cs.surface],
         ),
       ),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          const VinylTurntable(
+          VinylTurntable(
             size: 84,
-            isPlaying: true,
-            accentColor: peach,
+            isPlaying: false,
+            accentColor: cs.primary,
             artwork: ColoredBox(
-              color: Color(0xff964f4a),
-              child: Icon(Icons.music_note, size: 17, color: peach),
+              color: cs.surface,
+              child: Icon(Icons.music_note, size: 17, color: cs.primary),
             ),
           ),
           const SizedBox(height: 8),
@@ -8760,7 +8822,7 @@ class _SettingsVinylStylePreview extends StatelessWidget {
               height: 4,
               margin: const EdgeInsets.only(bottom: 4),
               decoration: BoxDecoration(
-                color: width == 68 ? peach : Colors.white38,
+                color: width == 68 ? cs.primary : cs.onSurfaceVariant,
                 borderRadius: BorderRadius.circular(2),
               ),
             ),
@@ -9826,7 +9888,7 @@ class _DanmakuColorRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final primary = Theme.of(context).colorScheme.primary;
+    final palette = StudioGlassPalette.of(context);
     return SizedBox(
       height: 40,
       child: ListView(
@@ -9843,18 +9905,18 @@ class _DanmakuColorRow extends StatelessWidget {
                   height: 32,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: c == null || c < 0 ? Colors.white : Color(c),
+                    color: c == null || c < 0 ? palette.pillFill : Color(c),
                     border: Border.all(
-                      color: current == c ? primary : Colors.black26,
+                      color: current == c ? palette.accent : palette.hairline,
                       width: current == c ? 3 : 1,
                     ),
                   ),
                   child: c == null
                       ? Icon(Icons.auto_awesome,
-                          size: 16, color: Colors.black45)
+                          size: 16, color: palette.accent)
                       : c < 0
-                          ? const Icon(Icons.shuffle,
-                              size: 16, color: Colors.black45)
+                          ? Icon(Icons.shuffle,
+                              size: 16, color: palette.accent)
                           : null,
                 ),
               ),

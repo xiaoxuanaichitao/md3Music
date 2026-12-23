@@ -49,12 +49,12 @@ import 'speed_picker_sheet.dart';
 import 'widgets/song_danmaku_host.dart';
 import 'widgets/vinyl_turntable.dart';
 
-const _peach = Color(0xffffb59c);
-final _studioTheme = ThemeData(
+ThemeData _studioTheme(Color accent) => ThemeData(
   colorScheme: ColorScheme.fromSeed(
-    seedColor: _peach,
+    seedColor: accent,
     brightness: Brightness.dark,
-    surface: const Color(0xff1c1820),
+    primary: accent,
+    surface: const Color(0xFF171C28),
   ),
 );
 
@@ -68,6 +68,7 @@ class VinylStudioFullPlayer extends StatefulWidget {
 }
 
 class _VinylStudioFullPlayerState extends State<VinylStudioFullPlayer> {
+  Color get _accent => Theme.of(context).colorScheme.primary;
   final _backgroundKey = GlobalKey();
   late final _batcher = LyricFlightBatcher(isHostMounted: () => mounted);
   late int _page = widget.dockMode ? 0 : (playerTabIndex.value - 1).clamp(0, 2);
@@ -315,7 +316,7 @@ class _VinylStudioFullPlayerState extends State<VinylStudioFullPlayer> {
     final route = ModalRoute.of(context);
     final draggable = route is DraggablePlayerRoute && !widget.dockMode;
     final active = PlayerPageRole.of(context) == PlayerPageRole.route;
-    final tint = _coverColor ?? const Color(0xff9c5956);
+    final tint = _coverColor ?? _accent;
     final page = PopScope<Object?>(
       canPop: !draggable && !widget.dockMode,
       onPopInvokedWithResult: (didPop, _) {
@@ -434,7 +435,7 @@ class _VinylStudioFullPlayerState extends State<VinylStudioFullPlayer> {
       dragRoute: route is DraggablePlayerRoute ? route : null,
       forceMainStyle: widget.dockMode || !active,
       child: Theme(
-        data: _studioTheme.copyWith(
+        data: _studioTheme(_accent).copyWith(
           textTheme: Theme.of(context).textTheme.apply(
             bodyColor: Colors.white,
             displayColor: Colors.white,
@@ -543,7 +544,7 @@ class _VinylStudioFullPlayerState extends State<VinylStudioFullPlayer> {
                       ? _pageDots(player.showsCommentsFor(song))
                       : StudioShinyText(
                           active: player.isPlaying,
-                          color: _peach,
+                          color: _accent,
                           child: Text(
                             'TAOTONE VINYL   ·   ${player.currentQualityLabel}',
                             style: const TextStyle(
@@ -597,7 +598,7 @@ class _VinylStudioFullPlayerState extends State<VinylStudioFullPlayer> {
                   width: i == _page ? 18 : 6,
                   height: 6,
                   decoration: ShapeDecoration(
-                    color: i == _page ? _peach : Colors.white38,
+                    color: i == _page ? _accent : Colors.white38,
                     shape: const StadiumBorder(),
                   ),
                 ),
@@ -656,7 +657,7 @@ class _VinylStudioFullPlayerState extends State<VinylStudioFullPlayer> {
         child: TextButton(
           onPressed: () => _goTo(index),
           style: TextButton.styleFrom(
-            foregroundColor: selected ? _peach : Colors.white70,
+            foregroundColor: selected ? _accent : Colors.white70,
             backgroundColor: selected ? Colors.white12 : null,
             minimumSize: const Size(80, 36),
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -771,14 +772,14 @@ class _VinylStudioFullPlayerState extends State<VinylStudioFullPlayer> {
         isPlaying: player.isPlaying,
         onTap: tap,
         size: size,
-        accentColor: _peach,
+        accentColor: _accent,
         artwork: PlayerArtworkImage(
           artworkUri: song.artworkUri,
           fallbackFilePath: song.localPath,
           isFill: true,
           iconSize: size * 0.16,
-          backgroundColor: const Color(0xff703e40),
-          iconColor: _peach,
+          backgroundColor: _accent.withValues(alpha: .14),
+          iconColor: _accent,
         ),
       ),
     );
@@ -834,7 +835,7 @@ class _VinylStudioFullPlayerState extends State<VinylStudioFullPlayer> {
                   ? context.watch<FavoritesProvider>().isFavorite(song.id)
                   : context.watch<LocalFavoritesProvider>().isFavorite(song.id);
               return StudioClickSpark(
-                color: _peach,
+                color: _accent,
                 child: _icon(
                   favorite ? '取消收藏' : '收藏',
                   favorite ? Icons.favorite : Icons.favorite_border,
@@ -845,7 +846,7 @@ class _VinylStudioFullPlayerState extends State<VinylStudioFullPlayer> {
                       context.read<LocalFavoritesProvider>().toggleFavorite(song.id);
                     }
                   },
-                  color: favorite ? _peach : Colors.white,
+                  color: favorite ? _accent : Colors.white,
                 ),
               );
             },
@@ -891,8 +892,8 @@ class _VinylStudioFullPlayerState extends State<VinylStudioFullPlayer> {
           active: player.isPlaying,
           borderRadius: BorderRadius.circular(12),
           borderWidth: 0.85,
-          baseColor: const Color(0x22FFB59C),
-          glowColor: _peach,
+          baseColor: _accent.withValues(alpha: .14),
+          glowColor: _accent,
           child: Container(
             height: compact ? 42 : 62,
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
@@ -911,7 +912,7 @@ class _VinylStudioFullPlayerState extends State<VinylStudioFullPlayer> {
                 final next = i + 1 < _lines.length ? _lines[i + 1].text : '';
                 return Column(
                   children: [
-                    Expanded(child: _label(_lines[i].text, 15, _peach, bold: true)),
+                    Expanded(child: _label(_lines[i].text, 15, _accent, bold: true)),
                     Expanded(child: _label(next, 13, Colors.white60)),
                   ],
                 );
@@ -944,7 +945,7 @@ class _VinylStudioFullPlayerState extends State<VinylStudioFullPlayer> {
             forceDarkBackground: true,
             enableInterludeDots: _interludeDots,
             doubleTapToJump: _doubleTapToJump,
-            accentColor: _coverColor,
+            accentColor: _accent,
             backgroundSamplerKey: _backgroundKey,
             songBpm: song.bpm,
             onSeek: (ms) => player.seek(
@@ -970,7 +971,7 @@ class _VinylStudioFullPlayerState extends State<VinylStudioFullPlayer> {
                   return _icon(label, icon, () {
                     if (!active) prefs.setDisplayMode(mode);
                     prefs.setShowTranslation(!active);
-                  }, color: active ? _peach : Colors.white70);
+                  }, color: active ? _accent : Colors.white70);
                 }
 
                 return Material(
@@ -1037,7 +1038,7 @@ class _VinylStudioFullPlayerState extends State<VinylStudioFullPlayer> {
             duration: player.duration ?? song.duration,
             isPlaying: playing,
             speed: player.speed,
-            activeColor: _peach,
+            activeColor: _accent,
             inactiveColor: Colors.white24,
             labelColor: Colors.white70,
             showRemaining: true,
@@ -1063,16 +1064,16 @@ class _VinylStudioFullPlayerState extends State<VinylStudioFullPlayer> {
             mode,
             player.cyclePlayMode,
             color: player.shuffleEnabled || player.loopMode != AppLoopMode.off
-                ? _peach
+                ? _accent
                 : Colors.white60,
           ),
           _icon('上一首', Icons.skip_previous_rounded, player.previous, size: 36),
           StudioClickSpark(
-            color: _peach,
+            color: _accent,
             child: DecoratedBox(
-              decoration: const BoxDecoration(
+              decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                boxShadow: [BoxShadow(color: Color(0x55ff936b), blurRadius: 22)],
+                boxShadow: [BoxShadow(color: _accent.withValues(alpha: .32), blurRadius: 22)],
               ),
               child: SizedBox.square(
                 dimension: diameter,
@@ -1081,8 +1082,8 @@ class _VinylStudioFullPlayerState extends State<VinylStudioFullPlayer> {
                   style: IconButton.styleFrom(
                     padding: EdgeInsets.zero,
                     shape: const CircleBorder(),
-                    foregroundColor: const Color(0xff301919),
-                    backgroundColor: _peach,
+                    foregroundColor: Theme.of(context).colorScheme.onPrimary,
+                    backgroundColor: _accent,
                   ),
                   iconSize: diameter * 0.62,
                   icon: Icon(playing ? Icons.pause_rounded : Icons.play_arrow_rounded),
@@ -1127,11 +1128,11 @@ class _VinylStudioFullPlayerState extends State<VinylStudioFullPlayer> {
         bool active = false,
       }) {
         return ListTile(
-          leading: Icon(icon, color: active ? _peach : Colors.white70),
-          title: Text(label, style: TextStyle(color: active ? _peach : Colors.white)),
+          leading: Icon(icon, color: active ? _accent : Colors.white70),
+          title: Text(label, style: TextStyle(color: active ? _accent : Colors.white)),
           trailing: detail == null
               ? null
-              : Text(detail, style: const TextStyle(color: _peach)),
+              : Text(detail, style: TextStyle(color: _accent)),
           onTap: () => Navigator.of(sheetContext).pop(onTap),
         );
       }
@@ -1195,7 +1196,8 @@ class _VinylStudioFullPlayerState extends State<VinylStudioFullPlayer> {
 
 Future<T?> _studioSheet<T>(BuildContext context, WidgetBuilder builder) {
   final current = Theme.of(context);
-  final theme = current.brightness == Brightness.dark ? current : _studioTheme;
+  final theme = current.brightness == Brightness.dark
+      ? current : _studioTheme(current.colorScheme.primary);
   return showGlassModalSheet<T>(
     context: context,
     isScrollControlled: true,

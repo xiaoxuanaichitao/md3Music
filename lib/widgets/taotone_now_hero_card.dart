@@ -9,12 +9,10 @@ import '../core/layout/adaptive_navigator.dart';
 import '../data/models/song.dart';
 import '../modules/player/full_player_route.dart';
 import '../modules/player/player_controller.dart';
-import '../modules/player/widgets/vinyl_turntable.dart';
 import '../modules/user/listen_stats_page.dart';
 import '../providers/player_provider.dart';
 import '../providers/theme_provider.dart';
 import 'smart_artwork_image.dart';
-import 'studio_motion/studio_stage.dart';
 import 'studio_motion/studio_motion.dart';
 
 (String title, String subtitle) taoToneGreetingForHour(int hour) => switch (hour) {
@@ -63,54 +61,40 @@ class _TaoToneNowHeroCardState extends State<TaoToneNowHeroCard> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final dark = theme.brightness == Brightness.dark;
-    final (tint, vinyl) = context.select<ThemeProvider?, (Color, bool)>(
-      (theme) => (
-        theme?.coverSeedColor ?? theme?.effectiveSeedColor ?? studioPeach,
-        theme?.playerPageStyle == PlayerPageStyle.vinylStudio,
-      ),
+    final p = StudioGlassPalette.of(context);
+    final vinyl = context.select<ThemeProvider?, bool>(
+      (t) => t?.playerPageStyle == PlayerPageStyle.vinylStudio,
     );
-
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(24),
-        boxShadow: [
-          BoxShadow(
-            color: tint.withValues(alpha: dark ? 0.14 : 0.10),
-            blurRadius: 24,
-            offset: const Offset(0, 8),
-          ),
-        ],
-      ),
-      child: Selector<PlayerProvider, (Song?, bool)>(
-        selector: (_, player) => (player.currentSong, player.isPlaying),
-        // Song 的 == 只比较 id，同曲补齐封面或歌手时也需要更新。
-        shouldRebuild: (a, b) => !identical(a.$1, b.$1) || a.$2 != b.$2,
-        builder: (context, playback, _) {
-          final (song, playing) = playback;
-          final actions = _actions(song, playing, vinyl);
-          return StudioGlareCard(
-            borderRadius: BorderRadius.circular(24),
-            child: StudioMovingBorder(
-              active: song != null && playing,
-              borderRadius: BorderRadius.circular(24),
-              baseColor: const Color(0x55FFCFBB),
-              glowColor: Color.lerp(tint, const Color(0xFFFFB59C), 0.32)!,
-              child: StudioStage(
-                tint: tint,
+    return Selector<PlayerProvider, (Song?, bool)>(
+      selector: (_, player) => (player.currentSong, player.isPlaying),
+      shouldRebuild: (a, b) => !identical(a.$1, b.$1) || a.$2 != b.$2,
+      builder: (context, playback, _) {
+        final (song, playing) = playback;
+        final actions = _actions(song, playing, vinyl);
+        return StudioGlareCard(
+          child: StudioMovingBorder(
+            key: ValueKey(song?.id),
+            active: song != null && playing,
+            baseColor: Colors.transparent,
+            glowColor: p.accent,
+            child: StudioGlassCard(
+              emphasized: true,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: RadialGradient(
+                    center: const Alignment(.85, -.12),
+                    radius: 1.24,
+                    colors: [
+                      p.accent.withValues(alpha: p.dark ? .23 : .14),
+                      p.accent.withValues(alpha: 0),
+                    ],
+                  ),
+                ),
                 child: LayoutBuilder(
                   builder: (context, constraints) {
                     final compact = constraints.maxWidth < 480;
-                    final size = constraints.maxWidth >= 640
-                        ? 128.0
-                        : (constraints.maxWidth * 0.30).clamp(96.0, 112.0).toDouble();
-                    final details = _details(
-                      theme,
-                      song,
-                      playing,
-                      compact: compact,
-                      actions: compact ? null : actions,
-                    );
+                    final size = (constraints.maxWidth * .34)
+                        .clamp(88.0, 188.0).toDouble();
                     return Semantics(
                       container: true,
                       label: '桃音 · 此刻聆听',
@@ -120,14 +104,15 @@ class _TaoToneNowHeroCardState extends State<TaoToneNowHeroCard> {
                           mainAxisSize: MainAxisSize.min,
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Row(
-                              children: [
-                                Expanded(child: details),
-                                const SizedBox(width: 12),
-                                _record(song, playing, size, tint),
-                              ],
-                            ),
-                            // 窄屏按钮可用整张卡片的宽度，字号增大时自然换行。
+                            Row(children: [
+                              Expanded(
+                                child: _details(theme, song, playing,
+                                    compact: compact,
+                                    actions: compact ? null : actions),
+                              ),
+                              const SizedBox(width: 14),
+                              _cover(song, size, p),
+                            ]),
                             if (compact) actions,
                           ],
                         ),
@@ -137,9 +122,9 @@ class _TaoToneNowHeroCardState extends State<TaoToneNowHeroCard> {
                 ),
               ),
             ),
-          );
-        },
-      ),
+          ),
+        );
+      },
     );
   }
 
@@ -155,47 +140,27 @@ class _TaoToneNowHeroCardState extends State<TaoToneNowHeroCard> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Wrap(
-          spacing: 10,
-          runSpacing: 4,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            DecoratedBox(
-              decoration: ShapeDecoration(
-                color: studioPeach.withValues(alpha: .15),
-                shape: const StadiumBorder(),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 5,
-                ),
-                child: StudioShinyText(
-                  active: song != null && playing,
-                  color: Colors.white,
-                  child: Text(
-                    '桃音 STUDIO',
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: studioPeach,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 1,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            Text(title, style: theme.textTheme.labelLarge?.copyWith(
-              color: const Color(0xFFFFEDE3),
-            )),
-          ],
+        StudioShinyText(
+          active: song != null && playing,
+          child: Text('桃音 STUDIO', style: theme.textTheme.labelSmall?.copyWith(
+            color: theme.colorScheme.primary,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 1.5,
+          )),
         ),
+        if (song == null) ...[
+          const SizedBox(height: 6),
+          Text(title, style: theme.textTheme.labelLarge?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          )),
+        ],
         const SizedBox(height: 12),
         Text(
           song?.displayName ?? subtitle,
           maxLines: song == null ? null : 2,
           overflow: song == null ? null : TextOverflow.ellipsis,
           style: theme.textTheme.headlineSmall?.copyWith(
-            color: Colors.white,
+            color: theme.colorScheme.onSurface,
             fontSize: compact ? 20 : 26,
             fontWeight: FontWeight.w800,
             height: 1.25,
@@ -211,7 +176,7 @@ class _TaoToneNowHeroCardState extends State<TaoToneNowHeroCard> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.bodyMedium?.copyWith(
-                    color: const Color(0xFFE7CFCA),
+                    color: theme.colorScheme.onSurfaceVariant,
                   ),
                 ),
               ),
@@ -220,7 +185,7 @@ class _TaoToneNowHeroCardState extends State<TaoToneNowHeroCard> {
                 child: Text(
                   playing ? '正在播放' : '上次聆听',
                   style: theme.textTheme.labelMedium?.copyWith(
-                    color: studioPeach,
+                    color: theme.colorScheme.primary,
                   ),
                 ),
               ),
@@ -232,32 +197,47 @@ class _TaoToneNowHeroCardState extends State<TaoToneNowHeroCard> {
     );
   }
 
-  Widget _record(Song? song, bool playing, double size, Color tint) {
-    void open() => openFullPlayer(context);
-    final record = RepaintBoundary(
-      child: VinylTurntable(
-        size: size,
-        isPlaying: song != null && playing,
-        accentColor: tint,
-        onTap: song == null ? null : open,
-        artwork: song == null
-            ? const ColoredBox(
-                color: Color(0xFFFFBAA6),
-                child: Icon(Icons.album_outlined, color: Color(0xFF853D45)),
-              )
-            : SmartArtworkImage(
+  void _openVinyl() => openFullPlayer(context, vinyl: true);
+
+  Widget _cover(Song? song, double size, StudioGlassPalette p) {
+    final radius = BorderRadius.circular(18);
+    final art = Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        boxShadow: [
+          BoxShadow(color: p.accent.withValues(alpha: .24),
+              blurRadius: 24, offset: const Offset(0, 8)),
+        ],
+      ),
+      child: song == null
+          ? StudioGlassCard(
+              borderRadius: radius,
+              child: Icon(Icons.music_note_rounded, color: p.accent, size: size * .48),
+            )
+          : ClipRRect(
+              borderRadius: radius,
+              child: SmartArtworkImage(
                 songId: song.id,
                 artworkUri: song.artworkUri,
                 fallbackFilePath: song.localPath,
-                size: size * 0.5,
-                borderRadius: 0,
+                size: size,
+                borderRadius: 18,
               ),
-      ),
+            ),
     );
-    if (song == null) return record;
+    if (song == null) return art;
     return _focus(
-      Semantics(button: true, label: '打开播放页', child: record),
-      open,
+      Semantics(
+        button: true,
+        container: true,
+        label: '打开黑胶播放页',
+        child: StudioClickSpark(
+          child: GestureDetector(onTap: _openVinyl, child: art),
+        ),
+      ),
+      _openVinyl,
     );
   }
 
@@ -277,10 +257,10 @@ class _TaoToneNowHeroCardState extends State<TaoToneNowHeroCard> {
         children: [
           if (song != null)
             _pill(
-              playing ? '进入黑胶播放页' : '继续播放',
+            playing ? '进入黑胶播放页' : '继续聆听',
               playing ? Icons.graphic_eq : Icons.play_arrow_rounded,
               playing
-                  ? () => openFullPlayer(context)
+                ? _openVinyl
                   : () => PlayerController.togglePlayPause(context),
             ),
           _pill('听歌档案', Icons.insights_outlined, archive, tonal: true),
@@ -304,11 +284,12 @@ class _TaoToneNowHeroCardState extends State<TaoToneNowHeroCard> {
     VoidCallback onPressed, {
     bool tonal = false,
   }) {
+    final p = StudioGlassPalette.of(context);
     final style = FilledButton.styleFrom(
-      backgroundColor: tonal ? const Color(0x660D090E) : studioPeach,
-      foregroundColor: tonal ? Colors.white : const Color(0xFF2E1618),
-      side: tonal ? const BorderSide(color: Colors.white30, width: .85) : null,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      backgroundColor: tonal ? p.cardFill : p.accent,
+      foregroundColor: tonal ? p.accent : Theme.of(context).colorScheme.onPrimary,
+      side: tonal ? BorderSide(color: p.border) : null,
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
       shape: const StadiumBorder(),
     );
     final child = Row(

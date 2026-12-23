@@ -56,7 +56,7 @@ void main() {
 
       // 卡片样式读 ThemeProvider.useBackgroundImage。ThemeProvider 构造时会
       // 异步从 prefs 加载该值，所以用受控 mock prefs 预设，避免异步覆盖。
-      SharedPreferences.setMockInitialValues({'use_background_image': false});
+      SharedPreferences.setMockInitialValues({'use_background_image': false, 'settings_taotone_studio_enabled': false});
       final theme = ThemeProvider();
       await tester.pumpWidget(page(false, theme));
       await tester.pumpAndSettle();

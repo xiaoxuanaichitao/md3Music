@@ -13,6 +13,7 @@ import '../../core/theme/app_dimens.dart';
 import '../../core/utils/app_toast.dart';
 import '../../providers/theme_provider.dart';
 import '../../widgets/glass/glass_controls.dart';
+import '../../widgets/studio_motion/studio_glass.dart';
 
 enum DiscoverSection { personalFm, daily, newSongs, newAlbums, homeDiscover }
 
@@ -44,26 +45,31 @@ class DiscoverTopCardPicker extends StatelessWidget {
     final studioEnabled = context.select<ThemeProvider?, bool>(
       (theme) => theme?.taoToneStudioEnabled ?? false,
     );
-    final pill = DecoratedBox(
-      decoration: ShapeDecoration(
-        color: colors.secondaryContainer.withValues(alpha: 0.65),
-        shape: const StadiumBorder(),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              mode.label,
-              style: Theme.of(context).textTheme.labelMedium
-                  ?.copyWith(color: colors.onSecondaryContainer),
-            ),
-            Icon(Icons.expand_more, size: 16, color: colors.onSecondaryContainer),
-          ],
-        ),
+    final studio = studioSurfaceEnabled(context);
+    final foreground = studio ? colors.primary : colors.onSecondaryContainer;
+    final label = Padding(
+      padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            mode.label,
+            style: Theme.of(context).textTheme.labelMedium
+                ?.copyWith(color: foreground),
+          ),
+          Icon(Icons.expand_more, size: 16, color: foreground),
+        ],
       ),
     );
+    final pill = studio
+        ? StudioGlassCard(borderRadius: BorderRadius.circular(24), child: label)
+        : DecoratedBox(
+            decoration: ShapeDecoration(
+              color: colors.secondaryContainer.withValues(alpha: .65),
+              shape: const StadiumBorder(),
+            ),
+            child: label,
+          );
     return PopupMenuButton<DiscoverTopCardMode>(
       tooltip: '发现页顶部卡片',
       initialValue: mode,

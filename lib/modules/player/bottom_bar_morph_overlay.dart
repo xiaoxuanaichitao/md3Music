@@ -3,6 +3,7 @@ import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import '../../widgets/studio_motion/studio_click_spark.dart';
+import '../../widgets/studio_motion/studio_glass.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -520,6 +521,7 @@ MorphBarLayout resolveMorphBarLayout({
   required Rect capsuleRect,
   double capsuleCollapse = 0.0,
   double capsuleDiscAngle = 0.0,
+  bool studio = false,
 }) {
   final double t = p.isFinite ? p.clamp(0.0, 1.0) : 0.0;
   double l(double a, double b) => lerpDouble(a, b, t)!;
@@ -540,7 +542,9 @@ MorphBarLayout resolveMorphBarLayout({
     residentRect.height,
     BottomChromeDimens.discDiameter,
   );
-  final double barRadius = l(0.0, BottomChromeDimens.discDiameter / 2);
+  final double barRadius = l(studio ? 20 : 0, BottomChromeDimens.discDiameter / 2);
+  final inset = studio ? 8.0 : kMorphResidentSideInset;
+  final top = studio ? 8.0 : kMorphResidentCoverTop;
 
   // 封面盒（条内局部）：两端都锚在**可见封面**的真实左上角 —— 常驻条 left = 4
   // （内容行内缩 4）、胶囊 left = 3（64 盒里 58 封面居中）；圆盘端封面 56 在
@@ -559,10 +563,10 @@ MorphBarLayout resolveMorphBarLayout({
     kMorphDiscCoverInset,
     c,
   )!;
-  final double coverLeft = l(kMorphResidentSideInset, capsuleCoverInset);
+  final double coverLeft = l(inset, capsuleCoverInset);
   final double coverSize = l(kMorphResidentCoverSize, capsuleCoverSize);
   final double coverRadius = l(
-    kMorphResidentCoverRadius,
+    studio ? 12 : kMorphResidentCoverRadius,
     // 随收缩插值的封面半径（圆盘端 56/2=28）：用常量 29 会让圆盘端差 1dp。
     capsuleCoverSize / 2,
   );
@@ -571,7 +575,10 @@ MorphBarLayout resolveMorphBarLayout({
   // 条体盒**（渲染时 Positioned 在条盒内），常驻端取自身常量、不得再减
   // `residentRect.left` —— 横屏 rail 布局下常驻条盒左缘 = rail 保留宽（非 0），
   // 旧式 `常量 − barLeft` 会把行盒推出条盒左缘（实测 −41px）。
-  final double rowLeft = l(kMorphResidentTextLeft, kMorphCapsuleTextLeft);
+  final double rowLeft = l(
+    kMorphResidentTextLeft + inset - kMorphResidentSideInset,
+    kMorphCapsuleTextLeft,
+  );
   final double rowRight = l(
     residentRect.width - kMorphResidentRowRight,
     barWidth - kMorphCapsuleRowRight,
@@ -587,7 +594,7 @@ MorphBarLayout resolveMorphBarLayout({
     coverLeft: coverLeft,
     // 常驻条 4（进度 2 + 内边距 2）→ 胶囊 3（(64 − 58) / 2），逐值锚在两端
     // 真身可见封面的顶端（旧写法恒 4，胶囊端差 1px）。
-    coverTop: l(kMorphResidentCoverTop, capsuleCoverInset),
+    coverTop: l(top, capsuleCoverInset),
     coverSize: coverSize,
     coverRadius: coverRadius,
     rowLeft: rowLeft,
@@ -595,8 +602,8 @@ MorphBarLayout resolveMorphBarLayout({
     // 常驻条内容行上下为 4/2（进度占 2 + 行上内边距 2、行下方 2），胶囊为
     // 0/0（行居中于 64）。上行内缩取 `kMorphResidentCoverTop`（= 4，与封面顶端
     // 同源）——恒等于常驻条真身行盒，旧注释写的 2/2 与实际值不符。
-    rowTop: l(kMorphResidentCoverTop, 0.0),
-    rowBottom: l(2.0, 0.0),
+    rowTop: l(top, 0.0),
+    rowBottom: l(studio ? 4 : 2, 0.0),
     progressHeight: l(kPlayerBarProgressLineStroke, barHeight),
     lyricOpacity: 1.0 - t,
     lyricWidthFactor: 1.0 - t,
@@ -745,12 +752,13 @@ class PlayerBarTransport extends StatelessWidget {
     // 自建重绘边界（修「Windows 鼠标点暂停整窗卡一下」）：裸 `IconButton` 的
     // 水波画在按钮内层 `Material` 的 ink 层，`markNeedsPaint` 会冒泡到最近边界；
     // 迷你条/浮层外层没有边界时，一次点击会把整条底栏之外的内容一起重绘。
+    final cs = Theme.of(context).colorScheme;
     final play = IconButton(
       tooltip: studio ? (player.isPlaying ? '暂停' : '播放') : null,
       style: studio
           ? IconButton.styleFrom(
-              backgroundColor: const Color(0xFFFFB59C),
-              foregroundColor: const Color(0xFF2E1618),
+              backgroundColor: cs.primary,
+              foregroundColor: cs.onPrimary,
               shape: const CircleBorder(),
             )
           : null,
@@ -773,7 +781,7 @@ class PlayerBarTransport extends StatelessWidget {
           if (showNext)
             IconButton(
               visualDensity: VisualDensity.compact,
-              icon: Icon(Icons.skip_next, color: studio ? Colors.white : null),
+              icon: Icon(Icons.skip_next, color: studio ? cs.onSurface : null),
               onPressed: () {
                 AppHaptics.click(HapticCategory.transport);
                 player.next();
@@ -972,6 +980,7 @@ class _MorphBarLayerState extends State<_MorphBarLayer> {
   /// 静态子件复用槽（[PlayerBarTransport]）：详见 [_transportFor]。
   PlayerProvider? _transportPlayer;
   bool? _transportPlaying;
+  bool? _transportStudio;
   Widget? _transport;
 
   @override
@@ -1145,7 +1154,9 @@ class _MorphBarLayerState extends State<_MorphBarLayer> {
       wideRow: wideRow,
     );
 
+    final studio = studioSurfaceEnabled(context);
     final layout = resolveMorphBarLayout(
+      studio: studio,
       // 几何一律吃**可见**形变进度（前置完成映射后的值），不是窗口进度：
       // 形变在窗口开头 260ms 内走完、之后停在端点（K1）。
       p: visible,
@@ -1156,7 +1167,10 @@ class _MorphBarLayerState extends State<_MorphBarLayer> {
     );
     // 文字样式内联（与 `playerBarTextStyles` 逐值同源），复用上面已取好的
     // theme 两个 aspect，省掉每帧两次额外的 InheritedWidget 查找。
-    final TextStyle? titleStyle = textTheme.bodyMedium;
+    final titleStyle = studio
+        ? textTheme.bodyMedium?.copyWith(
+            color: colorScheme.onSurface, fontWeight: FontWeight.w700)
+        : textTheme.bodyMedium;
     final TextStyle? subtitleStyle = textTheme.bodySmall?.copyWith(
       color: colorScheme.onSurfaceVariant,
     );
@@ -1172,7 +1186,7 @@ class _MorphBarLayerState extends State<_MorphBarLayer> {
     // 同一个 painter（active 两形态同为 primary）。
     final trackColor =
         Color.lerp(
-          colorScheme.surfaceContainerHighest,
+          studio ? StudioGlassPalette.of(context).hairline : colorScheme.surfaceContainerHighest,
           colorScheme.onSurfaceVariant.withValues(alpha: 0.16),
           layout.t,
         )!;
@@ -1204,15 +1218,21 @@ class _MorphBarLayerState extends State<_MorphBarLayer> {
                 borderRadius: BorderRadius.circular(layout.barRadius),
                 child: Stack(
                   children: [
-                    // 底色（含底部净空）：与两端同源取色（resolveMiniPlayerBackground），
-                    // 端点处与真身逐像素同值。
-                    Positioned.fill(child: ColoredBox(color: background)),
-                    // 进度：同一个 painter 从贴顶直线（formT=0）连续变形为内缘包边
-                    // （formT=1）。盒子高由 2 插值到整条高，中心线随之张开。
+                    // Studio 的实测矩形只包含玻璃本体，普通条包含底部净空。
+                    Positioned.fill(
+                      child: studio
+                          ? StudioGlassCard(
+                              emphasized: true,
+                              borderRadius: BorderRadius.circular(layout.barRadius),
+                              child: const SizedBox.expand(),
+                            )
+                          : ColoredBox(color: background),
+                    ),
+                    // Studio 从底缘展开，普通条从顶缘展开，终点均为胶囊内缘。
                     Positioned(
-                      left: 0,
-                      top: 0,
-                      right: 0,
+                      left: studio ? 20 * (1 - layout.t) : 0,
+                      top: studio ? layout.barHeight - layout.progressHeight : 0,
+                      right: studio ? 20 * (1 - layout.t) : 0,
                       height: layout.progressHeight,
                       child: CustomPaint(
                         painter: PlayerBarProgressPainter(
@@ -1222,7 +1242,7 @@ class _MorphBarLayerState extends State<_MorphBarLayer> {
                           // 长到整条高，若中心线恒取进度盒中线，中段包边会贴在条体
                           // 偏上处、被后画的封面盖住（2026-10-12 会诊 W2）。端点不变
                           // （t=0 退化为贴顶直线，t=1 = 条盒中心 = 胶囊真身中心）。
-                          barHeight: layout.barHeight,
+                          barHeight: studio ? layout.progressHeight : layout.barHeight,
                           trackColor: trackColor,
                           activeColor: colorScheme.primary,
                           cornerRadius: layout.barRadius,
@@ -1293,7 +1313,7 @@ class _MorphBarLayerState extends State<_MorphBarLayer> {
                             opacity: layout.lyricOpacity,
                             widthFactor: layout.lyricWidthFactor,
                           ),
-                          _transportFor(player),
+                        _transportFor(player, studio),
                         ],
                         ),
                       ),
@@ -1313,17 +1333,19 @@ class _MorphBarLayerState extends State<_MorphBarLayer> {
   ///
   /// **不缓存 `PlayerBarLyricButton`**：它的 `opacity`/`widthFactor` 逐帧吃
   /// `layout.t`（`1 → 0` 的淡出收缩），无条件缓存会把它钉死在某个中间态。
-  Widget _transportFor(PlayerProvider player) {
+  Widget _transportFor(PlayerProvider player, bool studio) {
     final bool playing = player.isPlaying;
     final Widget? cached = _transport;
     if (cached != null &&
         identical(_transportPlayer, player) &&
+        _transportStudio == studio &&
         _transportPlaying == playing) {
       return cached;
     }
     _transportPlayer = player;
     _transportPlaying = playing;
-    return _transport = PlayerBarTransport(player: player);
+    _transportStudio = studio;
+    return _transport = PlayerBarTransport(player: player, studio: studio);
   }
 }
 

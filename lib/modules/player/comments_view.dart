@@ -876,9 +876,9 @@ class _CommentsViewState extends State<CommentsView> {
                       child: FilledButton.icon(
                         onPressed: () => widget.onReplyComment?.call(null),
                         style: FilledButton.styleFrom(
-                          foregroundColor: const Color(0xffffb59c),
-                          backgroundColor: const Color(0xd91c1820),
-                          side: const BorderSide(color: Colors.white24),
+                          foregroundColor: Theme.of(context).colorScheme.primary,
+                          backgroundColor: Theme.of(context).colorScheme.surface,
+                          side: BorderSide(color: Theme.of(context).dividerColor),
                         ),
                         icon: const Icon(Icons.edit_outlined, size: 17),
                         label: const Text('写评论'),
