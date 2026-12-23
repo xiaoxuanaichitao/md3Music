@@ -1163,8 +1163,11 @@ class _AppViewState extends State<_AppView> {
     );
   }
 
-  ThemeData _applyStudioGlassOverrides(ThemeData base, ThemeProvider _) {
-    final p = StudioGlassPalette.fromScheme(base.colorScheme);
+  ThemeData _applyStudioGlassOverrides(ThemeData base, ThemeProvider theme) {
+    final p = StudioGlassPalette.fromScheme(
+      base.colorScheme,
+      style: theme.studioCanvasStyle,
+    );
     return base.copyWith(
       scaffoldBackgroundColor: Colors.transparent,
       appBarTheme: base.appBarTheme.copyWith(

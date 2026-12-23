@@ -156,7 +156,7 @@ void main() {
     });
   }
 
-  test('Studio 依次选择封面、手动色和雾蓝，不改变原主题的取色优先级', () async {
+  test('Studio 仅在开启封面取色时优先于手动色', () async {
     final theme = ThemeProvider();
     addTearDown(theme.dispose);
     await theme.windowsSettingsReady;
@@ -166,8 +166,12 @@ void main() {
     const cover = Color(0xFF9260D3);
     await theme.setManualSeedColor(manual);
     theme.setCoverSeedColor(cover);
-    expect(theme.studioSeedColor, cover);
+    expect(theme.studioSeedColor, manual);
     expect(theme.effectiveSeedColor, manual);
+    await theme.setUseCoverSeedColor(true);
+    expect(theme.studioSeedColor, cover);
+    await theme.setUseCoverSeedColor(false);
+    expect(theme.studioSeedColor, manual);
     theme.setCoverSeedColor(null);
     expect(theme.studioSeedColor, manual);
     await theme.setManualSeedColor(null);
@@ -205,6 +209,7 @@ void main() {
     testWidgets('极光画布响应封面变化并停止调帧，减弱动效 $reduced', (tester) async {
       final theme = ThemeProvider();
       addTearDown(theme.dispose);
+      await theme.setStudioCanvasStyle(StudioCanvasStyle.followTheme);
       await tester.pumpWidget(ChangeNotifierProvider.value(
         value: theme,
         child: MaterialApp(

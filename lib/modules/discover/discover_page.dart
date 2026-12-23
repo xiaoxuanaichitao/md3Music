@@ -1931,11 +1931,25 @@ class StudioDailyGallery extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const SizedBox(height: 4),
-                    DecoratedBox(
+                    Container(
+                      foregroundDecoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(
+                          color: p.dark
+                              ? p.hairline
+                              : Colors.black.withValues(alpha: .07),
+                          width: .8,
+                        ),
+                      ),
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(20),
-                        boxShadow: [BoxShadow(color: p.shadow,
-                            blurRadius: 14, offset: const Offset(0, 5))],
+                        boxShadow: [
+                          BoxShadow(
+                            color: p.shadow,
+                            blurRadius: 14,
+                            offset: const Offset(0, 5),
+                          ),
+                        ],
                       ),
                       child: SizedBox.square(
                         dimension: 140,

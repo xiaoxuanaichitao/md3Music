@@ -1206,10 +1206,12 @@ class _ResponsiveScaffoldState extends State<ResponsiveScaffold>
     // SafeArea → SizedBox(height: effectiveHeight)）。`Scaffold` 给
     // bottomNavigationBar 的 MediaQuery 是 `removeBottomPadding: false`，
     // 所以这里读到的就是它实际会补的那一段。
-    final double barHeight = labelBehavior ==
-            NavigationDestinationLabelBehavior.alwaysHide
-        ? BottomChromeDimens.navBarIconOnlyHeight
-        : BottomChromeDimens.navBarWithLabelHeight;
+    final studioDock = floating && !kLiquidGlassEnabled.value;
+    final double barHeight = studioDock
+        ? StudioFloatingDock.heightFor(labelBehavior)
+        : labelBehavior == NavigationDestinationLabelBehavior.alwaysHide
+            ? BottomChromeDimens.navBarIconOnlyHeight
+            : BottomChromeDimens.navBarWithLabelHeight;
     final double slotHeight = barHeight + MediaQuery.paddingOf(context).bottom;
     // 跟手换算的分母：只允许写字段，不 setState（本方法本就逐帧重建，
     // 槽位高在此处即刻可用）。
@@ -1264,8 +1266,7 @@ class _ResponsiveScaffoldState extends State<ResponsiveScaffold>
           // 液态玻璃：prism 悬浮 Dock（自带左右 21dp 边距与底部安全区）。
           : glass
           ? _buildGlassDock(collapse)
-          // 底栏必须在**有歌/无歌、任何主题**下都与今天逐像素一致：本分支只把
-          // 原有 NavigationBar 包进"收起槽位 + 面板下沉"两层，内部一行未改。
+          // 槽位、下沉距离和实际底栏共用同一高度。
           : BottomChromeSlot(
               collapse: collapse,
               slotHeight: slotHeight,
@@ -1276,7 +1277,7 @@ class _ResponsiveScaffoldState extends State<ResponsiveScaffold>
                 // 原样返回 NavigationBar。
                 child: _tvWrapNavRegion(_buildCachedNavBar(
                   barHeight,
-                  floating && !kLiquidGlassEnabled.value,
+                  studioDock,
                 )),
               ),
             ),
@@ -1418,7 +1419,7 @@ class _ResponsiveScaffoldState extends State<ResponsiveScaffold>
   /// 缓存命中条件必须覆盖 `NavigationBar` 真正读取的每一项输入，否则会留下
   /// 「切了 tab 但底栏没变」这类陈旧 UI。逐项：
   /// - [selectedIndex]：选中态 / 指示器位置；
-  /// - [barHeight]：标签档位（alwaysHide=44 / 其余=64）决定的高度；
+  /// - [barHeight]：标签档位（Studio 58/68，原生 44/64）决定的高度；
   /// - [widget.destinations]：用户重排 / 显隐 tab 会换掉整张列表；
   /// - 每个 _CapsuleBounce 的 [GlobalKey] 与 `selected` 都在上面的列表里，
   ///   随 destinations 和 selectedIndex 一起被覆盖。

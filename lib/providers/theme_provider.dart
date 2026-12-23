@@ -16,6 +16,22 @@ enum PlayerPageStyle { md3, appleMusic, vinylStudio }
 
 enum DiscoverTopCardMode { studioOnly, personalFmOnly, both, none }
 
+enum StudioCanvasStyle {
+  pureWhite('纯净白', Color(0xFFFFFFFF), Color(0xFF0A0C12)),
+  warmPaper('暖纸白', Color(0xFFFAF8F4), Color(0xFF121110)),
+  coolMist('冰雾蓝', Color(0xFFF4F7FC), Color(0xFF0C1018)),
+  softBlush('樱雾粉', Color(0xFFFDF6F8), Color(0xFF140F13)),
+  mintFrost('薄荷霜', Color(0xFFF4FAF7), Color(0xFF0C1411)),
+  followTheme('随主题极光', null, null);
+
+  const StudioCanvasStyle(this.label, this.lightColor, this.darkColor);
+
+  final String label;
+  final Color? lightColor, darkColor;
+
+  Color? colorFor(bool dark) => dark ? darkColor : lightColor;
+}
+
 class ThemeProvider extends ChangeNotifier {
   /// 主题模式的持久化键。公开只读：启动链路需在 runApp 前同步播种初值，
   /// 见 runBootstrap 对 [initialThemeMode] 的读取。
@@ -24,6 +40,7 @@ class ThemeProvider extends ChangeNotifier {
   static const String _dynamicKey = 'use_dynamic_color';
   static const String _coverDynamicKey = 'use_cover_dynamic_color';
   static const String _taoToneStudioKey = 'settings_taotone_studio_enabled';
+  static const String _studioCanvasStyleKey = 'settings_studio_canvas_style';
   static const String _discoverTopCardModeKey = 'settings_discover_top_card_mode';
   static const String _playerPageStyleKey = 'player_page_style';
   static const String _amStylePlayerKey = 'use_am_style_player';
@@ -95,6 +112,7 @@ class ThemeProvider extends ChangeNotifier {
   bool _useCoverSeedColor = false;
   Color? _coverSeedColor;
   bool _taoToneStudioEnabled = true;
+  StudioCanvasStyle _studioCanvasStyle = StudioCanvasStyle.pureWhite;
   DiscoverTopCardMode _discoverTopCardMode = DiscoverTopCardMode.studioOnly;
   PlayerPageStyle _playerPageStyle = PlayerPageStyle.appleMusic;
   int _styleRevision = 0;
@@ -149,8 +167,14 @@ class ThemeProvider extends ChangeNotifier {
   bool get useCoverSeedColor => _useCoverSeedColor;
   Color? get coverSeedColor => _coverSeedColor;
   static const Color defaultStudioSeedColor = Color(0xFF5674D6);
-  Color get studioSeedColor =>
-      _coverSeedColor ?? _manualSeedColor ?? defaultStudioSeedColor;
+  Color get studioSeedColor {
+    if (_useCoverSeedColor && _coverSeedColor != null) return _coverSeedColor!;
+    if (_manualSeedColor != null) return _manualSeedColor!;
+    if (_useDynamicColor && _systemSeedColor != null) return _systemSeedColor!;
+    return _coverSeedColor ?? defaultStudioSeedColor;
+  }
+
+  StudioCanvasStyle get studioCanvasStyle => _studioCanvasStyle;
   bool get taoToneStudioEnabled => _taoToneStudioEnabled;
   DiscoverTopCardMode get discoverTopCardMode => _discoverTopCardMode;
   PlayerPageStyle get playerPageStyle => _playerPageStyle;
@@ -467,10 +491,26 @@ class ThemeProvider extends ChangeNotifier {
       (mode) => mode.name == stored,
       orElse: () => DiscoverTopCardMode.studioOnly,
     );
-    if (_taoToneStudioEnabled == enabled && _discoverTopCardMode == mode) return;
+    final storedStyle = prefs.get(_studioCanvasStyleKey);
+    final style = StudioCanvasStyle.values.firstWhere(
+      (value) => value.name == storedStyle,
+      orElse: () => StudioCanvasStyle.pureWhite,
+    );
+    if (_taoToneStudioEnabled == enabled &&
+        _discoverTopCardMode == mode &&
+        _studioCanvasStyle == style) return;
+    _studioCanvasStyle = style;
     _taoToneStudioEnabled = enabled;
     _discoverTopCardMode = mode;
     notifyListeners();
+  }
+
+  Future<void> setStudioCanvasStyle(StudioCanvasStyle style) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (_studioCanvasStyle == style) return;
+    _studioCanvasStyle = style;
+    notifyListeners();
+    await prefs.setString(_studioCanvasStyleKey, style.name);
   }
 
   Future<void> setDiscoverTopCardMode(DiscoverTopCardMode mode) async {

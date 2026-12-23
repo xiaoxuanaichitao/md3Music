@@ -3459,6 +3459,41 @@ class _SettingsPageState extends State<SettingsPage>
     );
   }
 
+  Widget _canvasChoice(
+    StudioCanvasStyle style,
+    ThemeProvider theme,
+    ColorScheme cs,
+  ) {
+    final selected = theme.studioCanvasStyle == style;
+    final color = style.colorFor(cs.brightness == Brightness.dark);
+    return Semantics(
+      selected: selected,
+      child: TextButton.icon(
+        onPressed: () => theme.setStudioCanvasStyle(style),
+        style: TextButton.styleFrom(
+          foregroundColor: selected ? cs.primary : cs.onSurface,
+          backgroundColor: selected ? cs.primary.withValues(alpha: .09) : null,
+          shape: const StadiumBorder(),
+          side: BorderSide(color: selected ? cs.primary : cs.outlineVariant),
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+        ),
+        icon: Container(
+          width: 14,
+          height: 14,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            border: Border.all(color: cs.onSurface.withValues(alpha: .22)),
+            color: color,
+            gradient: color == null
+                ? LinearGradient(colors: [cs.primary, cs.tertiaryContainer])
+                : null,
+          ),
+        ),
+        label: Text(style.label),
+      ),
+    );
+  }
+
   /// 「主题与配色」三级子页：明暗模式 + 主题色来源。
   Widget _buildThemeSubpage(ColorScheme colorScheme) {
     final themeProvider = context.read<ThemeProvider>();
@@ -3711,10 +3746,28 @@ class _SettingsPageState extends State<SettingsPage>
         ),
         AppSwitchTile(
           title: const Text('桃音柔光黑胶视觉'),
-          subtitle: const Text('开启发现页氛围顶光，允许显示黑胶主卡'),
+          subtitle: const Text('启用独立背景和玻璃卡片，允许显示黑胶主卡'),
           value: themeProvider.taoToneStudioEnabled,
           onChanged: themeProvider.setTaoToneStudioEnabled,
         ),
+        if (themeProvider.taoToneStudioEnabled) ...[
+          // search: 背景地板颜色 底色 背景色 纯净白 暖纸白 冰雾蓝 樱雾粉 薄荷霜 随主题极光
+          const ListTile(
+            title: Text('背景地板颜色'),
+            subtitle: Text('独立于主题强调色，可搭配任意主题色（如绿主题配纯白底）'),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                for (final style in StudioCanvasStyle.values)
+                  _canvasChoice(style, themeProvider, colorScheme),
+              ],
+            ),
+          ),
+        ],
         const DiscoverTopCardPicker(),
         // 液态玻璃外观：Android 手机版与 Windows 桌面版显示（TV 不出现）。
         // search: 液态玻璃 玻璃 UI 液态 玻璃 悬浮底栏 悬浮播放器 liquid glass prism

@@ -12,6 +12,7 @@ import 'package:md3music/providers/theme_provider.dart';
 import 'package:md3music/data/models/song.dart';
 import 'package:md3music/modules/discover/discover_page.dart';
 import 'package:md3music/modules/settings/cached_audio_page.dart';
+import 'package:md3music/modules/settings/settings_search_index.g.dart';
 import 'package:md3music/modules/user/listen_stats_page.dart';
 import 'package:md3music/providers/kugou_provider.dart';
 import 'package:md3music/providers/player_provider.dart';
@@ -54,6 +55,110 @@ class _Player extends ChangeNotifier implements PlayerProvider {
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  test('地板选择可从外观搜索，预设名称与别名一致', () {
+    final item = kSettingsSearchIndex.singleWhere((e) => e.label == '背景地板颜色');
+    final index = kSettingsSearchIndex.indexOf(item);
+    expect(item.category, '外观');
+    expect(item.subpage, '主题与配色');
+    expect(kSettingsSearchIndex[index - 1].label, '配色风格');
+    expect(kSettingsSearchIndex[index + 1].label, '液态玻璃 UI（Beta）');
+    for (final style in StudioCanvasStyle.values) {
+      expect(item.aliases.split(' '), contains(style.label));
+    }
+  });
+
+  test('纯色地板在浅色和深色中保持原色，浅色卡片有双层阴影', () {
+    for (final (style, light, dark) in [
+      (StudioCanvasStyle.pureWhite, 0xFFFFFFFF, 0xFF0A0C12),
+      (StudioCanvasStyle.warmPaper, 0xFFFAF8F4, 0xFF121110),
+      (StudioCanvasStyle.coolMist, 0xFFF4F7FC, 0xFF0C1018),
+      (StudioCanvasStyle.softBlush, 0xFFFDF6F8, 0xFF140F13),
+      (StudioCanvasStyle.mintFrost, 0xFFF4FAF7, 0xFF0C1411),
+    ]) {
+      final day = StudioGlassPalette.fromScheme(const ColorScheme.light(), style: style);
+      final night = StudioGlassPalette.fromScheme(const ColorScheme.dark(), style: style);
+      expect(day.canvasBase.toARGB32(), light);
+      expect(night.canvasBase.toARGB32(), dark);
+      expect(day.cardFillStrong, Colors.white);
+      expect(day.cardShadows, hasLength(2));
+      expect(night.cardShadows, hasLength(1));
+    }
+  });
+
+  test('地板默认为纯净白，恢复已保存的选择，未知值回退纯净白', () async {
+    Future<ThemeProvider> restore() async {
+      final theme = ThemeProvider();
+      addTearDown(theme.dispose);
+      await theme.windowsSettingsReady;
+      await theme.amStylePlayerReady;
+      return theme;
+    }
+
+    var theme = await restore();
+    expect(theme.studioCanvasStyle, StudioCanvasStyle.pureWhite);
+    for (final style in [StudioCanvasStyle.warmPaper, StudioCanvasStyle.followTheme]) {
+      await theme.setStudioCanvasStyle(style);
+      theme = await restore();
+      expect(theme.studioCanvasStyle, style);
+    }
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('settings_studio_canvas_style', 'unknown');
+    expect((await restore()).studioCanvasStyle, StudioCanvasStyle.pureWhite);
+  });
+
+  for (final reduced in [false, true]) {
+    testWidgets('绿色主题与封面取色不染白底，减弱动效 $reduced', (tester) async {
+      final theme = ThemeProvider();
+      addTearDown(theme.dispose);
+      const green = Color(0xFF008853);
+      const cover = Color(0xFFBA3758);
+      await theme.setManualSeedColor(green);
+      theme.setCoverSeedColor(cover);
+      await tester.pumpWidget(ChangeNotifierProvider.value(
+        value: theme,
+        child: Consumer<ThemeProvider>(
+          builder: (_, provider, child) => MaterialApp(
+            themeAnimationDuration: Duration.zero,
+            theme: ThemeData(
+              colorScheme: ColorScheme.light(primary: provider.studioSeedColor),
+            ),
+            home: child,
+          ),
+          child: MediaQuery(
+            data: MediaQueryData(disableAnimations: reduced),
+            child: const StudioGlassCanvas(),
+          ),
+        ),
+      ));
+      final canvas = find.byType(StudioGlassCanvas);
+      Color floorColor() => tester.widget<ColoredBox>(
+        find.descendant(of: canvas, matching: find.byType(ColoredBox)),
+      ).color;
+      expect(theme.studioSeedColor, green);
+      expect(Theme.of(tester.element(canvas)).colorScheme.primary, green);
+      expect(floorColor(), const Color(0xFFFFFFFF));
+      await theme.setUseCoverSeedColor(true);
+      await tester.pump();
+      expect(theme.studioSeedColor, cover);
+      expect(Theme.of(tester.element(canvas)).colorScheme.primary, cover);
+      expect(floorColor(), const Color(0xFFFFFFFF));
+      await theme.setStudioCanvasStyle(StudioCanvasStyle.warmPaper);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 210));
+      const paper = Color(0xFFFAF8F4);
+      if (!reduced) {
+        expect(floorColor(), isNot(Colors.white));
+        expect(floorColor(), isNot(paper));
+        await tester.pump(const Duration(milliseconds: 210));
+      }
+      expect(floorColor().toARGB32(), paper.toARGB32());
+      expect(theme.studioSeedColor, cover);
+      await tester.pumpAndSettle();
+      expect(tester.binding.hasScheduledFrame, isFalse);
+      expect(tester.binding.transientCallbackCount, 0);
+    });
+  }
 
   testWidgets('玻璃卡片关闭模糊只移除背景滤镜，保留渐变、镜边与阴影', (tester) async {
     for (final blur in [true, false]) {
@@ -144,7 +249,6 @@ void main() {
               ),
               child: StatefulBuilder(
                 builder: (_, update) => StudioFloatingDock(
-                  height: hidden ? 44 : 64,
                   selectedIndex: selected,
                   labelBehavior: mode,
                   onDestinationSelected: (index) => update(() => selected = index),
@@ -159,7 +263,9 @@ void main() {
         ));
         final pill = find.byKey(const ValueKey('studio-dock-indicator'));
         final before = tester.getCenter(pill).dx;
-        expect(tester.getSize(find.byType(StudioFloatingDock)).height, hidden ? 68 : 88);
+        expect(tester.getSize(find.byType(StudioFloatingDock)).height, hidden ? 82 : 92);
+        expect(tester.getSize(pill).height, hidden ? 42 : 52);
+        expect(tester.getSize(find.byType(StudioGlassCard)).height, hidden ? 52 : 62);
         expect(find.text('发现'), hidden ? findsNothing : findsOneWidget);
         expect(find.text('我的'), mode == NavigationDestinationLabelBehavior.alwaysShow
             ? findsOneWidget : findsNothing);
@@ -185,7 +291,7 @@ void main() {
     }
   }
 
-  testWidgets('滚动缓存开启时切换主题与 Studio，底栏高度不变', (tester) async {
+  testWidgets('滚动缓存开启时切换主题与 Studio，底栏和内容区同步调整', (tester) async {
     await tester.binding.setSurfaceSize(const Size(360, 740));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final provider = ThemeProvider();
@@ -215,6 +321,7 @@ void main() {
     await tester.pumpAndSettle();
     final height = tester.getSize(body).height;
     expect(dock, findsOneWidget);
+    expect(tester.getSize(dock).height, 68);
     final before = tester.widget<NavigationBar>(find.byType(NavigationBar));
     await tester.pumpWidget(app(ThemeData.dark()));
     await tester.pumpAndSettle();
@@ -224,11 +331,24 @@ void main() {
     await tester.pumpAndSettle();
     expect(dock, findsNothing);
     expect(find.byType(NavigationBar), findsOneWidget);
-    expect(tester.getSize(body).height, height);
+    expect(tester.getSize(find.byType(NavigationBar)).height, 64);
+    expect(tester.getSize(body).height, height + 4);
     await provider.setTaoToneStudioEnabled(true);
     await tester.pumpAndSettle();
     expect(dock, findsOneWidget);
     expect(tester.getSize(body).height, height);
+    await tester.pumpWidget(app(ThemeData(
+      navigationBarTheme: const NavigationBarThemeData(
+        labelBehavior: NavigationDestinationLabelBehavior.alwaysHide,
+      ),
+    )));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(dock).height, 58);
+    expect(tester.getSize(body).height, height + 10);
+    await provider.setTaoToneStudioEnabled(false);
+    await tester.pumpAndSettle();
+    expect(tester.getSize(find.byType(NavigationBar)).height, 44);
+    expect(tester.getSize(body).height, height + 24);
     expect(tester.binding.transientCallbackCount, 0);
   }, skip: kTvBuild);
 

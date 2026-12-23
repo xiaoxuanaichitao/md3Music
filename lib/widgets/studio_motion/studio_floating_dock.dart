@@ -14,6 +14,9 @@ class StudioFloatingDock extends StatelessWidget {
     this.iconBuilder,
   });
 
+  static double heightFor(NavigationDestinationLabelBehavior? labels) =>
+      labels == NavigationDestinationLabelBehavior.alwaysHide ? 58.0 : 68.0;
+
   final List<NavigationDestination> destinations;
   final int selectedIndex;
   final ValueChanged<int> onDestinationSelected;
@@ -44,7 +47,7 @@ class StudioFloatingDock extends StatelessWidget {
                   bottom: 6,
                   child: StudioGlassCard(
                     emphasized: true,
-                    borderRadius: BorderRadius.circular(28),
+                    borderRadius: BorderRadius.circular(30),
                     child: const SizedBox.expand(),
                   ),
                 ),
@@ -53,11 +56,11 @@ class StudioFloatingDock extends StatelessWidget {
                   curve: Curves.easeOutCubic,
                   start: width * selectedIndex,
                   width: width,
-                  top: 4,
-                  bottom: 10,
+                  top: 5,
+                  bottom: 11,
                   child: Container(
                     key: const ValueKey('studio-dock-indicator'),
-                    margin: const EdgeInsets.symmetric(horizontal: 4),
+                    margin: const EdgeInsets.symmetric(horizontal: 6),
                     decoration: ShapeDecoration(
                       shape: const StadiumBorder(),
                       color: palette.pillFill,
@@ -72,8 +75,7 @@ class StudioFloatingDock extends StatelessWidget {
                 ),
                 // 保留原底栏的等宽槽位。外层 SafeArea 已消费系统底部留白。
                 NavigationBar(
-                  height: height ??
-                      (labels == NavigationDestinationLabelBehavior.alwaysHide ? 44 : 64),
+                  height: height ?? heightFor(labels),
                   backgroundColor: Colors.transparent,
                   surfaceTintColor: Colors.transparent,
                   elevation: 0,
@@ -138,14 +140,14 @@ class StudioFloatingDock extends StatelessWidget {
                         curve: Curves.easeOutCubic,
                         scale: selected ? 1.08 : 1,
                         child: IconTheme(
-                          data: IconThemeData(color: color, size: 22),
+                          data: IconThemeData(color: color, size: 24),
                           child: iconBuilder?.call(index, icon) ?? icon,
                         ),
                       ),
                     ),
                     if (show)
                       Text(item.label, style: TextStyle(
-                        color: color, fontSize: 11,
+                        color: color, fontSize: 11.5,
                         fontWeight: selected ? FontWeight.w800 : FontWeight.w500,
                       )),
                   ],

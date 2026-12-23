@@ -3,6 +3,7 @@ import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import '../../widgets/studio_motion/studio_click_spark.dart';
+import '../../widgets/studio_motion/studio_floating_dock.dart';
 import '../../widgets/studio_motion/studio_glass.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -603,7 +604,7 @@ MorphBarLayout resolveMorphBarLayout({
     // 0/0（行居中于 64）。上行内缩取 `kMorphResidentCoverTop`（= 4，与封面顶端
     // 同源）——恒等于常驻条真身行盒，旧注释写的 2/2 与实际值不符。
     rowTop: l(top, 0.0),
-    rowBottom: l(studio ? 4 : 2, 0.0),
+    rowBottom: l(studio ? 8 : 2, 0.0),
     progressHeight: l(kPlayerBarProgressLineStroke, barHeight),
     lyricOpacity: 1.0 - t,
     lyricWidthFactor: 1.0 - t,
@@ -1078,13 +1079,15 @@ class _MorphBarLayerState extends State<_MorphBarLayer> {
     // 见 BottomBarMorphRegistry.frozenResidentRect）—— 不用转场中的实时登记。
     final registry = BottomBarMorphRegistry.instance;
     final double safeBottom = MediaQuery.paddingOf(context).bottom;
-    // 底栏槽位高（按文字档位：仅图标 44 / 显示文字 64）。两个端点的底部净空
+    // 底栏槽位高（与 ResponsiveScaffold 共用档位）。两个端点的底部净空
     // 都要算它：常驻条端在一级页面（底栏恒在场）；胶囊端只在驱动方记录的
     // 结算态底栏已收起（[BottomBarMorphRegistry.capsuleNavHiddenAtSettle]）时
     // 才不收槽位。
-    final double navBarHeight = resolveNavBarHeightForLabelBehavior(
-      theme.navigationBarTheme.labelBehavior,
-    );
+    final studio = studioSurfaceEnabled(context);
+    final labels = theme.navigationBarTheme.labelBehavior;
+    final navBarHeight = studio
+        ? StudioFloatingDock.heightFor(labels)
+        : resolveNavBarHeightForLabelBehavior(labels);
     final bool navVisibleAtSettle = !registry.capsuleNavHiddenAtSettle;
     // 收缩态端点只对「胶囊是源端」的飞行（pop 方向）有意义：push 方向的目的端
     // 胶囊是新页面挂出的展开态，恒 collapse=0。活字段兜底仅防冻结漏写（驱动方
@@ -1114,6 +1117,7 @@ class _MorphBarLayerState extends State<_MorphBarLayer> {
           screenHeight,
           safeBottom: safeBottom,
           navBarHeight: railLayout ? 0.0 : navBarHeight,
+          studio: studio,
           // 兜底路径同样用实时可见保留宽（rail 半滑出时兜底矩形不悬空）。
           leadingReserve: railLayout ? navigationRailVisibleInset : 0.0,
         );
@@ -1154,7 +1158,6 @@ class _MorphBarLayerState extends State<_MorphBarLayer> {
       wideRow: wideRow,
     );
 
-    final studio = studioSurfaceEnabled(context);
     final layout = resolveMorphBarLayout(
       studio: studio,
       // 几何一律吃**可见**形变进度（前置完成映射后的值），不是窗口进度：
@@ -1230,9 +1233,11 @@ class _MorphBarLayerState extends State<_MorphBarLayer> {
                     ),
                     // Studio 从底缘展开，普通条从顶缘展开，终点均为胶囊内缘。
                     Positioned(
-                      left: studio ? 20 * (1 - layout.t) : 0,
-                      top: studio ? layout.barHeight - layout.progressHeight : 0,
-                      right: studio ? 20 * (1 - layout.t) : 0,
+                      left: studio ? 18 * (1 - layout.t) : 0,
+                      top: studio
+                          ? layout.barHeight - layout.progressHeight - 4 * (1 - layout.t)
+                          : 0,
+                      right: studio ? 18 * (1 - layout.t) : 0,
                       height: layout.progressHeight,
                       child: CustomPaint(
                         painter: PlayerBarProgressPainter(
@@ -1361,14 +1366,18 @@ Rect _fallbackResidentRect(
   double safeBottom = 0.0,
   double navBarHeight = 0.0,
   double leadingReserve = 0.0,
+  bool studio = false,
 }) {
-  final double bottom = (height - safeBottom - navBarHeight).clamp(0.0, height);
-  final double left = leadingReserve.clamp(0.0, width);
+  final inset = studio ? 14.0 : 0.0;
+  final barHeight = kMorphResidentBarHeight + (studio ? 10 : 0);
+  final double bottom = (height - safeBottom - navBarHeight - (studio ? 8 : 0))
+      .clamp(0.0, height);
+  final double left = (leadingReserve + inset).clamp(0.0, width);
   return Rect.fromLTWH(
     left,
-    (bottom - kMorphResidentBarHeight).clamp(0.0, height),
-    (width - left).clamp(0.0, width),
-    kMorphResidentBarHeight,
+    (bottom - barHeight).clamp(0.0, height),
+    (width - left - inset).clamp(0.0, width),
+    barHeight,
   );
 }
 

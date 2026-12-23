@@ -849,7 +849,7 @@ class _MiniPlayerState extends State<MiniPlayer>
               );
               if (studio) {
                 return Padding(
-                  padding: EdgeInsets.only(top: 4, bottom: 4 + clearance.bottom),
+                  padding: EdgeInsets.only(top: 4, bottom: 8 + clearance.bottom),
                   child: child,
                 );
               }
@@ -1006,7 +1006,7 @@ class _MiniPlayerState extends State<MiniPlayer>
       key: _glassSurfaceKey,
       emphasized: true,
       borderRadius: BorderRadius.circular(20),
-      padding: const EdgeInsets.only(top: 6),
+      padding: const EdgeInsets.fromLTRB(0, 6, 0, 4),
       child: child,
     );
   }
@@ -1270,13 +1270,10 @@ class _MiniPlayerState extends State<MiniPlayer>
             ),
           ),
         ),
-        // 保持满宽布局和 2dp 线宽，只把绘制范围收进胶囊圆角。
         if (studio)
-          LayoutBuilder(
-            builder: (_, box) => Transform.scale(
-              scaleX: box.maxWidth > 40 ? 1 - 40 / box.maxWidth : 1,
-              child: buildProgressLine(),
-            ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 18),
+            child: buildProgressLine(),
           ),
         if (kTvBuild) buildProgressLine(),
       ],

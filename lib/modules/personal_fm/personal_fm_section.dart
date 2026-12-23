@@ -12,6 +12,7 @@ import '../../providers/favorites_provider.dart';
 import '../../providers/kugou_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../services/kugou_api/kugou_models.dart';
+import '../../widgets/studio_motion/studio_glass.dart';
 import '../crystal_ui/crystal_ui_kit.dart';
 import '_fm_refill.dart';
 import 'personal_fm_core.dart';
@@ -434,6 +435,13 @@ class _PersonalFmSectionState extends State<PersonalFmSection> {
       rootNavigator: true,
     ).push(MaterialPageRoute(builder: (_) => const LoginPage()));
 
+    if (studioSurfaceEnabled(context)) {
+      return StudioGlassCard(
+        margin: const EdgeInsets.symmetric(horizontal: 16),
+        onTap: openLogin,
+        child: inner,
+      );
+    }
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: crystal
@@ -457,6 +465,25 @@ class _PersonalFmSectionState extends State<PersonalFmSection> {
     List<KugouSongDetail> nextTracks,
     bool isPlaying,
   ) {
+    final panel = Padding(
+      padding: const EdgeInsets.all(_kPanelPadding),
+      child: _buildNowPlayingRow(
+        cs, textTheme, currentTrack, nextTracks, isPlaying,
+      ),
+    );
+    if (studioSurfaceEnabled(context)) {
+      return StudioGlassCard(
+        margin: const EdgeInsets.symmetric(horizontal: 16),
+        child: Material(
+          type: MaterialType.transparency,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [panel, _buildStationDrawer(cs, textTheme)],
+          ),
+        ),
+      );
+    }
     final bool crystal = isCrystalUi(context);
     if (crystal) {
       final Color gold = crystalGoldColor(context);
@@ -476,16 +503,7 @@ class _PersonalFmSectionState extends State<PersonalFmSection> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Padding(
-                padding: const EdgeInsets.all(_kPanelPadding),
-                child: _buildNowPlayingRow(
-                  cs,
-                  textTheme,
-                  currentTrack,
-                  nextTracks,
-                  isPlaying,
-                ),
-              ),
+              panel,
               if (_isStationDrawerOpen) const CrystalHairlineDivider(alpha: 0.34),
               _buildStationDrawer(cs, textTheme),
             ],
@@ -509,16 +527,7 @@ class _PersonalFmSectionState extends State<PersonalFmSection> {
               surfaceTintColor: Colors.transparent,
               elevation: 1,
               borderRadius: BorderRadius.circular(_kCardRadius),
-              child: Padding(
-                padding: const EdgeInsets.all(_kPanelPadding),
-                child: _buildNowPlayingRow(
-                  cs,
-                  textTheme,
-                  currentTrack,
-                  nextTracks,
-                  isPlaying,
-                ),
-              ),
+              child: panel,
             ),
             _buildStationDrawer(cs, textTheme),
           ],
@@ -531,15 +540,18 @@ class _PersonalFmSectionState extends State<PersonalFmSection> {
   /// （[Opacity] 在 alpha 为 0 时不下发）。用 `heightFactor` 而不是
   /// [AnimatedCrossFade]，内容才会钉在顶边不动、只有容器高度在长。
   Widget _buildStationDrawer(ColorScheme cs, TextTheme textTheme) {
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : _kDrawerDuration;
     return ClipRect(
       child: AnimatedAlign(
         alignment: Alignment.topLeft,
         heightFactor: _isStationDrawerOpen ? 1.0 : 0.0,
-        duration: _kDrawerDuration,
+        duration: duration,
         curve: _kDrawerCurve,
         child: AnimatedOpacity(
           opacity: _isStationDrawerOpen ? 1.0 : 0.0,
-          duration: _kDrawerDuration,
+          duration: duration,
           curve: Curves.easeInOut,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
@@ -624,7 +636,9 @@ class _PersonalFmSectionState extends State<PersonalFmSection> {
 
   Widget _buildStationDescription(ColorScheme cs, TextTheme textTheme) {
     return AnimatedSwitcher(
-      duration: const Duration(milliseconds: 180),
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 180),
       child: Text(
         _station.description,
         key: ValueKey(_stationIndex),

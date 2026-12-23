@@ -15,38 +15,70 @@ bool studioSurfaceEnabled(BuildContext context) =>
     context.select<ThemeProvider?, bool>(studioGlassEnabled);
 
 class StudioGlassPalette {
-  StudioGlassPalette.fromScheme(ColorScheme cs)
-      : dark = cs.brightness == Brightness.dark,
+  StudioGlassPalette.fromScheme(
+    ColorScheme cs, {
+    this.style = StudioCanvasStyle.pureWhite,
+  }) : dark = cs.brightness == Brightness.dark,
         accent = cs.primary,
         ink = cs.onSurface,
         inkMuted = cs.onSurfaceVariant;
 
   factory StudioGlassPalette.of(BuildContext context) =>
-      StudioGlassPalette.fromScheme(Theme.of(context).colorScheme);
+      StudioGlassPalette.fromScheme(
+        Theme.of(context).colorScheme,
+        style: context.select<ThemeProvider?, StudioCanvasStyle>(
+          (t) => t?.studioCanvasStyle ?? StudioCanvasStyle.pureWhite,
+        ),
+      );
+
+  final StudioCanvasStyle style;
+  bool get _lightSolid => !dark && style != StudioCanvasStyle.followTheme;
 
   final bool dark;
   final Color accent, ink, inkMuted;
 
-  Color get canvasBase => _canvasBase(dark);
+  Color get canvasBase => style.colorFor(dark) ?? _canvasBase(dark);
   Color _canvasBase(bool night) => Color.alphaBlend(
     accent.withValues(alpha: night ? .08 : .045),
     night ? const Color(0xFF0C0F17) : const Color(0xFFF6F8FC),
   );
-  Color get cardFill => Color.alphaBlend(
-    accent.withValues(alpha: dark ? .10 : .04),
-    dark ? const Color(0xBD171C28) : const Color(0xCCFFFFFF),
-  );
-  Color get cardFillStrong => Color.alphaBlend(
-    accent.withValues(alpha: dark ? .16 : .08),
-    dark ? const Color(0xD41D2434) : const Color(0xDEFFFFFF),
-  );
-  Color get border => Colors.white.withValues(alpha: dark ? .14 : .88);
+  Color get cardFill => _lightSolid
+      ? Color.alphaBlend(accent.withValues(alpha: .02), const Color(0xFFF6F7FA))
+      : Color.alphaBlend(
+          accent.withValues(alpha: dark ? .10 : .04),
+          dark ? const Color(0xBD171C28) : const Color(0xCCFFFFFF),
+        );
+  Color get cardFillStrong => _lightSolid
+      ? Colors.white
+      : Color.alphaBlend(
+          accent.withValues(alpha: dark ? .16 : .08),
+          dark ? const Color(0xD41D2434) : const Color(0xDEFFFFFF),
+        );
+  Color get border => _lightSolid
+      ? Colors.black.withValues(alpha: .065)
+      : Colors.white.withValues(alpha: dark ? .14 : .88);
   Color get hairline => dark
       ? Colors.white.withValues(alpha: .09)
       : accent.withValues(alpha: .10);
   Color get shadow => dark
       ? Colors.black.withValues(alpha: .36)
-      : accent.withValues(alpha: .09);
+      : _lightSolid
+          ? Colors.black.withValues(alpha: .055)
+          : accent.withValues(alpha: .09);
+  List<BoxShadow> get cardShadows => [
+    BoxShadow(
+      color: shadow,
+      offset: const Offset(0, 6),
+      blurRadius: _lightSolid ? 20 : 24,
+      spreadRadius: _lightSolid ? 0 : -4,
+    ),
+    if (_lightSolid)
+      BoxShadow(
+        color: accent.withValues(alpha: .035),
+        offset: const Offset(0, 2),
+        blurRadius: 8,
+      ),
+  ];
   Color get pillFill => accent.withValues(alpha: dark ? .24 : .13);
 }
 
@@ -56,6 +88,24 @@ class StudioGlassCanvas extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = StudioGlassPalette.of(context);
+    if (palette.style != StudioCanvasStyle.followTheme) {
+      return IgnorePointer(
+        child: RepaintBoundary(
+          child: TweenAnimationBuilder<Color?>(
+            key: const ValueKey('studio-solid-canvas'),
+            tween: ColorTween(end: palette.canvasBase),
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : const Duration(milliseconds: 420),
+            curve: Curves.easeOutCubic,
+            builder: (_, color, _) => ColoredBox(
+              color: color!,
+              child: const SizedBox.expand(),
+            ),
+          ),
+        ),
+      );
+    }
     final seed = context.select<ThemeProvider?, Color?>((t) => t?.studioSeedColor);
     final duration = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero : const Duration(milliseconds: 650);
@@ -171,10 +221,7 @@ class StudioGlassCard extends StatelessWidget {
       child: DecoratedBox(
         decoration: BoxDecoration(
           borderRadius: borderRadius,
-          boxShadow: [
-            BoxShadow(color: p.shadow, offset: const Offset(0, 6),
-                blurRadius: 24, spreadRadius: -4),
-          ],
+          boxShadow: p.cardShadows,
         ),
         child: ClipRRect(
           borderRadius: borderRadius,
