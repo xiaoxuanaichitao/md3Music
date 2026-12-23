@@ -127,6 +127,7 @@ void main() {
       expect(entries.values.map((e) => e['hash']), unorderedEquals(['海风', '夜雨']));
     });
     await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 2));
     expect(find.text('山谷'), findsNothing);
     expect(find.text('共 2 首'), findsOneWidget);
     expect(find.text('已用 1.5 KB / 512 MB'), findsOneWidget);

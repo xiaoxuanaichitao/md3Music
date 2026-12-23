@@ -195,7 +195,7 @@ class _SecondaryMiniPlayerHostState extends State<SecondaryMiniPlayerHost> {
       child: Column(
         children: [
           Expanded(child: child),
-          const ImeCollapse(child: MiniPlayer()),
+          const ImeCollapse(child: MiniPlayerFrame()),
         ],
       ),
     );
@@ -560,7 +560,7 @@ class PrimaryPagePersistentBar extends StatelessWidget {
         }
         // 标题居中的 tab 页归二级，由它自己的悬浮条承载。
         if (!isPrimaryNavPage(context, tabId)) return const SizedBox.shrink();
-        return const ImeCollapse(child: MiniPlayer());
+        return const ImeCollapse(child: MiniPlayerFrame());
       },
     );
   }

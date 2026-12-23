@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
+import '../../widgets/studio_motion/studio_click_spark.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -728,36 +729,51 @@ class PlayerBarText extends StatelessWidget {
 /// （完整播放页与通知栏均有等价入口，需求口径）。默认 true，既有调用点
 /// （常驻条 / 交叉过渡浮层）逐像素不变。
 class PlayerBarTransport extends StatelessWidget {
-  const PlayerBarTransport({super.key, required this.player, this.showNext = true});
+  const PlayerBarTransport({
+    super.key,
+    required this.player,
+    this.showNext = true,
+    this.studio = false,
+  });
 
   final PlayerProvider player;
   final bool showNext;
+  final bool studio;
 
   @override
   Widget build(BuildContext context) {
     // 自建重绘边界（修「Windows 鼠标点暂停整窗卡一下」）：裸 `IconButton` 的
     // 水波画在按钮内层 `Material` 的 ink 层，`markNeedsPaint` 会冒泡到最近边界；
     // 迷你条/浮层外层没有边界时，一次点击会把整条底栏之外的内容一起重绘。
+    final play = IconButton(
+      tooltip: studio ? (player.isPlaying ? '暂停' : '播放') : null,
+      style: studio
+          ? IconButton.styleFrom(
+              backgroundColor: const Color(0xFFFFB59C),
+              foregroundColor: const Color(0xFF2E1618),
+              shape: const CircleBorder(),
+            )
+          : null,
+      visualDensity: VisualDensity.compact,
+      icon: Icon(player.isPlaying ? Icons.pause : Icons.play_arrow),
+      onPressed: () {
+        AppHaptics.click(HapticCategory.transport);
+        if (player.isPlaying) {
+          player.pause();
+        } else {
+          player.resume();
+        }
+      },
+    );
     return RepaintBoundary(
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          IconButton(
-            visualDensity: VisualDensity.compact,
-            icon: Icon(player.isPlaying ? Icons.pause : Icons.play_arrow),
-            onPressed: () {
-              AppHaptics.click(HapticCategory.transport);
-              if (player.isPlaying) {
-                player.pause();
-              } else {
-                player.resume();
-              }
-            },
-          ),
+          if (studio) StudioClickSpark(child: play) else play,
           if (showNext)
             IconButton(
               visualDensity: VisualDensity.compact,
-              icon: const Icon(Icons.skip_next),
+              icon: Icon(Icons.skip_next, color: studio ? Colors.white : null),
               onPressed: () {
                 AppHaptics.click(HapticCategory.transport);
                 player.next();

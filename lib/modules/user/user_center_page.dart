@@ -2,6 +2,10 @@ import 'dart:async';
 
 import 'package:dpad/dpad.dart';
 
+import '../../core/glass/glass_mode.dart';
+import '../../providers/theme_provider.dart';
+import '../../widgets/studio_motion/studio_motion.dart';
+import '../../widgets/studio_motion/studio_stage.dart';
 import '../../core/build_flags.dart';
 import '../../core/layout/glass_dock_raise.dart';
 import '../../core/layout/page_layout.dart';
@@ -149,7 +153,12 @@ class _UserCenterPageState extends State<UserCenterPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: kLiquidGlassEnabled,
+    builder: (context, _) => _buildPage(context, studioSurfaceEnabled(context)),
+  );
+
+  Widget _buildPage(BuildContext context, bool studio) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
 
@@ -208,11 +217,11 @@ class _UserCenterPageState extends State<UserCenterPage> {
                         (glassAppBarFloats() ? _kAvatarOverhangY : 0),
                   ),
                 ),
-                _buildUserHeader(cs, tt, kugou),
+                _buildUserHeader(context, cs, tt, kugou, studio),
                 const SliverToBoxAdapter(child: Gap(AppSpacing.lg)),
-                _buildActionGrid(cs),
+                _buildActionGrid(cs, studio),
                 const SliverToBoxAdapter(child: Gap(AppSpacing.lg)),
-                _buildVipCard(cs, tt, kugou),
+                _buildVipCard(cs, tt, kugou, studio),
 
                 // 登录设备管理 / 黑名单管理 / 听歌偏好只保留在「账号管理」
                 // 底部面板内（点用户卡片其余区域打开），主页不再重复展示。
@@ -352,8 +361,25 @@ class _UserCenterPageState extends State<UserCenterPage> {
   static const double _kAvatarGutter = 52;
   static const double _kCardPadH = 20;
 
-  Widget _buildUserHeader(ColorScheme cs, TextTheme tt, KugouProvider kugou) {
+  Widget _buildUserHeader(
+    BuildContext context,
+    ColorScheme cs,
+    TextTheme tt,
+    KugouProvider kugou,
+    bool studio,
+  ) {
     final grade = kugou.gradeInfo;
+    final tint = context.select<ThemeProvider?, Color>(
+      (t) => t?.coverSeedColor ?? t?.effectiveSeedColor ?? studioPeach,
+    );
+    if (studio) {
+      cs = cs.copyWith(
+        primary: studioPeach,
+        surface: studioPeach,
+        primaryContainer: const Color(0xFF38252C),
+        onPrimaryContainer: Colors.white,
+      );
+    }
     final bool crystal = isCrystalUi(context);
     final Color gold = crystalGoldColor(context);
     final ring = _kAvatarRing;
@@ -368,6 +394,149 @@ class _UserCenterPageState extends State<UserCenterPage> {
       borderRadius: BorderRadius.all(Radius.circular(12)),
     );
 
+    final card = Material(
+      color: studio ? Colors.transparent : crystal
+          ? crystalCardSurface(context, emphasized: true)
+          : cs.primaryContainer,
+      surfaceTintColor: Colors.transparent,
+      clipBehavior: Clip.antiAlias,
+      shape: crystal
+          ? crystalCardShape.copyWith(
+              side: BorderSide(
+                color: gold.withValues(alpha: 0.48),
+                width: 0.9,
+              ),
+            )
+          : null,
+      borderRadius: crystal
+          ? null
+          : const BorderRadius.only(
+              topLeft: Radius.circular(AppRadius.xl),
+              topRight: Radius.circular(AppRadius.lg),
+              bottomLeft: Radius.circular(AppRadius.lg),
+              bottomRight: Radius.circular(AppRadius.xl),
+            ),
+      child: Stack(
+        children: [
+          // 与头像同心的两道弧，被卡片裁去大半，只在左上留下扩散感
+          if (!studio) _buildAvatarHalo(
+            cs,
+            cx: haloCx,
+            cy: haloCy,
+            radius: 98,
+            alpha: crystal ? 0.22 : 0.11,
+            colorOverride: crystal ? gold : null,
+          ),
+          if (!studio) _buildAvatarHalo(
+            cs,
+            cx: haloCx,
+            cy: haloCy,
+            radius: 146,
+            alpha: crystal ? 0.14 : 0.06,
+            colorOverride: crystal ? gold : null,
+          ),
+          InkWell(
+            onTap: () => _showAccountManager(context, kugou),
+            customBorder: crystal ? crystalCardShape : null,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(
+                _kCardPadH,
+                18,
+                _kCardPadH,
+                AppSpacing.md,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SizedBox(width: gutter),
+                      Expanded(
+                        // 无等级数据时占住等级行的高度，避免卡片塌到头像里
+                        child: grade == null
+                            ? SizedBox(height: 38)
+                            : _buildGradeInfo(
+                                cs,
+                                tt,
+                                grade,
+                                kugou,
+                                crystal: crystal,
+                                studio: studio,
+                              ),
+                      ),
+                      Padding(
+                        // 下移至与等级数字视觉中心齐平
+                        padding: const EdgeInsets.only(top: 7),
+                        child: Icon(
+                          Icons.chevron_right,
+                          size: 20,
+                          color: cardTextColor.withValues(alpha: 0.5),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (grade != null) ...[
+                    const SizedBox(height: 14),
+                    // 进度条故意不满宽：左缘咬住等级文字，右缘咬住昵称
+                    Padding(
+                      padding: EdgeInsets.only(left: gutter),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(
+                          crystal ? 2 : 99,
+                        ),
+                        child: M3ELinearProgressIndicator(
+                          value: _gradeProgress(grade),
+                          minHeight: crystal ? 4 : 6,
+                          backgroundColor: (crystal ? gold : cardTextColor)
+                              .withValues(alpha: crystal ? 0.22 : 0.15),
+                          valueColor: AlwaysStoppedAnimation<Color>(
+                            cs.primary,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                  const Gap(AppSpacing.md),
+                  if (crystal) ...[
+                    const CrystalHairlineDivider(alpha: 0.30),
+                    const SizedBox(height: 10),
+                  ],
+                  Text(
+                    kugou.userInfo?.nickname ?? '用户',
+                    textAlign: TextAlign.right,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: tt.titleLarge?.copyWith(
+                      fontWeight: crystal
+                          ? FontWeight.w500
+                          : FontWeight.w600,
+                      letterSpacing: crystal ? 1.2 : null,
+                      height: 1.15,
+                      color: cardTextColor,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    crystal
+                        ? 'UID // ${kugou.userid ?? ''}'
+                        : 'ID: ${kugou.userid ?? ''}',
+                    textAlign: TextAlign.right,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: tt.labelSmall?.copyWith(
+                      letterSpacing: crystal ? 1.0 : 0.4,
+                      color: cardTextColor.withValues(alpha: 0.62),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
     return SliverToBoxAdapter(
       child: Padding(
         // 顶部留出空间容纳超出卡片的头像
@@ -375,149 +544,12 @@ class _UserCenterPageState extends State<UserCenterPage> {
         child: Stack(
           clipBehavior: Clip.none,
           children: [
-            Material(
-              color: crystal
-                  ? crystalCardSurface(context, emphasized: true)
-                  : cs.primaryContainer,
-              surfaceTintColor: Colors.transparent,
-              clipBehavior: Clip.antiAlias,
-              shape: crystal
-                  ? crystalCardShape.copyWith(
-                      side: BorderSide(
-                        color: gold.withValues(alpha: 0.48),
-                        width: 0.9,
-                      ),
-                    )
-                  : null,
-              borderRadius: crystal
-                  ? null
-                  : const BorderRadius.only(
-                      topLeft: Radius.circular(AppRadius.xl),
-                      topRight: Radius.circular(AppRadius.lg),
-                      bottomLeft: Radius.circular(AppRadius.lg),
-                      bottomRight: Radius.circular(AppRadius.xl),
-                    ),
-              child: Stack(
-                children: [
-                  // 与头像同心的两道弧，被卡片裁去大半，只在左上留下扩散感
-                  _buildAvatarHalo(
-                    cs,
-                    cx: haloCx,
-                    cy: haloCy,
-                    radius: 98,
-                    alpha: crystal ? 0.22 : 0.11,
-                    colorOverride: crystal ? gold : null,
-                  ),
-                  _buildAvatarHalo(
-                    cs,
-                    cx: haloCx,
-                    cy: haloCy,
-                    radius: 146,
-                    alpha: crystal ? 0.14 : 0.06,
-                    colorOverride: crystal ? gold : null,
-                  ),
-                  InkWell(
-                    onTap: () => _showAccountManager(context, kugou),
-                    customBorder: crystal ? crystalCardShape : null,
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(
-                        _kCardPadH,
-                        18,
-                        _kCardPadH,
-                        AppSpacing.md,
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              SizedBox(width: gutter),
-                              Expanded(
-                                // 无等级数据时占住等级行的高度，避免卡片塌到头像里
-                                child: grade == null
-                                    ? SizedBox(height: 38)
-                                    : _buildGradeInfo(
-                                        cs,
-                                        tt,
-                                        grade,
-                                        kugou,
-                                        crystal: crystal,
-                                      ),
-                              ),
-                              Padding(
-                                // 下移至与等级数字视觉中心齐平
-                                padding: const EdgeInsets.only(top: 7),
-                                child: Icon(
-                                  Icons.chevron_right,
-                                  size: 20,
-                                  color: cardTextColor.withValues(alpha: 0.5),
-                                ),
-                              ),
-                            ],
-                          ),
-                          if (grade != null) ...[
-                            const SizedBox(height: 14),
-                            // 进度条故意不满宽：左缘咬住等级文字，右缘咬住昵称
-                            Padding(
-                              padding: EdgeInsets.only(left: gutter),
-                              child: ClipRRect(
-                                borderRadius: BorderRadius.circular(
-                                  crystal ? 2 : 99,
-                                ),
-                                child: M3ELinearProgressIndicator(
-                                  value: _gradeProgress(grade),
-                                  minHeight: crystal ? 4 : 6,
-                                  backgroundColor: (crystal ? gold : cardTextColor)
-                                      .withValues(alpha: crystal ? 0.22 : 0.15),
-                                  valueColor: AlwaysStoppedAnimation<Color>(
-                                    cs.primary,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                          const Gap(AppSpacing.md),
-                          if (crystal) ...[
-                            const CrystalHairlineDivider(alpha: 0.30),
-                            const SizedBox(height: 10),
-                          ],
-                          Text(
-                            kugou.userInfo?.nickname ?? '用户',
-                            textAlign: TextAlign.right,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: tt.titleLarge?.copyWith(
-                              fontWeight: crystal
-                                  ? FontWeight.w500
-                                  : FontWeight.w600,
-                              letterSpacing: crystal ? 1.2 : null,
-                              height: 1.15,
-                              color: cardTextColor,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            crystal
-                                ? 'UID // ${kugou.userid ?? ''}'
-                                : 'ID: ${kugou.userid ?? ''}',
-                            textAlign: TextAlign.right,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: tt.labelSmall?.copyWith(
-                              letterSpacing: crystal ? 1.0 : 0.4,
-                              color: cardTextColor.withValues(alpha: 0.62),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            // 头像：左上角，略微超出卡片
+            if (studio)
+              StudioGlareCard(
+                child: StudioStage(tint: tint, profile: true, child: card),
+              )
+            else
+              card,
             Positioned(
               left: -overhangX,
               top: -overhangY,
@@ -619,6 +651,7 @@ class _UserCenterPageState extends State<UserCenterPage> {
     KugouGradeInfo grade,
     KugouProvider kugou, {
     bool crystal = false,
+    bool studio = false,
   }) {
     final sec = grade.dSec ?? grade.duration ?? 0;
     final gradeNum = grade.pGrade ?? 0;
@@ -636,7 +669,7 @@ class _UserCenterPageState extends State<UserCenterPage> {
               style: tt.labelSmall?.copyWith(
                 fontWeight: FontWeight.w700,
                 letterSpacing: 1.6,
-                color: crystal ? cs.primary : fg.withValues(alpha: 0.55),
+                color: crystal || studio ? cs.primary : fg.withValues(alpha: 0.55),
               ),
             ),
             const Gap(AppSpacing.xs),
@@ -644,7 +677,7 @@ class _UserCenterPageState extends State<UserCenterPage> {
               '$gradeNum',
               style: tt.titleLarge?.copyWith(
                 fontWeight: crystal ? FontWeight.w600 : FontWeight.w800,
-                color: crystal ? cs.primary : fg,
+                color: crystal || studio ? cs.primary : fg,
               ),
             ),
             const Gap(AppSpacing.md),
@@ -1167,7 +1200,7 @@ class _UserCenterPageState extends State<UserCenterPage> {
   /// 会员卡片：左侧签到日历入口 + 右侧两种会员紧凑排布。
   ///
   /// 日历本体已移到 [SignInCalendarPage]（原来直接挂在本页底部）。
-  Widget _buildVipCard(ColorScheme cs, TextTheme tt, KugouProvider kugou) {
+  Widget _buildVipCard(ColorScheme cs, TextTheme tt, KugouProvider kugou, bool studio) {
     final vip = kugou.vipInfo;
     final busiList = vip?.busiVipList;
     final tvip = findActiveBusiVip(busiList, 'tvip');
@@ -1215,6 +1248,17 @@ class _UserCenterPageState extends State<UserCenterPage> {
       ),
     );
 
+    if (studio) {
+      return SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+          child: StudioSpotlightCard(
+            color: cs.surfaceContainerLowest,
+            child: Material(color: Colors.transparent, child: inner),
+          ),
+        ),
+      );
+    }
     if (crystal) {
       return SliverToBoxAdapter(
         child: Padding(
@@ -1371,23 +1415,23 @@ class _UserCenterPageState extends State<UserCenterPage> {
     );
   }
 
-  Widget _buildActionGrid(ColorScheme cs) {
+  Widget _buildActionGrid(ColorScheme cs, bool studio) {
     final bool crystal = isCrystalUi(context);
     final actions = <Widget>[
-      _actionItem(cs, Icons.history, '历史', () {
+      _actionItem(cs, studio, Icons.history, '历史', () {
         AdaptiveNav.openDetail(context, (_) => const PlayHistoryPage());
       }),
-      _actionItem(cs, Icons.bar_chart, '排行', () {
+      _actionItem(cs, studio, Icons.bar_chart, '排行', () {
         AdaptiveNav.openDetail(context, (_) => const ListenRankingPage());
       }),
-      _actionItem(cs, Icons.insights_outlined, '听歌档案', _openLocalArchive),
-      _actionItem(cs, Icons.auto_awesome, '年度总结', () {
+      _actionItem(cs, studio, Icons.insights_outlined, '听歌档案', _openLocalArchive),
+      _actionItem(cs, studio, Icons.auto_awesome, '年度总结', () {
         AdaptiveNav.openDetail(context, (_) => const ListenWrappedPage());
       }),
-      _actionItem(cs, Icons.cloud, '云盘', () {
+      _actionItem(cs, studio, Icons.cloud, '云盘', () {
         AdaptiveNav.openDetail(context, (_) => const CloudMusicPage());
       }),
-      _actionItem(cs, Icons.shopping_bag_outlined, '已购', () {
+      _actionItem(cs, studio, Icons.shopping_bag_outlined, '已购', () {
         AdaptiveNav.openDetail(context, (_) => const PurchasedPage());
       }),
       // 可选扩展：宿主注入的额外操作项（默认无）
@@ -1403,7 +1447,15 @@ class _UserCenterPageState extends State<UserCenterPage> {
           runSpacing: AppSpacing.lg,
           children: [
             for (final action in actions)
-              if (compact)
+              if (studio)
+                SizedBox(
+                  width: (width / (compact ? 3 : actions.length)).floorToDouble(),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 3),
+                    child: action,
+                  ),
+                )
+              else if (compact)
                 SizedBox(width: (width / 3).floorToDouble(), child: action)
               else
                 action,
@@ -1437,6 +1489,7 @@ class _UserCenterPageState extends State<UserCenterPage> {
 
   Widget _actionItem(
     ColorScheme cs,
+    bool studio,
     IconData icon,
     String label,
     VoidCallback onTap,
@@ -1444,6 +1497,59 @@ class _UserCenterPageState extends State<UserCenterPage> {
     final bool crystal = isCrystalUi(context);
     final Color gold = crystalGoldColor(context);
     // 图标 + 文字：触摸与 TV 共用同一份视觉。
+    if (studio) {
+      final accent = switch (label) {
+        '历史' => const Color(0xFF528680),
+        '排行' => const Color(0xFFA7712F),
+        '年度总结' => const Color(0xFFAE5268),
+        '云盘' => const Color(0xFF41768D),
+        '已购' => const Color(0xFF6B8044),
+        _ => const Color(0xFFC95436),
+      };
+      final archive = label == '听歌档案';
+      final dark = cs.brightness == Brightness.dark;
+      return StudioSpotlightCard(
+        borderRadius: BorderRadius.circular(18),
+        color: archive
+            ? Color.alphaBlend(studioPeach.withValues(alpha: .2), cs.surfaceContainerLowest)
+            : cs.surfaceContainerLowest,
+        child: StudioClickSpark(
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              onTap: onTap,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 2),
+                child: Column(
+                  children: [
+                    Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: accent.withValues(alpha: dark ? .25 : .13),
+                        boxShadow: archive
+                            ? const [BoxShadow(color: Color(0x66FFB59C), blurRadius: 12)]
+                            : null,
+                      ),
+                      child: Icon(icon, size: 22,
+                          color: dark ? Color.lerp(accent, Colors.white, .55) : accent),
+                    ),
+                    const SizedBox(height: 7),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(label, style: TextStyle(
+                        fontSize: 12, fontWeight: FontWeight.w700, color: cs.onSurface,
+                      )),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     final visual = Column(
       mainAxisSize: MainAxisSize.min,
       children: [

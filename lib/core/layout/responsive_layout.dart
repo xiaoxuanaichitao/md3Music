@@ -6,6 +6,7 @@ import 'package:m3e_core/m3e_core.dart';
 import 'package:prism_ui/prism_ui.dart' as prism;
 import 'package:provider/provider.dart';
 
+import '../../widgets/studio_motion/studio_floating_dock.dart';
 import '../build_flags.dart';
 import '../platform_capabilities.dart';
 import 'bottom_chrome_dimens.dart';
@@ -737,6 +738,8 @@ class _ResponsiveScaffoldState extends State<ResponsiveScaffold>
   /// 焦点节点（见 [_tvWrapNavItem]），缓存会跳过登记。TV 本就不参与滚动跟手，
   /// 这里直接不缓存，行为与改动前逐字节一致。
   Widget? _cachedNavBar;
+  bool? _cachedFloating;
+  ThemeData? _cachedDockTheme;
   int? _cachedNavSelectedIndex;
   double? _cachedNavBarHeight;
   List<NavigationDestination>? _cachedNavDestinations;
@@ -1141,6 +1144,13 @@ class _ResponsiveScaffoldState extends State<ResponsiveScaffold>
     //
     // 液态玻璃开关一并作为动画源：切换时本层立即重建，底栏形态（Material
     // NavigationBar ↔ prism Dock）与横屏 rail 判定同帧换过去。
+    final studio = context.select<ThemeProvider?, bool>(
+      (t) => t?.taoToneStudioEnabled ?? false,
+    );
+    final wallpaper = context.select<ThemeProvider?, bool>(
+      (t) => t?.useBackgroundImage ?? false,
+    );
+    final floating = studio && !kTvBuild && !wallpaper;
     return AnimatedBuilder(
       // 逐帧源是合并进度 [_collapse]（转场 ∨ 滚动跟手）；玻璃开关一并作为重建
       // 触发：切换时本层立即重建，底栏形态（Material NavigationBar ↔ prism
@@ -1178,7 +1188,7 @@ class _ResponsiveScaffoldState extends State<ResponsiveScaffold>
               collapseAscending: widget.hideNavigation,
               child: rail
                   ? _buildRailLayout(getScreenType(breakpointWidth))
-                  : _buildCompactLayout(),
+                  : _buildCompactLayout(floating),
             );
           },
         );
@@ -1186,7 +1196,7 @@ class _ResponsiveScaffoldState extends State<ResponsiveScaffold>
     );
   }
 
-  Widget _buildCompactLayout() {
+  Widget _buildCompactLayout(bool floating) {
     // labelBehavior 由主题设置控制（NavigationBarThemeData.labelBehavior，
     // 跟随设置页「底部导航栏文字」三档切换）。
     final labelBehavior = Theme.of(context).navigationBarTheme.labelBehavior;
@@ -1263,7 +1273,10 @@ class _ResponsiveScaffoldState extends State<ResponsiveScaffold>
                 progress: PlayerPanelSignal.expansion,
                 // tv: 主导航分区（memoryKey 'tv/main-nav'，边缘 leave）。正常构建
                 // 原样返回 NavigationBar。
-                child: _tvWrapNavRegion(_buildCachedNavBar(barHeight)),
+                child: _tvWrapNavRegion(_buildCachedNavBar(
+                  barHeight,
+                  floating && !kLiquidGlassEnabled.value,
+                )),
               ),
             ),
     );
@@ -1411,42 +1424,60 @@ class _ResponsiveScaffoldState extends State<ResponsiveScaffold>
   ///
   /// TV 构建不缓存：导航项每帧都要向 [TvNavFocusBridge] 重新登记焦点节点
   /// （见 [_tvWrapNavItem]），跳过登记会让方向键移交失效。
-  Widget _buildCachedNavBar(double barHeight) {
+  Widget _buildCachedNavBar(double barHeight, bool floating) {
+    final dockTheme = floating ? Theme.of(context) : null;
     final bool cacheable = !kTvBuild && widget.scrollCollapseEnabled;
     if (cacheable &&
         _cachedNavBar != null &&
+        _cachedFloating == floating &&
+        _cachedDockTheme == dockTheme &&
         _cachedNavSelectedIndex == widget.selectedIndex &&
         _cachedNavBarHeight == barHeight &&
         identical(_cachedNavDestinations, widget.destinations)) {
       return _cachedNavBar!;
     }
-    final Widget built = NavigationBar(
-      // 仅图标（alwaysHide）时高度减半紧凑显示（44）；
-      // 显示文字（始终显示/仅当前页）时用 64 紧凑高度，
-      // 比默认 80 更矮但仍能容纳 icon + label。
-      height: barHeight,
-      selectedIndex: widget.selectedIndex,
-      onDestinationSelected: _handleDestinationSelected,
-      // 每个 tab 的图标外包自定义胶囊（选中时显示，点击/切换后
-      // 胶囊水平超出回弹，图标不动）
-      destinations: [
-        for (int i = 0; i < widget.destinations.length; i++)
-          _tvWrapNavItem(
-            index: i,
-            child: NavigationDestination(
-              // 正常构建原样返回 _CapsuleBounce。
-              icon: _CapsuleBounce(
-                key: _bounceKeys[i],
-                selected: widget.selectedIndex == i,
-                child: widget.destinations[i].icon,
-              ),
-              label: widget.destinations[i].label,
+    final Widget built = floating
+        ? StudioFloatingDock(
+            height: barHeight,
+            selectedIndex: widget.selectedIndex,
+            destinations: widget.destinations,
+            onDestinationSelected: _handleDestinationSelected,
+            iconBuilder: (i, icon) => _CapsuleBounce(
+              key: _bounceKeys[i],
+              selected: widget.selectedIndex == i,
+              iconOnly: true,
+              child: icon,
             ),
-          ),
-      ],
-    );
+          )
+        : NavigationBar(
+            // 仅图标（alwaysHide）时高度减半紧凑显示（44）；
+            // 显示文字（始终显示/仅当前页）时用 64 紧凑高度，
+            // 比默认 80 更矮但仍能容纳 icon + label。
+            height: barHeight,
+            selectedIndex: widget.selectedIndex,
+            onDestinationSelected: _handleDestinationSelected,
+            // 每个 tab 的图标外包自定义胶囊（选中时显示，点击/切换后
+            // 胶囊水平超出回弹，图标不动）
+            destinations: [
+              for (int i = 0; i < widget.destinations.length; i++)
+                _tvWrapNavItem(
+                  index: i,
+                  child: NavigationDestination(
+                    // 正常构建原样返回 _CapsuleBounce。
+                    icon: _CapsuleBounce(
+                      key: _bounceKeys[i],
+                      selected: widget.selectedIndex == i,
+                      child: widget.destinations[i].icon,
+                    ),
+                    label: widget.destinations[i].label,
+                  ),
+                ),
+            ],
+          );
     if (cacheable) {
       _cachedNavBar = built;
+      _cachedFloating = floating;
+      _cachedDockTheme = dockTheme;
       _cachedNavSelectedIndex = widget.selectedIndex;
       _cachedNavBarHeight = barHeight;
       _cachedNavDestinations = widget.destinations;
@@ -1816,6 +1847,7 @@ class _CapsuleBounce extends StatefulWidget {
     required this.selected,
     required this.child,
     this.indicatorWidth = BottomChromeDimens.navCapsuleWidth,
+    this.iconOnly = false,
   });
 
   final bool selected;
@@ -1823,6 +1855,7 @@ class _CapsuleBounce extends StatefulWidget {
 
   /// 底部导航栏为 64dp；窄横屏 rail 由调用方传 40dp。
   final double indicatorWidth;
+  final bool iconOnly;
 
   @override
   State<_CapsuleBounce> createState() => _CapsuleBounceState();
@@ -1918,6 +1951,17 @@ class _CapsuleBounceState extends State<_CapsuleBounce>
 
   @override
   Widget build(BuildContext context) {
+    if (widget.iconOnly) {
+      // Studio 已有滑动指示器，只让图标响应重复点击。
+      return AnimatedBuilder(
+        animation: _controller,
+        child: widget.child,
+        builder: (_, child) => Transform.scale(
+          scaleX: _controller.value,
+          child: child,
+        ),
+      );
+    }
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final tp = context.watch<ThemeProvider?>();

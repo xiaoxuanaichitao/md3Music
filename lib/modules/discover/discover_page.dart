@@ -29,6 +29,9 @@ import '../crystal_ui/crystal_discover_widgets.dart';
 import '../../services/kugou_api/kugou_models.dart';
 import '../../widgets/scroll_aware_app_bar.dart';
 import '../../widgets/song_list_item.dart';
+import '../../widgets/studio_motion/studio_stage.dart';
+import '../../widgets/studio_motion/studio_click_spark.dart';
+import '../../widgets/taotone_discover_bento_strip.dart';
 import '../../widgets/taotone_now_hero_card.dart';
 import '../../widgets/taotone_studio_aura.dart';
 import 'home_discover_refill.dart';
@@ -512,19 +515,22 @@ class _DiscoverPageState extends State<DiscoverPage>
             ),
         ],
       ),
-      body: Stack(
-        children: [
-          const TaoToneStudioAura(),
-          _buildDiscoverContent(colorScheme),
-        ],
+      body: ListenableBuilder(
+        listenable: kLiquidGlassEnabled,
+        builder: (context, _) {
+          final studio = studioSurfaceEnabled(context);
+          return Stack(
+            children: [
+              if (studio) const TaoToneStudioAura(),
+              _buildDiscoverContent(context, colorScheme, studio),
+            ],
+          );
+        },
       ),
     );
   }
 
-  Widget _buildDiscoverContent(ColorScheme colorScheme) {
-    final studio = context.select<ThemeProvider?, bool>(
-      (theme) => theme?.taoToneStudioEnabled ?? false,
-    );
+  Widget _buildDiscoverContent(BuildContext context, ColorScheme colorScheme, bool studio) {
     final topMode = context.select<ThemeProvider?, DiscoverTopCardMode>(
       (theme) => theme?.discoverTopCardMode ?? DiscoverTopCardMode.studioOnly,
     );
@@ -549,7 +555,13 @@ class _DiscoverPageState extends State<DiscoverPage>
               const SliverToBoxAdapter(
                 child: Padding(
                   padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
-                  child: TaoToneNowHeroCard(),
+                  child: Column(
+                    children: [
+                      TaoToneNowHeroCard(),
+                      SizedBox(height: 12),
+                      TaoToneDiscoverBentoStrip(),
+                    ],
+                  ),
                 ),
               ),
             DiscoverSectionsSliver(
@@ -621,13 +633,12 @@ class _DiscoverPageState extends State<DiscoverPage>
                 title: '新碟上架',
                 trailing: KeyedSubtree(
                   key: _newAlbumMoreKey,
-                  child: AppIconButton(
+                  child: _SectionMore(
                     onPressed: () => _openSectionDetail(
                       context,
                       _newAlbumMoreKey,
                       (_) => const NewAlbumBrowsePage(),
                     ),
-                    icon: const Icon(Icons.chevron_right),
                   ),
                 ),
                 child: albums.isEmpty
@@ -868,13 +879,12 @@ class _DiscoverPageState extends State<DiscoverPage>
                     title: '每日推荐',
                     trailing: KeyedSubtree(
                       key: _dailyMoreKey,
-                      child: AppIconButton(
+                      child: _SectionMore(
                         onPressed: () => _openSectionDetail(
                           context,
                           _dailyMoreKey,
                           (_) => const DailyRecommendDetailPage(),
                         ),
-                        icon: const Icon(Icons.chevron_right),
                       ),
                     ),
                     child: Padding(
@@ -883,6 +893,7 @@ class _DiscoverPageState extends State<DiscoverPage>
                       padding: const EdgeInsets.symmetric(horizontal: 6),
                       child: Builder(
                         builder: (ctx) {
+                          final studio = studioSurfaceEnabled(ctx);
                           final crystalUi =
                               ctx.watch<ThemeProvider?>()?.crystalUiEnabled ??
                               false;
@@ -898,6 +909,8 @@ class _DiscoverPageState extends State<DiscoverPage>
                                             .playOnlinePlaylist(all, i),
                                       )
                                     : SongListItem(
+                                        compact: studio,
+                                        showDivider: !studio || i < top.length - 1,
                                         song: top[i],
                                         showDuration: false,
                                         // 每日推荐：右侧仅收藏按钮（见改版计划二）。
@@ -946,13 +959,12 @@ class _DiscoverPageState extends State<DiscoverPage>
                     title: '刷歌推荐',
                     trailing: KeyedSubtree(
                       key: _homeDiscoverMoreKey,
-                      child: AppIconButton(
+                      child: _SectionMore(
                         onPressed: () => _openSectionDetail(
                           context,
                           _homeDiscoverMoreKey,
                           (_) => const HomeDiscoverDetailPage(),
                         ),
-                        icon: const Icon(Icons.chevron_right),
                       ),
                     ),
                     child: Padding(
@@ -961,6 +973,7 @@ class _DiscoverPageState extends State<DiscoverPage>
                       padding: const EdgeInsets.symmetric(horizontal: 6),
                       child: Builder(
                         builder: (ctx) {
+                          final studio = studioSurfaceEnabled(ctx);
                           final crystalUi =
                               ctx.watch<ThemeProvider?>()?.crystalUiEnabled ??
                               false;
@@ -974,6 +987,8 @@ class _DiscoverPageState extends State<DiscoverPage>
                                         onTap: () => _play(i),
                                       )
                                     : SongListItem(
+                                        compact: studio,
+                                        showDivider: !studio || i < top.length - 1,
                                         song: top[i],
                                         showDuration: false,
                                         // 与每日推荐一致：右侧仅收藏按钮，时长对"刷"没有参考价值。
@@ -1019,13 +1034,12 @@ class _DiscoverPageState extends State<DiscoverPage>
                     title: '新歌速递',
                     trailing: KeyedSubtree(
                       key: _newSongMoreKey,
-                      child: AppIconButton(
+                      child: _SectionMore(
                         onPressed: () => _openSectionDetail(
                           context,
                           _newSongMoreKey,
                           (_) => const NewSongDetailPage(),
                         ),
-                        icon: const Icon(Icons.chevron_right),
                       ),
                     ),
                     child: Padding(
@@ -1034,6 +1048,7 @@ class _DiscoverPageState extends State<DiscoverPage>
                       padding: const EdgeInsets.symmetric(horizontal: 6),
                       child: Builder(
                         builder: (ctx) {
+                          final studio = studioSurfaceEnabled(ctx);
                           final crystalUi =
                               ctx.watch<ThemeProvider?>()?.crystalUiEnabled ??
                               false;
@@ -1049,6 +1064,8 @@ class _DiscoverPageState extends State<DiscoverPage>
                                             .playOnlinePlaylist(all, i),
                                       )
                                     : SongListItem(
+                                        compact: studio,
+                                        showDivider: !studio || i < top.length - 1,
                                         song: top[i],
                                         showDuration: false,
                                         // 与每日推荐/刷歌一致：右侧仅收藏按钮。
@@ -1113,7 +1130,8 @@ class _DailyRecommendDetailPageState extends State<DailyRecommendDetailPage> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      await context.read<KugouProvider>().getRecommendDaily();
+      if (!mounted) return;
+      await context.read<KugouProvider?>()?.getRecommendDaily();
       if (mounted) setState(() => _isLoading = false);
     });
   }
@@ -1122,6 +1140,12 @@ class _DailyRecommendDetailPageState extends State<DailyRecommendDetailPage> {
   Widget build(BuildContext context) {
     // 液态玻璃：顶栏浮在内容之上 + alpha 渐变遮罩，返回键与「播放全部」走
     // 正圆玻璃钮；开关翻转时本 builder 重建，形态同帧切换。
+    if (context.read<KugouProvider?>() == null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('每日推荐')),
+        body: const Center(child: Text('暂无推荐歌曲')),
+      );
+    }
     return ListenableBuilder(
       listenable: kLiquidGlassEnabled,
       builder: (context, _) {
@@ -1893,6 +1917,83 @@ class _SectionBlock extends StatelessWidget {
     final tt = Theme.of(context).textTheme;
     final crystalUi =
         context.watch<ThemeProvider?>()?.crystalUiEnabled ?? false;
+    if (studioSurfaceEnabled(context)) {
+      final cs = Theme.of(context).colorScheme;
+      final dark = cs.brightness == Brightness.dark;
+      final accent = dark ? studioPeach : const Color(0xFFA5452E);
+      final tag = switch (title) {
+        '每日推荐' => '今日精选',
+        '刷歌推荐' => '灵感漫游',
+        '新歌速递' => '新鲜发行',
+        '新碟上架' => '专辑严选',
+        _ => null,
+      };
+      final base = dark ? const Color(0xFF211C24) : cs.surfaceContainerLowest;
+      return Container(
+        margin: const EdgeInsets.fromLTRB(16, AppSpacing.xl, 16, 0),
+        padding: const EdgeInsets.only(bottom: 8),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(24),
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color.alphaBlend(studioPeach.withValues(alpha: .07), base), base],
+          ),
+          border: Border.all(width: .85, color: accent.withValues(alpha: .16)),
+          boxShadow: const [
+            BoxShadow(color: Color(0x10783F2E), blurRadius: 16, offset: Offset(0, 5)),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 8, 10, 4),
+              child: Row(
+                children: [
+                  Container(
+                    width: 3.5,
+                    height: 16,
+                    decoration: ShapeDecoration(color: accent, shape: const StadiumBorder()),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Row(
+                      children: [
+                        Flexible(
+                          flex: 3,
+                          child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis,
+                            style: tt.titleMedium?.copyWith(fontSize: 17, fontWeight: FontWeight.w800)),
+                        ),
+                        if (tag != null) ...[
+                          const SizedBox(width: 7),
+                          Flexible(
+                            flex: 2,
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                decoration: ShapeDecoration(
+                                  color: accent.withValues(alpha: .09),
+                                  shape: const StadiumBorder(),
+                                ),
+                                child: Text(tag, style: TextStyle(fontSize: 11, color: accent)),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  ?trailing,
+                ],
+              ),
+            ),
+            child,
+          ],
+        ),
+      );
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1935,6 +2036,35 @@ class _SectionBlock extends StatelessWidget {
         ),
         child,
       ],
+    );
+  }
+}
+
+class _SectionMore extends StatelessWidget {
+  const _SectionMore({required this.onPressed});
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!studioSurfaceEnabled(context)) {
+      return AppIconButton(onPressed: onPressed, icon: const Icon(Icons.chevron_right));
+    }
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return StudioClickSpark(
+      child: TextButton(
+        style: TextButton.styleFrom(
+          shape: const StadiumBorder(),
+          foregroundColor: dark ? studioPeach : const Color(0xFF813F2E),
+          backgroundColor: studioPeach.withValues(alpha: .17),
+          padding: const EdgeInsets.only(left: 12, right: 6),
+          minimumSize: const Size(0, 32),
+        ),
+        onPressed: onPressed,
+        child: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [Text('全部'), Icon(Icons.chevron_right, size: 17)],
+        ),
+      ),
     );
   }
 }

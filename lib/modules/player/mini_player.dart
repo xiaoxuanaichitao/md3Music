@@ -5,6 +5,7 @@ import 'package:dpad/dpad.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/glass/glass_mode.dart';
 import '../../core/build_flags.dart';
 import '../../core/layout/bottom_chrome_dimens.dart';
 import '../../core/layout/bottom_chrome_scope.dart';
@@ -25,6 +26,7 @@ import '../../widgets/smart_artwork_image.dart';
 import '../../widgets/player_artwork_image.dart';
 import '../../widgets/playback_status_feedback.dart';
 import 'full_player_route.dart';
+import 'full_player_vinyl.dart' show openVinylQueue;
 import 'bottom_bar_morph_overlay.dart';
 import 'player_bar_progress_painter.dart';
 import 'player_cover_morph.dart';
@@ -145,6 +147,36 @@ double _cornerEatenWidth({required double radius, required double height}) {
 
 final ValueNotifier<bool> miniPlayerSwipeSwitchEnabled =
     ValueNotifier<bool>(true);
+
+class MiniPlayerFrame extends StatelessWidget {
+  const MiniPlayerFrame({super.key});
+
+  // 外边距由宿主承担，常驻条、手势原点和封面探针共享同一坐标系。
+  @override
+  Widget build(BuildContext context) {
+    final enabled = _studioBarEnabled(context);
+    return ValueListenableBuilder<bool>(
+      valueListenable: kLiquidGlassEnabled,
+      child: const MiniPlayer(),
+      builder: (_, glass, child) => Padding(
+        padding: EdgeInsets.symmetric(horizontal: enabled && !glass ? 12 : 0),
+        child: child,
+      ),
+    );
+  }
+}
+
+bool _studioBarEnabled(BuildContext context) {
+  final enabled = context.select<ThemeProvider?, bool>(
+    (t) => t?.taoToneStudioEnabled ?? false,
+  );
+  final blocked = context.select<ThemeProvider?, bool>(
+    (t) => t == null || t.useBackgroundImage || t.crystalUiEnabled,
+  );
+  return enabled && !kTvBuild && !blocked;
+}
+
+const _peach = Color(0xFFFFB59C);
 
 /// 底部常驻迷你播放条。
 ///
@@ -679,7 +711,7 @@ class _MiniPlayerState extends State<MiniPlayer>
     );
   }
 
-  Widget _buildPlayerBar(BuildContext context) {
+  Widget _buildPlayerBar(BuildContext context, bool studio) {
     final playerProvider = context.watch<PlayerProvider>();
     final currentSong = playerProvider.currentSong;
 
@@ -707,7 +739,9 @@ class _MiniPlayerState extends State<MiniPlayer>
 
     final colorScheme = Theme.of(context).colorScheme;
     // 公开版偏好：启用自定义背景时，MiniPlayer 用半透明背景透出背景图
-    final useBackgroundImage = context.watch<ThemeProvider>().useBackgroundImage;
+    final theme = context.watch<ThemeProvider?>();
+    final useBackgroundImage = theme?.useBackgroundImage ?? false;
+    final tint = theme?.coverSeedColor ?? theme?.effectiveSeedColor ?? _peach;
 
     // 仅在本实例观察到 null→有歌 的转变时播放入场动画；
     // 页面切换重建（_hadSong 初始 true）不触发
@@ -756,8 +790,7 @@ class _MiniPlayerState extends State<MiniPlayer>
       colorScheme,
       useBackgroundImage: useBackgroundImage,
     );
-    final crystalUi =
-        context.watch<ThemeProvider?>()?.crystalUiEnabled ?? false;
+    final crystalUi = theme?.crystalUiEnabled ?? false;
     final BoxDecoration barDecoration = BoxDecoration(
       color: background,
       border: crystalUi
@@ -814,19 +847,23 @@ class _MiniPlayerState extends State<MiniPlayer>
             // 逐帧只重建这一层：底色（铺满含净空的整块）+ 底部净空（条高随之
             // 变化）。内容子树作为 child 跨帧复用。
             animation: collapse,
-            child: _buildContent(
-              context,
-              playerProvider,
-              currentSong,
-              colorScheme,
-              collapse,
-              alone,
+            child: _surface(
+              studio,
+              tint,
+              _buildContent(context, playerProvider, currentSong, colorScheme,
+                  collapse, alone, studio),
             ),
             builder: (context, child) {
               final clearance = lerpMiniPlayerClearance(
                 alone: alone,
                 t: _collapseT(context, collapse),
               );
+              if (studio) {
+                return Padding(
+                  padding: EdgeInsets.only(top: 4, bottom: 4 + clearance.bottom),
+                  child: child,
+                );
+              }
               return DecoratedBox(
                 // 底色画在这一层（含底部净空区）：净空带与条体同色，不露白边。
                 // 取值与展开面板的过渡态底色同源（resolveMiniPlayerBackground），
@@ -973,6 +1010,31 @@ class _MiniPlayerState extends State<MiniPlayer>
     );
   }
 
+  Widget _surface(bool studio, Color tint, Widget child) {
+    if (!studio) return child;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0x55FFD3C2), width: .85),
+        gradient: RadialGradient(
+          center: const Alignment(-.72, -.6),
+          radius: 3.4,
+          colors: [
+            Color.alphaBlend(tint.withValues(alpha: .34), const Color(0xFF18141D)),
+            const Color(0xFF18141D),
+          ],
+        ),
+        boxShadow: const [
+          BoxShadow(color: Color(0x3828161D), blurRadius: 12, offset: Offset(0, 4)),
+        ],
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 3),
+        child: child,
+      ),
+    );
+  }
+
   /// 条体内容（不含底色与底部净空 —— 两者在 build 的留白层里逐帧插值）。
   ///
   /// [collapse] / [alone] 供行级左右内边距的逐帧层使用：那一层同样只重建
@@ -984,6 +1046,7 @@ class _MiniPlayerState extends State<MiniPlayer>
     ColorScheme colorScheme,
     Animation<double> collapse,
     MiniPlayerCornerClearance alone,
+    bool studio,
   ) {
     // 记录本次构建的封面归属：封面探针的 paint 回调据此丢弃「正在滑出的旧封面」
     // 上报的矩形。build 阶段写普通字段（非 setState），安全。
@@ -991,9 +1054,11 @@ class _MiniPlayerState extends State<MiniPlayer>
     // 文字样式在此算一次，真实文本与形变槽位共用同一份实例：
     // 两处若各算一次，`TextStyle` 的 `==` 仍成立，但共享实例更省事、也不会漂移。
     final textTheme = Theme.of(context).textTheme;
-    final miniTitleStyle = textTheme.bodyMedium;
+    final miniTitleStyle = studio
+        ? textTheme.bodyMedium?.copyWith(color: Colors.white, fontWeight: FontWeight.w700)
+        : textTheme.bodyMedium;
     final miniSubtitleStyle = textTheme.bodySmall?.copyWith(
-      color: colorScheme.onSurfaceVariant,
+      color: studio ? Colors.white70 : colorScheme.onSurfaceVariant,
     );
     // tv: 进度条加粗 2→4dp 并移到内容行下方（非 TV 保持顶置 2dp 原样）。
     final double progressStroke = kTvBuild ? 4.0 : kPlayerBarProgressLineStroke;
@@ -1039,7 +1104,7 @@ class _MiniPlayerState extends State<MiniPlayer>
       children: [
         // tv: 进度条移到 miniplayer 下方 —— 内容行在前、进度在后；非 TV 顺序
         // 与改动前逐像素一致（进度顶置）。
-        if (!kTvBuild) buildProgressLine(),
+        if (!kTvBuild && !studio) buildProgressLine(),
         const PlaybackStatusFeedback(),
         // 左右内边距在「自身即屏幕最底部」时按圆角反解值加宽（本机 R=58 /
         // 底部 20dp → 15dp），有导航栏时为 4dp。
@@ -1202,7 +1267,18 @@ class _MiniPlayerState extends State<MiniPlayer>
                 // （完整播放页 / 通知栏 / 遥控媒体键均有等价入口）。
                 if (!kTvBuild)
                   const PlayerBarLyricButton(opacity: 1.0, widthFactor: 1.0),
-                PlayerBarTransport(player: playerProvider, showNext: !kTvBuild),
+                if (studio)
+                  IconButton(
+                    tooltip: '播放列表',
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.queue_music, color: Colors.white),
+                    onPressed: () => openVinylQueue(context),
+                  ),
+                PlayerBarTransport(
+                  player: playerProvider,
+                  showNext: !kTvBuild,
+                  studio: studio,
+                ),
               ],
             ),
             builder: (context, child) => Padding(
@@ -1220,7 +1296,14 @@ class _MiniPlayerState extends State<MiniPlayer>
             ),
           ),
         ),
-        // tv: 进度条移到 miniplayer 下方（内容行之后），加粗 4dp。
+        // 保持满宽布局和 2dp 线宽，只把绘制范围收进胶囊圆角。
+        if (studio)
+          LayoutBuilder(
+            builder: (_, box) => Transform.scale(
+              scaleX: box.maxWidth > 40 ? 1 - 40 / box.maxWidth : 1,
+              child: buildProgressLine(),
+            ),
+          ),
         if (kTvBuild) buildProgressLine(),
       ],
     );
@@ -1249,7 +1332,27 @@ class _MiniPlayerBarBody extends StatelessWidget {
   final _MiniPlayerState _state;
 
   @override
-  Widget build(BuildContext context) => _state._buildPlayerBar(context);
+  Widget build(BuildContext context) {
+    final enabled = _studioBarEnabled(context);
+    return ValueListenableBuilder<bool>(
+      valueListenable: kLiquidGlassEnabled,
+      builder: (context, glass, _) {
+        if (!enabled || glass) return _state._buildPlayerBar(context, false);
+        final theme = Theme.of(context);
+        return Theme(
+          data: theme.copyWith(
+            colorScheme: theme.colorScheme.copyWith(
+              primary: _peach,
+              onSurfaceVariant: Colors.white,
+              surfaceContainerHighest: Colors.white24,
+            ),
+            iconTheme: theme.iconTheme.copyWith(color: Colors.white),
+          ),
+          child: Builder(builder: (ctx) => _state._buildPlayerBar(ctx, true)),
+        );
+      },
+    );
+  }
 }
 
 /// 飞行封面纹理预热的**触发闸门**（[MiniPlayer] 每次 build 后判一次）。

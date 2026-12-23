@@ -11,6 +11,7 @@ import '../../core/theme/app_dimens.dart';
 import '../../core/theme/motion_constants.dart';
 import '../../core/widgets/staggered_animations.dart';
 import '../../providers/kugou_provider.dart';
+import '../../providers/local_listen_stats_provider.dart';
 import '../../providers/listen_stats_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../services/kugou_api/kugou_models.dart';
@@ -97,6 +98,13 @@ class _ListenStatsPageState extends State<ListenStatsPage> {
     final bool glass = glassAppBarFloats();
     // 玻璃态：数据源切换条浮在顶栏下方，内容页滚到它和顶栏背后才透得出玻璃。
     // 非玻璃态仍是原来的「切换条占位 + Expanded 内容页」，逐像素不变。
+    if (_source == ListenStatsSource.local &&
+        context.read<LocalListenStatsProvider?>() == null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('听歌档案')),
+        body: const Center(child: Text('暂无本地听歌记录')),
+      );
+    }
     final Widget content = SecondaryMiniPlayerHost(
       // 在浮动切换条下方读取实测内衬，避免首个入口被遮住。
       child: Builder(

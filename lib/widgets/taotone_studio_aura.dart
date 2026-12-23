@@ -10,7 +10,7 @@ class TaoToneStudioAura extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tint = context.select<ThemeProvider?, Color?>((theme) {
-      if (theme == null) return const Color(0xFFE85D88);
+      if (theme == null) return null;
       if (!theme.taoToneStudioEnabled || theme.useBackgroundImage) return null;
       return theme.coverSeedColor ?? theme.effectiveSeedColor;
     });

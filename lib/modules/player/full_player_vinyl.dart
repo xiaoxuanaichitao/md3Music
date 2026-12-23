@@ -1094,7 +1094,7 @@ class _VinylStudioFullPlayerState extends State<VinylStudioFullPlayer> {
           _icon('下一首', Icons.skip_next_rounded, player.next, size: 36),
           Builder(
             builder: (context) =>
-                _icon('播放列表', Icons.queue_music, () => _openQueue(context)),
+                _icon('播放列表', Icons.queue_music, () => openVinylQueue(context)),
           ),
         ]),
       ],
@@ -1113,47 +1113,6 @@ class _VinylStudioFullPlayerState extends State<VinylStudioFullPlayer> {
       ),
     ),
   );
-
-  Future<T?> _studioSheet<T>(BuildContext context, WidgetBuilder builder) {
-    final theme = Theme.of(context);
-    return showGlassModalSheet<T>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: false,
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      builder: (_) => Theme(
-        data: theme,
-        child: ClipRRect(
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-            child: Material(
-              color: const Color(0xee1c1820),
-              child: SafeArea(
-                top: false,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 36,
-                      height: 4,
-                      margin: const EdgeInsets.symmetric(vertical: 12),
-                      decoration: const ShapeDecoration(
-                        color: Colors.white30,
-                        shape: StadiumBorder(),
-                      ),
-                    ),
-                    Flexible(child: Builder(builder: builder)),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 
   Future<void> _openMoreActions(BuildContext context) async {
     final action = await _studioSheet<VoidCallback>(context, (sheetContext) {
@@ -1232,16 +1191,58 @@ class _VinylStudioFullPlayerState extends State<VinylStudioFullPlayer> {
     });
     if (context.mounted) action?.call();
   }
+}
 
-  void _openQueue(BuildContext context) {
-    _studioSheet<void>(
-      context,
-      (_) => const FractionallySizedBox(
-        heightFactor: 0.78,
-        child: _VinylQueue(),
+Future<T?> _studioSheet<T>(BuildContext context, WidgetBuilder builder) {
+  final current = Theme.of(context);
+  final theme = current.brightness == Brightness.dark ? current : _studioTheme;
+  return showGlassModalSheet<T>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: false,
+    backgroundColor: Colors.transparent,
+    elevation: 0,
+    builder: (_) => Theme(
+      data: theme,
+      child: ClipRRect(
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+          child: Material(
+            color: const Color(0xee1c1820),
+            child: SafeArea(
+              top: false,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 36,
+                    height: 4,
+                    margin: const EdgeInsets.symmetric(vertical: 12),
+                    decoration: const ShapeDecoration(
+                      color: Colors.white30,
+                      shape: StadiumBorder(),
+                    ),
+                  ),
+                  Flexible(child: Builder(builder: builder)),
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
-    );
-  }
+    ),
+  );
+}
+
+void openVinylQueue(BuildContext context) {
+  _studioSheet<void>(
+    context,
+    (_) => const FractionallySizedBox(
+      heightFactor: 0.78,
+      child: _VinylQueue(),
+    ),
+  );
 }
 
 /// 宽屏不挂载分页器。回到窄屏时从当前页重建，避免恢复切换前的旧偏移。

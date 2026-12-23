@@ -3818,7 +3818,7 @@ class _MainLayoutState extends State<_MainLayout>
                       ),
                     );
                   },
-                  child: const ImeCollapse(child: MiniPlayer()),
+                  child: const ImeCollapse(child: MiniPlayerFrame()),
                 );
               },
             ),
