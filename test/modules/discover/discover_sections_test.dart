@@ -16,7 +16,7 @@ import 'package:md3music/providers/tab_config_provider.dart';
 import 'package:md3music/providers/theme_provider.dart';
 import 'package:md3music/services/kugou_api/kugou_models.dart';
 import 'package:md3music/widgets/compact_album_grid.dart';
-import 'package:md3music/widgets/studio_motion/studio_glass.dart';
+import 'package:md3music/widgets/studio_motion/studio_motion.dart';
 import 'package:md3music/widgets/taotone_now_hero_card.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -193,6 +193,7 @@ void main() {
 
   testWidgets('冷启动先读快照，隐藏的 FM 仅在显示时加载', (tester) async {
     final theme = ThemeProvider();
+    await theme.setStudioDesignStyle(StudioDesignStyle.dynamicGlass);
     final provider = _ColdDiscover();
     addTearDown(theme.dispose);
     addTearDown(provider.dispose);
@@ -226,6 +227,7 @@ void main() {
       DateTime.now().toIso8601String().split('T').first,
     );
     final theme = ThemeProvider();
+    await theme.setStudioDesignStyle(StudioDesignStyle.dynamicGlass);
     addTearDown(theme.dispose);
     await tester.pumpWidget(MultiProvider(
       providers: [
@@ -258,6 +260,16 @@ void main() {
       expect(studio, hasStudio ? findsOneWidget : findsNothing);
       expect(fm, hasFm ? findsOneWidget : findsNothing);
       expect(find.byType(DiscoverTopCardPicker), findsOneWidget);
+    }
+    await theme.setStudioDesignStyle(StudioDesignStyle.recordTheater);
+    for (final mode in DiscoverTopCardMode.values) {
+      await theme.setDiscoverTopCardMode(mode);
+      await tester.pump();
+      expect(find.byType(StudioDailyFanHeroCard), mode.includesStudio ? findsOneWidget : findsNothing);
+      expect(fm, mode == DiscoverTopCardMode.none ? findsNothing : findsOneWidget);
+      expect(find.byType(StudioStationMeltHeroCard), mode == DiscoverTopCardMode.none ? findsNothing : findsOneWidget);
+      expect(find.byType(StudioScrollEdgeFade), findsOneWidget);
+      expect(studio, findsNothing);
     }
     await theme.setTaoToneStudioEnabled(false);
     await theme.setDiscoverTopCardMode(DiscoverTopCardMode.both);

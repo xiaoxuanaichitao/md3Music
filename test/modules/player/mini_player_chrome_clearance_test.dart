@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:md3music/core/build_flags.dart';
+import 'package:md3music/core/services/desktop_lyric_service.dart';
 import 'package:md3music/core/layout/bottom_chrome_scope.dart';
 import 'package:md3music/modules/player/secondary_mini_player.dart';
 import 'package:md3music/widgets/studio_motion/studio_glass.dart';
@@ -50,6 +51,7 @@ class _FakePlayer extends PlayerProvider {
 /// 可变的 `AnimationController` 驱动 —— 值在变、树不重建，与生产逐帧驱动同构；
 /// 用 `AlwaysStoppedAnimation` 会退化成「换值必须重建 MiniPlayer」，测不到重点。
 void main() {
+  setUp(() => DesktopLyricService.instance.cancelNativeSyncProbeForTesting());
   late _FakePlayer player;
   late CarModeProvider carMode;
 

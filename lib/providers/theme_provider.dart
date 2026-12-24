@@ -16,6 +16,15 @@ enum PlayerPageStyle { md3, appleMusic, vinylStudio }
 
 enum DiscoverTopCardMode { studioOnly, personalFmOnly, both, none }
 
+enum StudioDesignStyle {
+  dynamicGlass('流光玻璃', 'v7 轻盈磨砂画廊与通栏底栏'),
+  recordTheater('唱片剧场', 'v8 封面剧场与表现力浮岛');
+
+  const StudioDesignStyle(this.label, this.subtitle);
+  final String label;
+  final String subtitle;
+}
+
 enum StudioCanvasStyle {
   pureWhite('纯净白', Color(0xFFFFFFFF), Color(0xFF0A0C12)),
   warmPaper('暖纸白', Color(0xFFFAF8F4), Color(0xFF121110)),
@@ -39,6 +48,7 @@ class ThemeProvider extends ChangeNotifier {
   static const String _key = themeModePreferenceKey;
   static const String _dynamicKey = 'use_dynamic_color';
   static const String _coverDynamicKey = 'use_cover_dynamic_color';
+  static const String _studioDesignStyleKey = 'settings_studio_design_style';
   static const String _taoToneStudioKey = 'settings_taotone_studio_enabled';
   static const String _studioCanvasStyleKey = 'settings_studio_canvas_style';
   static const String _discoverTopCardModeKey = 'settings_discover_top_card_mode';
@@ -111,6 +121,7 @@ class ThemeProvider extends ChangeNotifier {
   // 开启且提取成功时优先级高于系统壁纸色（见 effectiveSeedColor）。
   bool _useCoverSeedColor = false;
   Color? _coverSeedColor;
+  StudioDesignStyle _studioDesignStyle = StudioDesignStyle.recordTheater;
   bool _taoToneStudioEnabled = true;
   StudioCanvasStyle _studioCanvasStyle = StudioCanvasStyle.pureWhite;
   DiscoverTopCardMode _discoverTopCardMode = DiscoverTopCardMode.studioOnly;
@@ -175,6 +186,7 @@ class ThemeProvider extends ChangeNotifier {
   }
 
   StudioCanvasStyle get studioCanvasStyle => _studioCanvasStyle;
+  StudioDesignStyle get studioDesignStyle => _studioDesignStyle;
   bool get taoToneStudioEnabled => _taoToneStudioEnabled;
   DiscoverTopCardMode get discoverTopCardMode => _discoverTopCardMode;
   PlayerPageStyle get playerPageStyle => _playerPageStyle;
@@ -496,13 +508,27 @@ class ThemeProvider extends ChangeNotifier {
       (value) => value.name == storedStyle,
       orElse: () => StudioCanvasStyle.pureWhite,
     );
-    if (_taoToneStudioEnabled == enabled &&
+    final design = StudioDesignStyle.values.firstWhere(
+      (value) => value.name == prefs.get(_studioDesignStyleKey),
+      orElse: () => StudioDesignStyle.recordTheater,
+    );
+    if (_studioDesignStyle == design &&
+        _taoToneStudioEnabled == enabled &&
         _discoverTopCardMode == mode &&
         _studioCanvasStyle == style) return;
+    _studioDesignStyle = design;
     _studioCanvasStyle = style;
     _taoToneStudioEnabled = enabled;
     _discoverTopCardMode = mode;
     notifyListeners();
+  }
+
+  Future<void> setStudioDesignStyle(StudioDesignStyle style) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (_studioDesignStyle == style) return;
+    _studioDesignStyle = style;
+    notifyListeners();
+    await prefs.setString(_studioDesignStyleKey, style.name);
   }
 
   Future<void> setStudioCanvasStyle(StudioCanvasStyle style) async {

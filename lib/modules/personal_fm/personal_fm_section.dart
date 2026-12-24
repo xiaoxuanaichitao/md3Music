@@ -12,7 +12,7 @@ import '../../providers/favorites_provider.dart';
 import '../../providers/kugou_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../services/kugou_api/kugou_models.dart';
-import '../../widgets/studio_motion/studio_glass.dart';
+import '../../widgets/studio_motion/studio_motion.dart';
 import '../crystal_ui/crystal_ui_kit.dart';
 import '_fm_refill.dart';
 import 'personal_fm_core.dart';
@@ -361,6 +361,63 @@ class _PersonalFmSectionState extends State<PersonalFmSection> {
     final currentIndex = playingIndex >= 0 ? playingIndex : 0;
     final currentTrack = songs.isEmpty ? null : songs[currentIndex];
     final isPlaying = playingIndex >= 0 && player.isPlaying;
+    if (studioExpressiveSurfaceEnabled(context)) {
+      if (!isLoggedIn) {
+        void login() => Navigator.of(
+          context,
+          rootNavigator: true,
+        ).push(MaterialPageRoute(builder: (_) => const LoginPage()));
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
+          child: StudioStationMeltHeroCard(
+            song: null,
+            playing: false,
+            onOpen: login,
+            onPlay: login,
+            guest: true,
+          ),
+        );
+      }
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
+        child: StudioStationMeltHeroCard(
+          song: currentTrack?.toSong(),
+          playing: isPlaying,
+          onOpen: currentTrack == null ? null : () => _openTrack(currentTrack),
+          onPlay: () async {
+            if (currentTrack == null) {
+              await _loadPersonalFm();
+              if (!mounted || kugou.personalFmSongs.isEmpty) return;
+            }
+            await _handlePlayPersonalFm(
+              currentTrack ?? kugou.personalFmSongs.first,
+            );
+          },
+          onNext: () async {
+            if (playingIndex >= 0) {
+              player.next();
+            } else if (songs.length > 1) {
+              _playSong(songs[1]);
+            } else {
+              await _loadPersonalFm();
+              if (mounted && kugou.personalFmSongs.isNotEmpty) {
+                await _playSong(kugou.personalFmSongs.first);
+              }
+            }
+          },
+          onDislike: currentTrack == null
+              ? null
+              : () => _handleDislike(currentTrack),
+          favorite: _buildFavoriteButton(
+            cs.copyWith(
+              primary: Colors.pinkAccent,
+              onSurfaceVariant: Colors.white,
+            ),
+            currentTrack,
+          ),
+        ),
+      );
+    }
     final nextTracks = songs.isEmpty
         ? const <KugouSongDetail>[]
         : songs.sublist(currentIndex + 1);

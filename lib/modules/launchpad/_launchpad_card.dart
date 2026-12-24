@@ -157,6 +157,16 @@ class LaunchPadCard extends StatelessWidget {
               ],
             ),
           );
+    if (studioExpressiveSurfaceEnabled(context)) {
+      return Material(
+        color: feature
+            ? Theme.of(context).colorScheme.primaryContainer
+            : Theme.of(context).colorScheme.surfaceContainerLow,
+        borderRadius: radius,
+        clipBehavior: Clip.antiAlias,
+        child: _interaction(null, radius, content),
+      );
+    }
     return StudioGlassCard(
       emphasized: feature,
       blur: feature,

@@ -257,6 +257,7 @@ class _DiscoverPageState extends State<DiscoverPage>
     _greetingShownThisLaunch = true;
     _greetingProvider?.removeListener(_onGreetingNicknameChanged);
     _greetingProvider = null;
+    if (studioExpressiveEnabled(context.read<ThemeProvider?>())) return;
     if (MediaQuery.disableAnimationsOf(context)) {
       _greetingController.value = 1;
     } else {
@@ -371,7 +372,11 @@ class _DiscoverPageState extends State<DiscoverPage>
     final hasExistingData = kugou.hasLoadedDiscoverData || _hasAnySectionData;
     final mode = context.read<ThemeProvider?>()?.discoverTopCardMode ??
         DiscoverTopCardMode.studioOnly;
-    final showFm = _sectionConfig.forTopCardMode(mode).visible
+    final showFm = studioExpressiveEnabled(context.read<ThemeProvider?>())
+        ? kugou.isLoggedIn && mode != DiscoverTopCardMode.none
+        : _sectionConfig
+              .forTopCardMode(mode)
+              .visible
         .contains(DiscoverSection.personalFm);
     // 私人 FM 不跟着刷新走。它背后是流式接口（`action=play`，「给我下一批」），
     // 每次请求返回的都是不同的一批歌，而发现页的 FM 卡片直接渲染列表第一首。
@@ -490,9 +495,19 @@ class _DiscoverPageState extends State<DiscoverPage>
   Widget _buildPage(BuildContext context, bool studio) {
     final colorScheme = Theme.of(context).colorScheme;
 
+    final expressive = studioExpressiveSurfaceEnabled(context);
+    final dockSearch =
+        expressive &&
+        BottomChromeScope.hasBottomChromeOf(context) &&
+        context
+                .findAncestorWidgetOfExactType<ResponsiveScaffold>()
+                ?.onSearchTap !=
+            null;
+    final now = DateTime.now();
     final actions = <Widget>[
       const DiscoverTopCardPicker(compact: true),
-      _buildActionIcon(
+      if (!dockSearch)
+        _buildActionIcon(
         studio: studio,
         icon: Icons.search,
         // 页面形态（非搜索 tab）也要能出双栏：包 TwoPanePage 让详情入口有
@@ -514,7 +529,44 @@ class _DiscoverPageState extends State<DiscoverPage>
           ),
         ),
     ];
-    final masthead = StudioMasthead(
+    final masthead = expressive
+        ? SafeArea(
+            bottom: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 10, 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${now.month}月${now.day}日 星期${"一二三四五六日"[now.weekday - 1]}',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            taoToneGreetingForHour(now.hour).$1,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w900,
+                              fontSize: 29,
+                              height: 1.15,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  ...actions,
+                ],
+              ),
+            ),
+          )
+        : StudioMasthead(
       '发现',
       actions: actions,
       subtitle: taoToneGreetingForHour(DateTime.now().hour).$1,
@@ -538,7 +590,9 @@ class _DiscoverPageState extends State<DiscoverPage>
         actions: actions,
       ),
       body: studioPageBody(
-        studio, _buildDiscoverContent(context, colorScheme, studio, masthead),
+        studio,
+        _buildDiscoverContent(context, colorScheme, studio, masthead),
+        fade: expressive,
       ),
     );
   }
@@ -547,7 +601,17 @@ class _DiscoverPageState extends State<DiscoverPage>
     final topMode = context.select<ThemeProvider?, DiscoverTopCardMode>(
       (theme) => theme?.discoverTopCardMode ?? DiscoverTopCardMode.studioOnly,
     );
-    final topConfig = _sectionConfig.forTopCardMode(topMode);
+    final expressive = studioExpressiveSurfaceEnabled(context);
+    final topConfig = expressive
+        ? DiscoverSectionConfig(
+            order: _sectionConfig.order,
+            hidden: {
+              ..._sectionConfig.hidden,
+              DiscoverSection.personalFm,
+              if (topMode.includesStudio) DiscoverSection.daily,
+            },
+          )
+        : _sectionConfig.forTopCardMode(topMode);
     final showStudio = studio && topMode.includesStudio;
     return ContentWidth(
       child: Md3PullToRefresh(
@@ -565,7 +629,61 @@ class _DiscoverPageState extends State<DiscoverPage>
             SliverToBoxAdapter(
               child: SizedBox(height: glassTopContentInset(context)),
             ),
-            if (showStudio)
+            if (expressive) ...[
+              if (showStudio)
+                SliverToBoxAdapter(
+                  child: Consumer<KugouProvider>(
+                    builder: (context, k, _) {
+                      final songs = k.recommendSongs
+                          .map((s) => s.toSong())
+                          .toList();
+                      return Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                        child: StudioDailyFanHeroCard(
+                          songs: songs,
+                          onPlay: () => context
+                              .read<PlayerProvider>()
+                              .playOnlinePlaylist(songs, 0),
+                          onOpen: () => _openSectionDetail(
+                            context,
+                            _dailyMoreKey,
+                            (_) => const DailyRecommendDetailPage(),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              if (topMode != DiscoverTopCardMode.none)
+                _buildPersonalFmSection(),
+              SliverToBoxAdapter(
+                child: Consumer<KugouProvider>(
+                  builder: (context, k, _) {
+                    Iterable<Song> candidates() sync* {
+                      yield* k.recommendSongs.skip(3).map((s) => s.toSong());
+                      yield* k.newSongs.map((s) => s.toSong());
+                      yield* k.homeDiscoverSongsAsSongs;
+                    }
+                    final seen = <String>{};
+                    final pool = candidates().where((s) => seen.add(s.id)).take(8).toList();
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: StudioSpeedDialGrid(
+                        songs: pool,
+                        onPlay: (i) => context
+                            .read<PlayerProvider>()
+                            .playOnlinePlaylist(pool, i),
+                        onMore: () => _openSectionDetail(
+                          context,
+                          _homeDiscoverMoreKey,
+                          (_) => const HomeDiscoverDetailPage(),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ] else if (showStudio)
               const SliverToBoxAdapter(
                 child: Padding(
                   padding: EdgeInsets.fromLTRB(16, 12, 16, 4),

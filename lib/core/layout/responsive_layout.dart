@@ -521,6 +521,7 @@ class ResponsiveScaffold extends StatefulWidget {
   final List<NavigationRailDestination> railDestinations;
   final List<NavigationDrawerDestination> drawerDestinations;
   final int selectedIndex;
+  final VoidCallback? onSearchTap, onSearchLongPress;
   final ValueChanged<int> onDestinationSelected;
   final Widget body;
   final Widget? compactBody;
@@ -590,6 +591,8 @@ class ResponsiveScaffold extends StatefulWidget {
     required this.railDestinations,
     required this.drawerDestinations,
     required this.selectedIndex,
+    this.onSearchTap,
+    this.onSearchLongPress,
     required this.onDestinationSelected,
     required this.body,
     this.compactBody,
@@ -1151,6 +1154,9 @@ class _ResponsiveScaffoldState extends State<ResponsiveScaffold>
     final wallpaper = context.select<ThemeProvider?, bool>(
       (t) => t?.useBackgroundImage ?? false,
     );
+    final theater = context.select<ThemeProvider?, bool>(
+      (t) => t?.studioDesignStyle == StudioDesignStyle.recordTheater,
+    );
     final floating = studio && !kTvBuild && !wallpaper;
     return AnimatedBuilder(
       // 逐帧源是合并进度 [_collapse]（转场 ∨ 滚动跟手）；玻璃开关一并作为重建
@@ -1189,7 +1195,7 @@ class _ResponsiveScaffoldState extends State<ResponsiveScaffold>
               collapseAscending: widget.hideNavigation,
               child: rail
                   ? _buildRailLayout(getScreenType(breakpointWidth))
-                  : _buildCompactLayout(floating),
+                  : _buildCompactLayout(floating, theater),
             );
           },
         );
@@ -1197,7 +1203,7 @@ class _ResponsiveScaffoldState extends State<ResponsiveScaffold>
     );
   }
 
-  Widget _buildCompactLayout(bool floating) {
+  Widget _buildCompactLayout(bool floating, bool theater) {
     // labelBehavior 由主题设置控制（NavigationBarThemeData.labelBehavior，
     // 跟随设置页「底部导航栏文字」三档切换）。
     final labelBehavior = Theme.of(context).navigationBarTheme.labelBehavior;
@@ -1208,7 +1214,9 @@ class _ResponsiveScaffoldState extends State<ResponsiveScaffold>
     // 所以这里读到的就是它实际会补的那一段。
     final studioDock = floating && !kLiquidGlassEnabled.value;
     final double barHeight = studioDock
-        ? StudioFloatingDock.heightFor(labelBehavior)
+        ? theater
+            ? 68.0
+            : StudioFloatingDock.heightFor(labelBehavior)
         : labelBehavior == NavigationDestinationLabelBehavior.alwaysHide
             ? BottomChromeDimens.navBarIconOnlyHeight
             : BottomChromeDimens.navBarWithLabelHeight;
@@ -1440,6 +1448,8 @@ class _ResponsiveScaffoldState extends State<ResponsiveScaffold>
     }
     final Widget built = floating
         ? StudioFloatingDock(
+            onSearchTap: widget.onSearchTap,
+            onSearchLongPress: widget.onSearchLongPress,
             height: barHeight,
             selectedIndex: widget.selectedIndex,
             destinations: widget.destinations,

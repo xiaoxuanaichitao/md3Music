@@ -875,8 +875,11 @@ class _ArtistDetailPageState extends State<ArtistDetailPage> {
 
   /// ⓘ 按钮：半屏弹层展示歌手介绍（替代旧折叠介绍块）。
   void _showArtistInfoSheet() {
-    final description = _description;
-    if (description == null || description.isEmpty) return;
+    final description = _description ?? '';
+    if (description.isEmpty &&
+        !studioExpressiveEnabled(context.read<ThemeProvider>())) {
+      return;
+    }
     final colorScheme = Theme.of(context).colorScheme;
     showGlassModalSheet<void>(
       context: context,
@@ -936,11 +939,14 @@ class _ArtistDetailPageState extends State<ArtistDetailPage> {
     // 这里订阅而不是只读一次，切回来才是新的玻璃形态。
     return ListenableBuilder(
       listenable: Listenable.merge([kLiquidGlassEnabled, kGlassTier]),
-      builder: (context, _) => _buildPhotoActionRowBody(colorScheme),
+      builder: (context, _) => _buildPhotoActionRowBody(context, colorScheme),
     );
   }
 
-  Widget _buildPhotoActionRowBody(ColorScheme colorScheme) {
+  Widget _buildPhotoActionRowBody(
+    BuildContext context,
+    ColorScheme colorScheme,
+  ) {
     final bool glass = kLiquidGlassSupported && kLiquidGlassEnabled.value;
     // tv: onSelect 与 onPressed 取同一个动作（null 时两边同时置灰），
     // 避免焦点落在点不动的按钮上。
@@ -950,6 +956,65 @@ class _ArtistDetailPageState extends State<ArtistDetailPage> {
         _displaySongs.isNotEmpty ? _playAll : null;
     final VoidCallback? followAction = _isFollowLoading ? null : _toggleFollow;
 
+    if (studioExpressiveSurfaceEnabled(context)) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: Row(
+          children: [
+            Expanded(
+              flex: 4,
+              child: FilledButton.tonal(
+                onPressed: followAction,
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  minimumSize: const Size(0, 46),
+                ),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(_isFollowing ? '已收藏' : '♡ 收藏'),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            IconButton.filledTonal(
+              tooltip: '随机播放',
+              style: IconButton.styleFrom(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+              onPressed: playAction == null
+                  ? null
+                  : () {
+                      context.read<PlayerProvider>().playOnlinePlaylist(
+                        List<Song>.of(_displaySongs)..shuffle(),
+                        0,
+                      );
+                    },
+              icon: const Icon(Icons.shuffle_rounded),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              flex: 6,
+              child: FilledButton(
+                onPressed: playAction,
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(0, 56),
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                ),
+                child: const FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [Icon(Icons.play_arrow_rounded), Text('播放全部')],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
     final Widget infoButton = _tvFocusableButton(
       infoAction,
       debugLabel: _description != null ? 'artist_info' : 'artist_info_disabled',
@@ -1284,6 +1349,10 @@ class _ArtistDetailPageState extends State<ArtistDetailPage> {
     // 标题与顶栏遮罩共用同一淡入进度：banner 底缘进入顶栏前 60px 起，
     // 到 banner 完全滚入后渐显到 1。遮罩跟随标题一起淡入/淡出，不再常驻。
     final studio = studioSurfaceEnabled(context);
+    final expressive = studioExpressiveSurfaceEnabled(context);
+    final floor = expressive
+        ? StudioGlassPalette.of(context).canvasBase
+        : colorScheme.surface;
     final solid = studio &&
         themeProvider.studioCanvasStyle != StudioCanvasStyle.followTheme;
     final backgroundFade = ((_scrollOffset - (bannerH - kToolbarHeight - 60)) / 60.0)
@@ -1292,13 +1361,23 @@ class _ArtistDetailPageState extends State<ArtistDetailPage> {
         .clamp(0.0, 1.0);
 
     return Scaffold(
+      backgroundColor: expressive ? floor : null,
       // 写真铺到屏幕顶（y=0）。上轮教训：extendBodyBehindAppBar 只对
       // Scaffold.appBar 生效——顶栏留在 body 的 SliverAppBar 里仍占据
       // 布局高度，写真顶不到状态栏（真机反馈）。改为真正的 appBar 悬浮，
       // 顶部压暗层在 header 内保证图标对比度。
       extendBodyBehindAppBar: true,
       appBar: AppBar(
-        leading: glassBackLeading(context),
+        leading: expressive
+            ? Center(
+                child: BackButton(
+                  style: IconButton.styleFrom(
+                    backgroundColor: Colors.black45,
+                    foregroundColor: Colors.white,
+                  ),
+                ),
+              )
+            : glassBackLeading(context),
         centerTitle: false,
         elevation: 0,
         actions: [
@@ -1426,13 +1505,25 @@ class _ArtistDetailPageState extends State<ArtistDetailPage> {
               onPicked: (value) =>
                   _onMvTagChanged(_mvTags.indexOf(value)),
             ),
+          if (expressive)
+            IconButton(
+              tooltip: '更多',
+              style: IconButton.styleFrom(
+                backgroundColor: Colors.black45,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: _showArtistInfoSheet,
+              icon: const Icon(Icons.more_horiz),
+            ),
         ],
         // 顶栏在「banner 底缘即将进入顶栏」前 60px 起从透明渐变到
         // surface，banner 完全滑入顶栏下时已是不透穿底——渐变窗口若
         // 压在 banner 出屏之后，会让列表短暂透在顶栏下显杂乱（真机反馈）。
         // 玻璃：顶栏透明让写真/列表从栏下透出（玻璃按钮捕获身后内容）；
         // 其余走主页同款 surface alpha 渐变（不再 lerp 中点发灰）。
-        backgroundColor: kLiquidGlassSupported && kLiquidGlassEnabled.value
+        backgroundColor: expressive
+            ? floor.withValues(alpha: backgroundFade)
+            : kLiquidGlassSupported && kLiquidGlassEnabled.value
             ? Colors.transparent
             : solid
                 ? StudioGlassPalette.of(context).canvasBase.withValues(alpha: backgroundFade * .94)
@@ -1471,7 +1562,72 @@ class _ArtistDetailPageState extends State<ArtistDetailPage> {
                   controller: _scrollController,
                   slivers: [
                     SliverToBoxAdapter(
-                      child: ArtistPhotoHeader(
+                    child: expressive
+                        ? SizedBox(
+                            height: bannerH,
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                if (_photoHash != null)
+                                  ArtistPhotoBanner(
+                                    hash: _photoHash!,
+                                    artistId: widget.artistId,
+                                    artistName: widget.artistName,
+                                    active: false,
+                                    intervalSeconds:
+                                        themeProvider.artistPhotoInterval,
+                                    scrimOpacity: 0,
+                                    fallbackUrl: _toHttps(_resolvedAvatarUrl),
+                                  )
+                                else if (_toHttps(_resolvedAvatarUrl) != null)
+                                  Image.network(
+                                    _toHttps(_resolvedAvatarUrl)!,
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (_, _, _) =>
+                                        const SizedBox.shrink(),
+                                  ),
+                                IgnorePointer(
+                                  child: DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      gradient: LinearGradient(
+                                        begin: Alignment.topCenter,
+                                        end: Alignment.bottomCenter,
+                                        colors: [
+                                          Colors.black38,
+                                          floor.withValues(alpha: 0),
+                                          floor.withValues(alpha: .88),
+                                          floor,
+                                        ],
+                                        stops: const [0, .46, .77, 1],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                Positioned(
+                                  left: 20,
+                                  right: 20,
+                                  bottom: 84,
+                                  child: Text(
+                                    widget.artistName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 34,
+                                      fontWeight: FontWeight.w900,
+                                      color: colorScheme.onSurface,
+                                    ),
+                                  ),
+                                ),
+                                Positioned(
+                                  left: 0,
+                                  right: 0,
+                                  bottom: 12,
+                                  child: _buildPhotoActionRow(colorScheme),
+                                ),
+                              ],
+                            ),
+                          )
+                        : ArtistPhotoHeader(
                         transparentBase: solid,
                         photoHash: _photoHash,
                         artistName: widget.artistName,
@@ -1532,6 +1688,7 @@ class _ArtistDetailPageState extends State<ArtistDetailPage> {
                                 ),
                               ],
                               const Spacer(),
+                            if (!expressive)
                               IconButton(
                                 onPressed: _displaySongs.isNotEmpty
                                     ? () {

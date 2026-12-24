@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import 'studio_click_spark.dart';
@@ -12,6 +14,8 @@ class StudioFloatingDock extends StatelessWidget {
     this.height,
     this.labelBehavior,
     this.iconBuilder,
+    this.onSearchTap,
+    this.onSearchLongPress,
   });
 
   static double heightFor(NavigationDestinationLabelBehavior? labels) =>
@@ -23,10 +27,13 @@ class StudioFloatingDock extends StatelessWidget {
   final double? height;
   final NavigationDestinationLabelBehavior? labelBehavior;
   final Widget Function(int index, Widget icon)? iconBuilder;
+  final VoidCallback? onSearchTap, onSearchLongPress;
 
   @override
   Widget build(BuildContext context) {
     if (destinations.isEmpty) return const SizedBox.shrink();
+    final expressive = studioExpressiveSurfaceEnabled(context);
+    if (expressive) return _buildExpressive(context);
     final theme = Theme.of(context);
     final palette = StudioGlassPalette.of(context);
     final labels = labelBehavior ?? theme.navigationBarTheme.labelBehavior ??
@@ -94,6 +101,170 @@ class StudioFloatingDock extends StatelessWidget {
               ],
             );
           },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildExpressive(BuildContext context) {
+    final palette = StudioGlassPalette.of(context);
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 260);
+    Widget island(ShapeBorder shape, Widget child) => DecoratedBox(
+      decoration: ShapeDecoration(
+        shape: shape,
+        color: palette.dark ? const Color(0xF018181B) : const Color(0xFFF4F7F6),
+        shadows: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: palette.dark ? .36 : .12),
+            blurRadius: 14,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Material(type: MaterialType.transparency, child: child),
+    );
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Flexible(
+              child: LayoutBuilder(
+                builder: (context, box) {
+                  final count = destinations.length;
+                  final width = math.min(box.maxWidth, 12.0 + count * 52 + 56);
+                  final extra = math.min(56.0, (width - 12) * .21);
+                  final base = (width - 12 - extra) / count;
+                  return island(
+                    const StadiumBorder(),
+                    SizedBox(
+                      width: width,
+                      height: 60,
+                      child: Center(
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            for (var i = 0; i < count; i++)
+                              _expressiveItem(
+                                i,
+                                base,
+                                extra,
+                                duration,
+                                palette,
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+            if (onSearchTap != null) ...[
+              const SizedBox(width: 10),
+              island(
+                const CircleBorder(),
+                SizedBox.square(
+                  dimension: 60,
+                  child: Tooltip(
+                    message: '搜索',
+                    triggerMode: TooltipTriggerMode.manual,
+                    child: StudioClickSpark(
+                      child: InkWell(
+                        customBorder: const CircleBorder(),
+                        onTap: onSearchTap,
+                        onLongPress: onSearchLongPress,
+                        child: Icon(
+                          Icons.search_rounded,
+                          color: palette.ink,
+                          semanticLabel: '搜索',
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _expressiveItem(
+    int index,
+    double base,
+    double extra,
+    Duration duration,
+    StudioGlassPalette palette,
+  ) {
+    final item = destinations[index];
+    final selected = index == selectedIndex;
+    final icon = selected ? item.selectedIcon ?? item.icon : item.icon;
+    final color = selected
+        ? palette.accent
+        : palette.ink.withValues(alpha: item.enabled ? .76 : .38);
+    final tap = item.enabled ? () => onDestinationSelected(index) : null;
+    final target = selected ? 1.0 : 0.0;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: target, end: target),
+      duration: duration,
+      curve: Curves.easeOutCubic,
+      builder: (context, t, child) =>
+          SizedBox(width: base + extra * t, height: 48, child: child),
+      child: Semantics(
+        button: true,
+        selected: selected,
+        label: item.label,
+        enabled: item.enabled,
+        excludeSemantics: true,
+        onTap: tap,
+        child: Tooltip(
+          message: item.tooltip ?? item.label,
+          excludeFromSemantics: true,
+          child: StudioClickSpark(
+            enabled: item.enabled,
+            child: InkWell(
+              customBorder: const StadiumBorder(),
+              onTap: tap,
+              child: Container(
+                key: selected ? const ValueKey('studio-dock-indicator') : null,
+                decoration: selected
+                    ? ShapeDecoration(
+                        shape: const StadiumBorder(),
+                        color: palette.accent.withValues(alpha: .14),
+                      )
+                    : null,
+                alignment: Alignment.center,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconTheme(
+                        data: IconThemeData(color: color, size: 24),
+                        child: iconBuilder?.call(index, icon) ?? icon,
+                      ),
+                      if (selected) ...[
+                        const SizedBox(width: 5),
+                        Text(
+                          item.label,
+                          style: TextStyle(
+                            color: color,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
         ),
       ),
     );

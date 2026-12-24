@@ -202,7 +202,9 @@ class _LaunchPadPageState extends State<LaunchPadPage> {
             ),
           ],
         ),
-      )),
+        ),
+        fade: studioExpressiveSurfaceEnabled(context),
+      ),
     );
   }
 

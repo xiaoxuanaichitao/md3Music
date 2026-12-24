@@ -11,6 +11,13 @@ bool studioGlassEnabled(ThemeProvider? theme) =>
     theme != null && theme.taoToneStudioEnabled && !theme.useBackgroundImage &&
     !kTvBuild && !kLiquidGlassEnabled.value;
 
+bool studioExpressiveEnabled(ThemeProvider? theme) =>
+    studioGlassEnabled(theme) &&
+    theme!.studioDesignStyle == StudioDesignStyle.recordTheater;
+
+bool studioExpressiveSurfaceEnabled(BuildContext context) =>
+    context.select<ThemeProvider?, bool>(studioExpressiveEnabled);
+
 bool studioSurfaceEnabled(BuildContext context) =>
     context.select<ThemeProvider?, bool>(studioGlassEnabled);
 
@@ -358,7 +365,9 @@ Widget _feather(BuildContext context, double height, List<double> opacity) {
   );
 }
 
-Widget studioPageBody(bool studio, Widget content) => studio
+Widget studioPageBody(bool studio, Widget content, {bool fade = false}) => fade
+    ? StudioScrollEdgeFade(child: content)
+    : studio
     ? Stack(
         children: [
           Positioned.fill(child: content),
@@ -443,4 +452,63 @@ BoxDecoration studioCoverBorder(ColorScheme cs, double radius) {
       color: dark ? Colors.white.withValues(alpha: .12) : Colors.black.withValues(alpha: .06),
     ),
   );
+}
+
+/// Fade only the edges with content beyond the viewport, including on first layout.
+class StudioScrollEdgeFade extends StatefulWidget {
+  const StudioScrollEdgeFade({super.key, required this.child, this.fadeHeight = 28})
+      : assert(fadeHeight > 0);
+
+  final Widget child;
+  final double fadeHeight;
+
+  @override
+  State<StudioScrollEdgeFade> createState() => _StudioScrollEdgeFadeState();
+}
+
+class _StudioScrollEdgeFadeState extends State<StudioScrollEdgeFade> {
+  double _top = 0, _bottom = 0;
+
+  bool _update(ScrollMetrics metrics, int depth) {
+    if (depth != 0 || metrics.axis != Axis.vertical) return false;
+    double fade(double extent) =>
+        Curves.easeInOut.transform((extent / widget.fadeHeight).clamp(0.0, 1.0));
+    final reversed = metrics.axisDirection == AxisDirection.up;
+    final top = fade(reversed ? metrics.extentAfter : metrics.extentBefore);
+    final bottom = fade(reversed ? metrics.extentBefore : metrics.extentAfter);
+    if (top != _top || bottom != _bottom) {
+      setState(() {
+        _top = top;
+        _bottom = bottom;
+      });
+    }
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      NotificationListener<ScrollMetricsNotification>(
+        onNotification: (n) => _update(n.metrics, n.depth),
+        child: NotificationListener<ScrollNotification>(
+          onNotification: (n) => _update(n.metrics, n.depth),
+          child: ShaderMask(
+            blendMode: BlendMode.dstIn,
+            shaderCallback: (bounds) {
+              final stop = (widget.fadeHeight / bounds.height).clamp(0.0, .5);
+              return LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                stops: [0, stop, 1 - stop, 1],
+                colors: [
+                  Colors.black.withValues(alpha: 1 - _top),
+                  Colors.black,
+                  Colors.black,
+                  Colors.black.withValues(alpha: 1 - _bottom),
+                ],
+              ).createShader(bounds);
+            },
+            child: widget.child,
+          ),
+        ),
+      );
 }

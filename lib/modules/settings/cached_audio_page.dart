@@ -107,7 +107,11 @@ class _CachedAudioPageState extends State<CachedAudioPage> {
                 ? const SizedBox(height: 8)
                 : const Divider(height: 1, indent: 60),
             itemBuilder: (context, index) {
-              if (index == 0) return _summary(context, entries);
+              if (index == 0) {
+                return Builder(
+                  builder: (context) => _summary(context, entries),
+                );
+              }
               if (entries.isEmpty) {
                 return Padding(
                   padding: const EdgeInsets.symmetric(vertical: 48),
@@ -153,14 +157,18 @@ class _CachedAudioPageState extends State<CachedAudioPage> {
 
   Widget _summary(BuildContext context, List<CachedAudioEntry> entries) {
     final theme = Theme.of(context);
+    final expressive = studioExpressiveSurfaceEnabled(context);
     final used = formatAudioCacheBytes(_service.cachedBytes);
     final limit = formatAudioCacheBytes(_service.maxCacheBytes);
     final ratio = _service.cachedBytes / _service.maxCacheBytes;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (expressive) StudioLiveCacheStorage(service: _service),
         StudioSpotlightCard(
-          color: theme.colorScheme.secondaryContainer,
+          color: expressive
+              ? Colors.transparent
+              : theme.colorScheme.secondaryContainer,
           child: Padding(
             padding: const EdgeInsets.all(16),
             child: Column(
@@ -170,10 +178,15 @@ class _CachedAudioPageState extends State<CachedAudioPage> {
                   alignment: WrapAlignment.spaceBetween,
                   spacing: 8,
                   children: [
-                    Text('已用 $used / $limit', style: theme.textTheme.titleSmall),
+                    if (!expressive)
+                      Text(
+                        '已用 $used / $limit',
+                        style: theme.textTheme.titleSmall,
+                      ),
                     Text('共 ${entries.length} 首'),
                   ],
                 ),
+                if (!expressive) ...[
                 const SizedBox(height: 12),
                 if (MediaQuery.disableAnimationsOf(context))
                   LinearProgressIndicator(value: ratio.clamp(0.0, 1.0).toDouble())
@@ -183,6 +196,7 @@ class _CachedAudioPageState extends State<CachedAudioPage> {
                     duration: const Duration(milliseconds: 240),
                     builder: (_, value, _) => LinearProgressIndicator(value: value),
                   ),
+                ],
                 const SizedBox(height: 12),
                 const Text('已缓存音频直接保存在本机，点击可 0 流量离线秒播'),
                 const SizedBox(height: 16),

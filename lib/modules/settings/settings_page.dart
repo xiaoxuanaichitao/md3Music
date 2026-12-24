@@ -3744,11 +3744,32 @@ class _SettingsPageState extends State<SettingsPage>
             ),
           ),
         ),
-        AppSwitchTile(
-          title: const Text('桃音柔光黑胶视觉'),
-          subtitle: const Text('启用独立背景和玻璃卡片，允许显示黑胶主卡'),
-          value: themeProvider.taoToneStudioEnabled,
-          onChanged: themeProvider.setTaoToneStudioEnabled,
+        // search: 界面视觉风格 唱片剧场 v8 流光玻璃 v7 原生 MD3 桃音柔光黑胶视觉
+        const ListTile(title: Text('界面视觉风格')),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              for (final style in StudioDesignStyle.values.reversed)
+                ChoiceChip(
+                  label: Text('${style.label} ${style == StudioDesignStyle.recordTheater ? 'v8' : 'v7'}'),
+                  tooltip: style.subtitle,
+                  selected: themeProvider.taoToneStudioEnabled &&
+                      themeProvider.studioDesignStyle == style,
+                  onSelected: (_) => Future.wait([
+                    themeProvider.setStudioDesignStyle(style),
+                    themeProvider.setTaoToneStudioEnabled(true),
+                  ]),
+                ),
+              ChoiceChip(
+                label: const Text('原生 MD3'),
+                selected: !themeProvider.taoToneStudioEnabled,
+                onSelected: (_) => themeProvider.setTaoToneStudioEnabled(false),
+              ),
+            ],
+          ),
         ),
         if (themeProvider.taoToneStudioEnabled) ...[
           // search: 背景地板颜色 底色 背景色 纯净白 暖纸白 冰雾蓝 樱雾粉 薄荷霜 随主题极光

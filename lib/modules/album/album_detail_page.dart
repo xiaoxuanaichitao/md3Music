@@ -18,7 +18,7 @@ import '../../data/repositories/collected_playlist_store.dart';
 import '../../providers/player_provider.dart';
 import '../../providers/playlist_collection_notifier.dart';
 import '../../providers/theme_provider.dart';
-import '../../widgets/studio_motion/studio_glass.dart';
+import '../../widgets/studio_motion/studio_motion.dart';
 import '../../services/kugou_api/kugou_api_client.dart';
 import '../../services/kugou_api/kugou_models.dart';
 import '../../widgets/glass/glass_controls.dart';
@@ -487,9 +487,15 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
     final theme = context.watch<ThemeProvider>();
     final useBackgroundImage = theme.useBackgroundImage;
     final studio = studioSurfaceEnabled(context);
+    final expressive = studioExpressiveSurfaceEnabled(context);
+    final floor = expressive ? StudioGlassPalette.of(context).canvasBase : null;
     final solid = studio && theme.studioCanvasStyle != StudioCanvasStyle.followTheme;
     final fade = ((_scrollOffset -
-            (DetailPaneContent.headerHeight(context, 280) - kToolbarHeight)) / 60.0)
+                    (expressive
+                        ? 210
+                        : DetailPaneContent.headerHeight(context, 280) -
+                              kToolbarHeight)) /
+                60.0)
         .clamp(0.0, 1.0);
     // 详情没有封面时保留入口传来的专辑图。
     final apiAlbum = _albumDetail?.toAlbum();
@@ -500,7 +506,18 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
         : widget.album;
     final description = _albumDetail?.description;
 
+    void play(bool shuffle) {
+      final songs = _displaySongs;
+      if (songs.isNotEmpty) {
+        context.read<PlayerProvider>().playOnlinePlaylist(
+          shuffle ? (List<Song>.of(songs)..shuffle()) : songs,
+          0,
+        );
+      }
+    }
+
     return Scaffold(
+      backgroundColor: floor,
       body: SecondaryMiniPlayerHost(
         // 页头恒渲染：封面连贯过渡的**终点**必须在转场期间就存在，否则飞行只能
         // 等页面滑完后单独补飞（与 playlist_page 同一教训）。加载态降级成列表区的
@@ -515,10 +532,9 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                         controller: _scrollController,
                         slivers: [
                           SliverAppBar(
-                            expandedHeight: DetailPaneContent.headerHeight(
-                            context,
-                            280,
-                          ),
+                          expandedHeight: expressive
+                              ? kToolbarHeight
+                              : DetailPaneContent.headerHeight(context, 280),
                             pinned: true,
                             // 玻璃模式换成正圆玻璃返回键；关闭时回落 Material 自动 leading。
                             leading: glassBackLeading(context),
@@ -528,7 +544,9 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                             // 非背景图：上划渐变到 surface（遮住列表不穿透）
                             // 玻璃：顶栏透明让内容从栏下透出；壁纸：恒透明；
                             // 其余走主页同款 surface alpha 渐变（不再 lerp 发灰）。
-                            backgroundColor: (kLiquidGlassSupported &&
+                          backgroundColor: expressive
+                              ? floor
+                              : (kLiquidGlassSupported &&
                                         kLiquidGlassEnabled.value) ||
                                     useBackgroundImage
                                 ? Colors.transparent
@@ -597,7 +615,9 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                               ),
                               ),
                             ),
-                            flexibleSpace: ClipRect(
+                          flexibleSpace: expressive
+                              ? null
+                              : ClipRect(
                               child: LayoutBuilder(
                                 builder: (context, constraints) {
                                   // 折叠时 flexibleSpace 高度从 224px 缩到 0：
@@ -875,6 +895,28 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                               ),
                             ),
                         ),
+                        if (expressive)
+                          SliverToBoxAdapter(
+                            child: StudioCoverPoster(
+                              artwork: displayAlbum.artworkUri,
+                              tag: albumCoverHeroTag(widget.album.id),
+                              title: displayAlbum.name,
+                              subtitle:
+                                  '${_songs.isEmpty ? displayAlbum.songCount : _songs.length} 首 · ${displayAlbum.artist}',
+                              onPlay: () => play(false),
+                              onShuffle: () => play(true),
+                              onDownload: () =>
+                                  SongDownloadService.showBatchDownloadDialog(
+                                    context,
+                                    _displaySongs,
+                                    playlistTitle: widget.album.name,
+                                  ),
+                              collected: _isCollected,
+                              onFavorite: _isCollected
+                                  ? _uncollectAlbum
+                                  : _collectAlbum,
+                            ),
+                          ),
                           // 专辑元数据（发行时间 / 语言）
                           // 上游 /kmr/v2/albums 一直在返回 publish_date 与 language，
                           // 此前模型未接 language、页面也没展示任何一项（discussion #252：
@@ -1043,7 +1085,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                               ),
                             ),
                           // 播放按钮 + 收藏红心
-                          if (!_isLoading)
+                        if (!_isLoading && !expressive)
                           SliverToBoxAdapter(
                             child: Padding(
                               padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg, vertical: AppSpacing.sm,

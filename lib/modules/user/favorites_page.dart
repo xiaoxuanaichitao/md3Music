@@ -1,4 +1,9 @@
 import 'dart:async';
+import '../settings/cached_audio_page.dart';
+import '../library/library_page.dart';
+import 'cloud_music_page.dart';
+import 'listen_stats_page.dart';
+import 'play_history_page.dart';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:dpad/dpad.dart';
@@ -125,9 +130,14 @@ class _FavoritesPageState extends State<FavoritesPage>
   // 双列显示开关（持久化，支持在单列与双列之间一键切换）
   bool? _columnPreference;
   bool _studio = false;
+  bool _expressive = false;
   bool get _browsing => !_isManaging && _reorderingGroup == 0;
   bool get _gallery => _studio && _browsing;
-  bool get _twoColumn => _browsing && (_columnPreference ?? _studio);
+  bool _expressiveGrid = true;
+  bool get _theaterPlaylists => _expressive && _tabController.index == 0;
+  bool get _twoColumn =>
+      _browsing &&
+      (_theaterPlaylists ? _expressiveGrid : (_columnPreference ?? _studio));
 
   // 管理模式（批量选择）
   bool _isManaging = false;
@@ -1089,6 +1099,10 @@ class _FavoritesPageState extends State<FavoritesPage>
 
   void _toggleTwoColumn() {
     final next = !_twoColumn;
+    if (_theaterPlaylists) {
+      setState(() => _expressiveGrid = next);
+      return;
+    }
     setState(() => _columnPreference = next);
     unawaited(_settingsRepository.setFavoritesTwoColumn(next));
   }
@@ -1216,6 +1230,7 @@ class _FavoritesPageState extends State<FavoritesPage>
     listenable: kLiquidGlassEnabled,
     builder: (context, _) {
       _studio = studioSurfaceEnabled(context);
+      _expressive = studioExpressiveSurfaceEnabled(context);
       return _buildPage(context);
     },
   );
@@ -1235,7 +1250,11 @@ class _FavoritesPageState extends State<FavoritesPage>
           padding: const EdgeInsets.only(right: 10),
           child: StudioGlassCircleButton(
             icon: _twoColumn ? Icons.view_list_outlined : Icons.grid_view,
-            tooltip: _twoColumn ? '切换为单列显示' : '切换为双列显示',
+            tooltip: _twoColumn
+                ? '切换为单列显示'
+                : _theaterPlaylists
+                ? '切换为三列显示'
+                : '切换为双列显示',
             onPressed: _toggleTwoColumn,
           ),
         )
@@ -1449,12 +1468,117 @@ class _FavoritesPageState extends State<FavoritesPage>
 
   /// [topInset]：列表顶部让位。玻璃态由 [GlassFloatingHeader] 注入的
   /// 「内衬 + 实测头部高」，非玻璃态为 0（页签在列表上方占位）。
+  Widget _libraryGrid(KugouPlaylistBrief? liked) {
+    final entries = <(String, WidgetBuilder)>[
+      (
+        '我喜欢',
+        (_) => PlaylistPage(
+          playlist: liked!.toPlaylist(),
+          isInMyFavorites: true,
+          isUserCreated: _isCreated(liked),
+          isDefaultFavorite: true,
+        ),
+      ),
+      ('离线微缓存', (_) => const CachedAudioPage()),
+      (
+        '听歌档案',
+        (_) => const ListenStatsPage(initialSource: ListenStatsSource.local),
+      ),
+      ('云盘音乐', (_) => const CloudMusicPage()),
+      ('本地音乐', (_) => const LibraryPage()),
+      ('最近播放', (_) => const PlayHistoryPage()),
+    ];
+    return GridView.count(
+      primary: false,
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+      crossAxisCount: 3,
+      childAspectRatio: .78,
+      crossAxisSpacing: 10,
+      mainAxisSpacing: 10,
+      children: [
+        for (final (i, entry) in entries.indexed)
+          InkWell(
+            borderRadius: BorderRadius.circular(18),
+            onTap: () async {
+              if (i == 0) {
+                if (liked == null) {
+                  showToast('暂未获取到我喜欢歌单');
+                  return;
+                }
+                await _recordPlaylistAccess(liked);
+                if (!mounted) return;
+              }
+              AdaptiveNav.openDetail(context, entry.$2);
+            },
+            onLongPress: i == 0 && liked != null
+                ? () => _playlistMenu(liked, () {
+                    final index = _playlists.indexOf(liked);
+                    if (index >= 0) {
+                      _enterManageMode(0);
+                      setState(() => _selectedIndices.add(index));
+                    }
+                  })
+                : null,
+            child: Column(
+              children: [
+                Stack(
+                  children: [
+                    StudioOrganicCover(kind: StudioOrganicCoverKind.values[i]),
+                    if (i == 0 && liked != null)
+                      Positioned(
+                        bottom: 0,
+                        right: 0,
+                        child: IconButton.filled(
+                          tooltip: '播放我喜欢',
+                          onPressed: () => _playPlaylistFromCover(
+                            liked,
+                            _playlists.indexOf(liked),
+                          ),
+                          icon: const Icon(Icons.play_arrow_rounded),
+                        ),
+                      ),
+                  ],
+                ),
+                Expanded(
+                  child: Center(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            entry.$1,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13,
+                            ),
+                          ),
+                          if (i == 0)
+                            Text(
+                              ' · ${liked?.songCount ?? 0} 首',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
   Widget _buildPlaylistsTab(double topInset) {
+    final library = _expressive && _gallery;
     if (_isLoadingPlaylists) {
       return const Center(child: M3ELoadingIndicator());
     }
 
-    if (_playlists.isEmpty) {
+    if (_playlists.isEmpty && !library) {
       // 空态统一走 AppEmptyState（图标 48 + titleMedium + bodySmall，全站同一契约）；
       // 空列表时分组标题不渲染，这里保留新建歌单入口作引导
       return AppEmptyState(
@@ -1479,12 +1603,22 @@ class _FavoritesPageState extends State<FavoritesPage>
 
     // 大封面逐行进入 ListView 的缓存区后再创建图片和播放器订阅。
     final doubleColumn = _twoColumn;
-    Widget tile(KugouPlaylistBrief item) => _buildPlaylistTile(
-      item, indices[item]!, compact: doubleColumn,
+    final triple = library && doubleColumn;
+    Widget tile(KugouPlaylistBrief item) => Builder(
+      builder: (ctx) => _buildPlaylistTile(
+        item,
+        indices[item]!,
+        compact: doubleColumn,
+        tileContext: ctx,
+      ),
     );
     List<Widget> group(int id, List<KugouPlaylistBrief> items, bool expanded) {
       final own = id == 1;
-      final step = doubleColumn ? 2 : 1;
+      final step = triple
+          ? 3
+          : doubleColumn
+          ? 2
+          : 1;
       return [
         _GroupSection(
           key: ValueKey(id),
@@ -1515,12 +1649,19 @@ class _FavoritesPageState extends State<FavoritesPage>
                 if (!doubleColumn) return tile(items[i]);
                 return Padding(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-                  child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Expanded(child: tile(items[i])),
-                    const SizedBox(width: 12),
-                    Expanded(child: i + 1 < items.length
-                        ? tile(items[i + 1]) : const SizedBox.shrink()),
-                  ]),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      for (int j = 0; j < step; j++) ...[
+                        if (j > 0) SizedBox(width: triple ? 10 : 12),
+                        Expanded(
+                          child: i + j < items.length
+                              ? tile(items[i + j])
+                              : const SizedBox.shrink(),
+                        ),
+                      ],
+                    ],
+                  ),
                 );
               },
             ),
@@ -1554,8 +1695,17 @@ class _FavoritesPageState extends State<FavoritesPage>
           ),
           children: [
             // 分组标题常驻（即使暂无自建歌单），保证分组操作入口始终可达
-            if (favorite != null)
-              _buildPlaylistTile(favorite, indices[favorite]!, featured: true),
+            if (library)
+              _libraryGrid(favorite)
+            else if (favorite != null)
+              Builder(
+                builder: (ctx) => _buildPlaylistTile(
+                  favorite,
+                  indices[favorite]!,
+                  featured: true,
+                  tileContext: ctx,
+                ),
+              ),
             ...group(1, created, _createdExpanded),
             if (collected.isNotEmpty) ...group(2, collected, _collectedExpanded),
             // 底部加载更多指示器
@@ -1682,7 +1832,11 @@ class _FavoritesPageState extends State<FavoritesPage>
                           _twoColumn
                               ? Icons.view_stream_outlined
                               : Icons.grid_view_outlined,
-                          _twoColumn ? '切换为单列显示' : '切换为双列显示',
+                          _twoColumn
+                              ? '切换为单列显示'
+                              : _theaterPlaylists
+                              ? '切换为三列显示'
+                              : '切换为双列显示',
                           _toggleTwoColumn,
                         ),
                         _groupActionRow(
@@ -1884,6 +2038,7 @@ class _FavoritesPageState extends State<FavoritesPage>
     int index, {
     bool compact = false,
     bool featured = false,
+    BuildContext? tileContext,
   }) {
     final colorScheme = Theme.of(context).colorScheme;
     final bool crystal = isCrystalUi(context);
@@ -1926,7 +2081,7 @@ class _FavoritesPageState extends State<FavoritesPage>
           };
 
     if (_gallery) {
-      final palette = StudioGlassPalette.of(context);
+      final palette = StudioGlassPalette.of(tileContext ?? context);
       final title = Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1940,6 +2095,25 @@ class _FavoritesPageState extends State<FavoritesPage>
         ],
       );
       final cover = _buildPlaylistCover(playlist, index, colorScheme, compact: compact);
+      if (_expressive && compact) {
+        return Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            onTap: tapAction,
+            onLongPress: _isCreated(playlist)
+                ? () => _playlistMenu(playlist, longPressAction!)
+                : longPressAction,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                AspectRatio(aspectRatio: 1, child: cover),
+                const SizedBox(height: 8),
+                title,
+              ],
+            ),
+          ),
+        );
+      }
       return StudioGlassCard(
         emphasized: featured,
         blur: featured,

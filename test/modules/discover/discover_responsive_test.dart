@@ -26,7 +26,11 @@ void main() {
       final albums = tester.getRect(find.byKey(const ValueKey('newAlbums')));
       final paired = width >= 720;
       expect(songs.width, paired ? width / 2 : width);
-      expect(albums.top, paired ? songs.top : songs.bottom);
+      final daily = tester.getRect(find.byKey(const ValueKey('daily')));
+      final home = tester.getRect(find.byKey(const ValueKey('homeDiscover')));
+      expect(songs.top, paired ? daily.top : daily.bottom);
+      expect(albums.top, songs.bottom);
+      expect(home.top, paired ? albums.top : albums.bottom);
       if (paired) expect(albums.width, greaterThanOrEqualTo(360));
       expect(tester.takeException(), isNull);
     });

@@ -18,6 +18,7 @@ import '../../core/theme/app_dimens.dart';
 import '../../core/theme/crystal_ui_theme.dart';
 import '../../core/theme/motion_constants.dart';
 import '../../core/utils/app_haptics.dart';
+import '../../data/models/song.dart';
 import '../../data/repositories/settings_repository.dart';
 import '../../providers/player_provider.dart';
 import '../../providers/theme_provider.dart';
@@ -27,6 +28,7 @@ import '../../widgets/player_artwork_image.dart';
 import '../../widgets/playback_status_feedback.dart';
 import 'full_player_route.dart';
 import '../../widgets/studio_motion/studio_glass.dart';
+import '../../widgets/studio_motion/studio_expressive_chrome.dart';
 import 'bottom_bar_morph_overlay.dart';
 import 'player_bar_progress_painter.dart';
 import 'player_cover_morph.dart';
@@ -210,6 +212,7 @@ class _MiniPlayerState extends State<MiniPlayer>
   // `MediaQuery.disableAnimationsOf`（该值经 dependencies 传播），驱动动画前判一次。
   // 命中时切歌 AnimatedSwitcher 走 0ms 瞬时切换（计划 §1.3 矩阵）。
   bool _reduceMotion = false;
+  bool _stillExpressive = false;
   // 当前构建中封面对应的歌曲 id：用于封面探针的回调里识别「正在滑出的旧封面」。
   //
   // 切歌过渡期 AnimatedSwitcher 里新旧两份封面同时存在、各带一个探针，而
@@ -472,9 +475,15 @@ class _MiniPlayerState extends State<MiniPlayer>
 
   /// 把 [_dragOffset] 从当前值动画回 0，实现松手回弹。
   void _animateSnapBack() {
+    final expressive = studioExpressiveEnabled(context.read<ThemeProvider?>()) &&
+        !usesNavigationRail(MediaQuery.sizeOf(context).width);
+    if (expressive && (_reduceMotion || !context.read<PlayerProvider>().isPlaying)) {
+      setState(() => _dragOffset = 0);
+      return;
+    }
     final start = _dragOffset;
     _snapAnim = Tween<double>(begin: start, end: 0.0).animate(
-      CurvedAnimation(parent: _snapController, curve: Curves.easeOut),
+      CurvedAnimation(parent: _snapController, curve: expressive ? Curves.easeOutBack : Curves.easeOut),
     )..addListener(() {
         if (mounted) {
           setState(() {
@@ -732,6 +741,19 @@ class _MiniPlayerState extends State<MiniPlayer>
     // 公开版偏好：启用自定义背景时，MiniPlayer 用半透明背景透出背景图
     final theme = context.watch<ThemeProvider?>();
     final useBackgroundImage = theme?.useBackgroundImage ?? false;
+    final expressive = studioExpressiveSurfaceEnabled(context) &&
+        !usesNavigationRail(MediaQuery.sizeOf(context).width);
+    final still = expressive &&
+        (!playerProvider.isPlaying || MediaQuery.disableAnimationsOf(context));
+
+    _stillExpressive = still;
+    if (still) {
+      if (_entranceController.isAnimating) _entranceController.value = 1;
+      if (_snapController.isAnimating) {
+        _snapController.stop();
+        _dragOffset = 0;
+      }
+    }
 
     // 仅在本实例观察到 null→有歌 的转变时播放入场动画；
     // 页面切换重建（_hadSong 初始 true）不触发
@@ -741,12 +763,17 @@ class _MiniPlayerState extends State<MiniPlayer>
         // 冷启动恢复播放：直接满显示、不弹，避免启动期遮罩偶发残留导致内容偏灰
         kMiniPlayerSkipNextEntrance = false;
         _entranceController.value = 1.0;
-      } else if (MediaQuery.disableAnimationsOf(context)) {
+      } else if (still || MediaQuery.disableAnimationsOf(context)) {
         // 系统「减弱动态效果」：不播 morph，直接满显示
         _entranceController.value = 1.0;
       } else {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _entranceController.forward(from: 0.0);
+          if (!mounted) return;
+          if (_stillExpressive) {
+            _entranceController.value = 1;
+          } else {
+            _entranceController.forward(from: 0.0);
+          }
         });
       }
     }
@@ -838,9 +865,9 @@ class _MiniPlayerState extends State<MiniPlayer>
             // 变化）。内容子树作为 child 跨帧复用。
             animation: collapse,
             child: _surface(
-              studio,
+              studio, expressive, colorScheme,
               _buildContent(context, playerProvider, currentSong, colorScheme,
-                  collapse, alone, studio),
+                  collapse, alone, studio, expressive, still),
             ),
             builder: (context, child) {
               final clearance = lerpMiniPlayerClearance(
@@ -849,7 +876,10 @@ class _MiniPlayerState extends State<MiniPlayer>
               );
               if (studio) {
                 return Padding(
-                  padding: EdgeInsets.only(top: 4, bottom: 8 + clearance.bottom),
+                  // 与 StudioResidentPlayerStack 的 74dp 预留高度一致。
+                  padding: EdgeInsets.only(
+                    top: expressive ? 2 : 4, bottom: 8 + clearance.bottom,
+                  ),
                   child: child,
                 );
               }
@@ -1001,7 +1031,26 @@ class _MiniPlayerState extends State<MiniPlayer>
     );
   }
 
-  Widget _surface(bool studio, Widget child) {
+  Widget _surface(bool studio, bool expressive, ColorScheme cs, Widget child) {
+    if (expressive) {
+      final dark = cs.brightness == Brightness.dark;
+      return Container(
+        key: _glassSurfaceKey,
+        constraints: const BoxConstraints(minHeight: 64),
+        decoration: ShapeDecoration(
+          color: Color.alphaBlend(cs.primary.withValues(alpha: dark ? .15 : .09),
+              dark ? const Color(0xFF18181B) : Colors.white),
+          shape: ExpressiveSquircleBorder(
+            side: BorderSide(color: cs.primary.withValues(alpha: .16)),
+          ),
+          shadows: [BoxShadow(
+            color: (dark ? Colors.black : cs.primary).withValues(alpha: dark ? .32 : .14),
+            blurRadius: 18, offset: const Offset(0, 5),
+          )],
+        ),
+        child: Center(heightFactor: 1, child: child),
+      );
+    }
     if (!studio) return child;
     return StudioGlassCard(
       key: _glassSurfaceKey,
@@ -1019,15 +1068,17 @@ class _MiniPlayerState extends State<MiniPlayer>
   Widget _buildContent(
     BuildContext context,
     PlayerProvider playerProvider,
-    dynamic currentSong,
+    Song currentSong,
     ColorScheme colorScheme,
     Animation<double> collapse,
     MiniPlayerCornerClearance alone,
     bool studio,
+    bool expressive,
+    bool still,
   ) {
     // 记录本次构建的封面归属：封面探针的 paint 回调据此丢弃「正在滑出的旧封面」
     // 上报的矩形。build 阶段写普通字段（非 setState），安全。
-    _coverSongId = currentSong.id as String;
+    _coverSongId = currentSong.id;
     // 文字样式在此算一次，真实文本与形变槽位共用同一份实例：
     // 两处若各算一次，`TextStyle` 的 `==` 仍成立，但共享实例更省事、也不会漂移。
     final textTheme = Theme.of(context).textTheme;
@@ -1038,6 +1089,25 @@ class _MiniPlayerState extends State<MiniPlayer>
     final miniSubtitleStyle = textTheme.bodySmall?.copyWith(
       color: colorScheme.onSurfaceVariant,
     );
+    Widget coverWithProgress(Widget cover) {
+      if (!expressive) return cover;
+      return SizedBox.square(
+        dimension: 46,
+        child: Stack(alignment: Alignment.center, children: [
+          ValueListenableBuilder<Duration>(
+            valueListenable: playerProvider.positionNotifier,
+            builder: (_, position, _) {
+              final total = (playerProvider.duration ?? currentSong.duration).inMilliseconds;
+              return WavyCircularProgressRing(
+                progress: total > 0 ? position.inMilliseconds / total : 0,
+              );
+            },
+          ),
+          cover,
+        ]),
+      );
+    }
+
     // tv: 进度条加粗 2→4dp 并移到内容行下方（非 TV 保持顶置 2dp 原样）。
     final double progressStroke =
         studio ? 2.0 : (kTvBuild ? 4.0 : kPlayerBarProgressLineStroke);
@@ -1110,7 +1180,8 @@ class _MiniPlayerState extends State<MiniPlayer>
                     child: AnimatedSwitcher(
                       // 系统「移除动画」：切歌换 0ms 瞬时切换（不播 300ms 进出场
                       // 补间；AnimatedSwitcher 仍有一次布局切换，可接受）。
-                      duration: _reduceMotion
+                      key: ValueKey(still),
+                      duration: still || _reduceMotion
                           ? Duration.zero
                           : const Duration(milliseconds: 300),
                       switchInCurve: M3ExpressiveMotion.expressiveEasing,
@@ -1160,7 +1231,7 @@ class _MiniPlayerState extends State<MiniPlayer>
                               // 偏到屏幕中央去，是 100% 复现的错。
                               // 里面会有「新旧两份并存」的问题（见下方回调），
                               // 那是可解的瞬时问题；外面是不可解的常态错误。
-                              CoverGeometryProbe(
+                              coverWithProgress(CoverGeometryProbe(
                                 // 迷你端探针：注册「不经 paint 重测」的入口（见
                                 // [CoverGeometryProbe.isMiniSource] 的成因说明）。
                                 isMiniSource: true,
@@ -1200,7 +1271,17 @@ class _MiniPlayerState extends State<MiniPlayer>
                                         : 1.0,
                                     child: cover,
                                   ),
-                                  child: ClipRRect(
+                                  child: expressive
+                                      ? _CookieArtwork(
+                                          playing: !still,
+                                          child: SmartArtworkImage(
+                                            artworkUri: currentSong.artworkUri,
+                                            fallbackFilePath: currentSong.localPath,
+                                            songId: currentSong.id,
+                                            size: 36, borderRadius: 0,
+                                          ),
+                                        )
+                                      : ClipRRect(
                                     borderRadius: studio
                                         ? BorderRadius.circular(12) : AppRadius.coverAll,
                                     child: Container(
@@ -1223,7 +1304,7 @@ class _MiniPlayerState extends State<MiniPlayer>
                                     ),
                                   ),
                                 ),
-                              ),
+                              )),
                               const SizedBox(width: 8),
                               Expanded(
                                 // 歌曲名 + 歌手也参与连贯形变：探针上报本块的
@@ -1250,13 +1331,23 @@ class _MiniPlayerState extends State<MiniPlayer>
                 // 常驻条侧两者都满显（opacity/widthFactor = 1），逐像素与改动前一致。
                 // tv: 顶栏迷你条只保留播放/暂停——下一首与桌面歌词按钮按需求移除
                 // （完整播放页 / 通知栏 / 遥控媒体键均有等价入口）。
-                if (!kTvBuild)
-                  const PlayerBarLyricButton(opacity: 1.0, widthFactor: 1.0),
-                PlayerBarTransport(
-                  player: playerProvider,
-                  showNext: !kTvBuild,
-                  studio: studio,
-                ),
+                if (expressive)
+                  SizedBox(
+                    width: math.min(120, MediaQuery.sizeOf(context).width * .4),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: _ExpressiveTransport(player: playerProvider),
+                    ),
+                  )
+                else ...[
+                  if (!kTvBuild)
+                    const PlayerBarLyricButton(opacity: 1.0, widthFactor: 1.0),
+                  PlayerBarTransport(
+                    player: playerProvider,
+                    showNext: !kTvBuild,
+                    studio: studio,
+                  ),
+                ],
               ],
             ),
             builder: (context, child) => Padding(
@@ -1274,7 +1365,7 @@ class _MiniPlayerState extends State<MiniPlayer>
             ),
           ),
         ),
-        if (studio)
+        if (studio && !expressive)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 18),
             child: buildProgressLine(),
@@ -1336,4 +1427,111 @@ bool shouldPrewarmCoverTexture({
   final settled = settledRect;
   if (settled == null || settled.width <= 0) return false;
   return true;
+}
+
+class _ExpressiveTransport extends StatelessWidget {
+  const _ExpressiveTransport({required this.player});
+  final PlayerProvider player;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    Widget button(String label, IconData icon, VoidCallback action, {bool primary = false}) =>
+        SizedBox.square(
+          dimension: 40,
+          child: IconButton(
+            tooltip: label,
+            style: IconButton.styleFrom(
+              padding: EdgeInsets.zero,
+              backgroundColor: primary ? cs.primary : null,
+              foregroundColor: primary ? cs.onPrimary : cs.onSurface,
+              shape: const CircleBorder(),
+            ),
+            icon: Icon(icon),
+            onPressed: () {
+              AppHaptics.click(HapticCategory.transport);
+              action();
+            },
+          ),
+        );
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      button('上一首', Icons.skip_previous_rounded, () => player.previous()),
+      button(player.isPlaying ? '暂停' : '播放',
+          player.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+          () => player.isPlaying ? player.pause() : player.resume(), primary: true),
+      button('下一首', Icons.skip_next_rounded, () => player.next()),
+    ]);
+  }
+}
+
+class _CookieArtwork extends StatefulWidget {
+  const _CookieArtwork({required this.playing, required this.child});
+  final bool playing;
+  final Widget child;
+
+  @override
+  State<_CookieArtwork> createState() => _CookieArtworkState();
+}
+
+class _CookieArtworkState extends State<_CookieArtwork>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  late final _turns = AnimationController(
+    vsync: this, duration: const Duration(seconds: 24),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    playerExpansion.addListener(_sync);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _visible = TickerMode.valuesOf(context).enabled;
+    _sync();
+  }
+
+  bool _visible = true;
+
+  @override
+  void didUpdateWidget(_CookieArtwork oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _sync();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) => _sync();
+
+  void _sync() {
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    final rotate = widget.playing && _visible && playerExpansion.value < 1 &&
+        (lifecycle == null || lifecycle == AppLifecycleState.resumed);
+    if (rotate == _turns.isAnimating) return;
+    if (rotate) {
+      _turns.repeat();
+    } else {
+      _turns.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    playerExpansion.removeListener(_sync);
+    WidgetsBinding.instance.removeObserver(this);
+    _turns.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => SizedBox.square(
+    dimension: 36,
+    child: RotationTransition(
+      turns: _turns,
+      child: RepaintBoundary(
+        child: ClipPath(clipper: const ExpressiveCookieClipper(), child: widget.child),
+      ),
+    ),
+  );
 }

@@ -64,7 +64,11 @@ void main() {
     final index = kSettingsSearchIndex.indexOf(item);
     expect(item.category, '外观');
     expect(item.subpage, '主题与配色');
-    expect(kSettingsSearchIndex[index - 1].label, '配色风格');
+    expect(kSettingsSearchIndex[index - 2].label, '配色风格');
+    final design = kSettingsSearchIndex[index - 1];
+    expect(design.label, '界面视觉风格');
+    expect(design.subpage, item.subpage);
+    expect(design.aliases.split(' '), containsAll(['唱片剧场', '流光玻璃', '原生', 'MD3']));
     expect(kSettingsSearchIndex[index + 1].label, '液态玻璃 UI（Beta）');
     for (final style in StudioCanvasStyle.values) {
       expect(item.aliases.split(' '), contains(style.label));
@@ -219,8 +223,7 @@ void main() {
   }
 
   testWidgets('玻璃圆钮保留提示、无障碍点击与禁用态', (tester) async {
-    final handle = tester.ensureSemantics();
-    addTearDown(handle.dispose);
+    // testWidgets 默认启用语义，由测试框架负责释放。
     var clicks = 0;
     for (final enabled in [true, false]) {
       await tester.pumpWidget(MaterialApp(
@@ -301,6 +304,7 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final provider = ThemeProvider();
     addTearDown(provider.dispose);
+    await provider.setStudioDesignStyle(StudioDesignStyle.dynamicGlass);
     final shell = ResponsiveScaffold(
       scrollCollapseEnabled: true,
       destinations: const [

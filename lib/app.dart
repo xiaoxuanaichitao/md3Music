@@ -3176,6 +3176,14 @@ class _MainLayoutState extends State<_MainLayout>
                   hidden: immersive,
                 )
               : ResponsiveScaffold(
+                  onSearchTap: visibleTabs.any((tab) => tab.id == 'search')
+                      ? null
+                      : () {
+                          if (!isFullPlayerOnTop) _openTabAsPage('search');
+                        },
+                  onSearchLongPress: () {
+                    if (!isFullPlayerOnTop) _openTabAsPage('recognition');
+                  },
                   destinations: destinations,
                   railDestinations: railDestinations,
                   drawerDestinations: drawerDestinations,

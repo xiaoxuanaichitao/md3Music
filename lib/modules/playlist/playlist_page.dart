@@ -25,7 +25,7 @@ import '../../providers/favorites_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../providers/playlist_collection_notifier.dart';
 import '../../providers/theme_provider.dart';
-import '../../widgets/studio_motion/studio_glass.dart';
+import '../../widgets/studio_motion/studio_motion.dart';
 import '../../services/kugou_api/kugou_api_client.dart';
 import '../../services/kugou_api/kugou_models.dart';
 import '../../widgets/alphabet_index_bar.dart';
@@ -1258,12 +1258,16 @@ class _PlaylistPageState extends State<PlaylistPage> {
     }
     final theme = context.watch<ThemeProvider>();
     final studio = studioSurfaceEnabled(context);
+    final expressive = studioExpressiveSurfaceEnabled(context);
+    final floor = expressive ? StudioGlassPalette.of(context).canvasBase : null;
     final theater = studio && !_isMultiSelectMode && _trackOrder == null;
     final solid = studio && theme.studioCanvasStyle != StudioCanvasStyle.followTheme;
     final scaler = MediaQuery.textScalerOf(context);
     final cover = _theaterCoverSize(context);
     // 工具栏和上下间距共 80dp，标题预留两行，副信息一行。
-    _expandedHeight = theater
+    _expandedHeight = expressive
+        ? kToolbarHeight + 210
+        : theater
         ? 80 + cover + scaler.scale(24) * 2.4 + scaler.scale(13) * 1.4
         : DetailPaneContent.headerHeight(context, 280);
     final displayPlaylist = widget.playlist.copyWith(
@@ -1287,6 +1291,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
             if (!didPop && _trackOrder != null) _cancelTrackOrder();
           },
           child: Scaffold(
+            backgroundColor: floor,
             body: Stack(
               children: [
                 SecondaryMiniPlayerHost(
@@ -1322,8 +1327,33 @@ class _PlaylistPageState extends State<PlaylistPage> {
                               fade,
                               theater,
                               solid,
+                                      floor,
                             ),
                           ),
+                                if (expressive && theater)
+                                  SliverToBoxAdapter(
+                                    child: StudioCoverPoster(
+                                      artwork: displayPlaylist.artworkUri,
+                                      tag: playlistCoverHeroTag(
+                                        displayPlaylist.id,
+                                      ),
+                                      title: displayPlaylist.name,
+                                      subtitle:
+                                          '${_songs.isEmpty ? widget.playlist.songCount : _songs.length} 首 · ${displayPlaylist.creator ?? "歌单"}',
+                                      onPlay: _playTracks,
+                                      onShuffle: () =>
+                                          _playTracks(shuffle: true),
+                                      onDownload: _downloadTracks,
+                                      collected: _isCollected,
+                                      onFavorite:
+                                          widget.isInMyFavorites ||
+                                              widget.isUserCreated
+                                          ? null
+                                          : _isCollected
+                                          ? _uncollectPlaylist
+                                          : _collectPlaylist,
+                                    ),
+                                  ),
                         // 歌单介绍（默认折叠，最多显示2行，带动画）
                         if (!_isMultiSelectMode &&
                             displayPlaylist.description != null &&
@@ -1478,7 +1508,8 @@ class _PlaylistPageState extends State<PlaylistPage> {
                               child: Center(child: M3ELoadingIndicator()),
                             ),
                           )
-                        else if (!_isMultiSelectMode)
+                                else if (!_isMultiSelectMode &&
+                                    !(expressive && theater))
                           SliverToBoxAdapter(
                             child: Padding(
                               padding: const EdgeInsets.symmetric(
@@ -1794,27 +1825,30 @@ class _PlaylistPageState extends State<PlaylistPage> {
     double fade,
     bool theater,
     bool solid,
+    Color? floor,
   ) {
     final showTrackOrder = !widget.isAlbum &&
         (widget.isUserCreated || widget.isDefaultFavorite) &&
         KugouApiClient().isLoggedIn && _songs.isNotEmpty;
     final bool glass = kLiquidGlassSupported && kLiquidGlassEnabled.value;
     return SliverAppBar(
-      expandedHeight: _expandedHeight,
+      expandedHeight: floor != null ? kToolbarHeight : _expandedHeight,
       pinned: true,
       // 玻璃模式：顶栏透明，滚动内容从栏下透出供玻璃按钮折射；
       // 背景图模式恒透明透出壁纸；其余走主页同款 surface alpha 渐变
       // （不再 Color.lerp 中点发灰）。
-      backgroundColor: glass || useBackgroundImage
+      backgroundColor: floor ?? (glass || useBackgroundImage
           ? Colors.transparent
           : solid
               ? StudioGlassPalette.of(context).canvasBase.withValues(alpha: fade * .94)
-              : colorScheme.surface.withValues(alpha: fade),
+              : colorScheme.surface.withValues(alpha: fade)),
       surfaceTintColor: Colors.transparent,
       scrolledUnderElevation: 0,
       // 保留完整头部（封面/渐变）：玻璃模式下它本身就是被折射的内容，
       // 不能被顶栏遮罩替换掉。
-      flexibleSpace: _buildCachedFlexibleSpace(
+      flexibleSpace: floor != null
+          ? null
+          : _buildCachedFlexibleSpace(
         context,
         colorScheme,
         textTheme,

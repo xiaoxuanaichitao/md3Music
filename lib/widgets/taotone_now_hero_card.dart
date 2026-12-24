@@ -70,7 +70,7 @@ class _TaoToneNowHeroCardState extends State<TaoToneNowHeroCard> {
       shouldRebuild: (a, b) => !identical(a.$1, b.$1) || a.$2 != b.$2,
       builder: (context, playback, _) {
         final (song, playing) = playback;
-        final actions = _actions(song, playing, vinyl);
+        final actions = _actions(song, playing, vinyl, p);
         return StudioGlareCard(
           child: StudioMovingBorder(
             key: ValueKey(song?.id),
@@ -241,7 +241,7 @@ class _TaoToneNowHeroCardState extends State<TaoToneNowHeroCard> {
     );
   }
 
-  Widget _actions(Song? song, bool playing, bool vinyl) {
+  Widget _actions(Song? song, bool playing, bool vinyl, StudioGlassPalette p) {
     void archive() {
       AdaptiveNav.openDetail(
         context,
@@ -257,15 +257,17 @@ class _TaoToneNowHeroCardState extends State<TaoToneNowHeroCard> {
         children: [
           if (song != null)
             _pill(
+              p,
             playing ? '进入黑胶播放页' : '继续聆听',
               playing ? Icons.graphic_eq : Icons.play_arrow_rounded,
               playing
                 ? _openVinyl
                   : () => PlayerController.togglePlayPause(context),
             ),
-          _pill('听歌档案', Icons.insights_outlined, archive, tonal: true),
+          _pill(p, '听歌档案', Icons.insights_outlined, archive, tonal: true),
           if (song == null)
             _pill(
+              p,
               '黑胶风格',
               vinyl ? Icons.check_rounded : Icons.album_outlined,
               () => context.read<ThemeProvider?>()?.setPlayerPageStyle(
@@ -279,12 +281,12 @@ class _TaoToneNowHeroCardState extends State<TaoToneNowHeroCard> {
   }
 
   Widget _pill(
+    StudioGlassPalette p,
     String label,
     IconData icon,
     VoidCallback onPressed, {
     bool tonal = false,
   }) {
-    final p = StudioGlassPalette.of(context);
     final style = FilledButton.styleFrom(
       backgroundColor: tonal ? p.cardFill : p.accent,
       foregroundColor: tonal ? p.accent : Theme.of(context).colorScheme.onPrimary,

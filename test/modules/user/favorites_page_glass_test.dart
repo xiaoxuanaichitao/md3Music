@@ -30,7 +30,7 @@ import 'package:md3music/core/glass/glass_style.dart';
 import 'package:md3music/modules/user/favorites_page.dart';
 import 'package:md3music/core/build_flags.dart';
 import 'package:md3music/providers/theme_provider.dart';
-import 'package:md3music/widgets/studio_motion/studio_glass.dart';
+import 'package:md3music/widgets/studio_motion/studio_motion.dart';
 import 'package:md3music/providers/playlist_collection_notifier.dart';
 import 'package:md3music/providers/player_provider.dart';
 import 'package:md3music/providers/tab_config_provider.dart';
@@ -183,8 +183,17 @@ void main() {
     await pumpFrames(tester);
   }
 
-  testWidgets('Studio 收藏置顶我喜欢，默认两列，可切换并滑动同步页签', (tester) async {
-    await pumpPage(tester, glass: false, studio: true, playlistCount: 3);
+  testWidgets('唱片剧场三列画廊切回流光玻璃双列，单列切换和页签仍可用', (tester) async {
+    await pumpPage(tester, glass: false, studio: true, playlistCount: 4);
+    expect(find.byType(StudioOrganicCover), findsNWidgets(6));
+    expect(tester.getTopLeft(find.text('歌单二')).dy,
+        tester.getTopLeft(find.text('歌单4')).dy);
+    final theme = tester.element(find.byType(FavoritesPage)).read<ThemeProvider>();
+    await theme.setStudioDesignStyle(StudioDesignStyle.dynamicGlass);
+    await pumpFrames(tester);
+    expect(find.byType(StudioOrganicCover), findsNothing);
+    expect(tester.getTopLeft(find.text('歌单4')).dy,
+        greaterThan(tester.getTopLeft(find.text('歌单二')).dy));
     expect(find.text('我喜欢'), findsOneWidget);
     expect(find.byTooltip('播放我喜欢'), findsOneWidget);
     expect(find.byTooltip('编辑歌单'), findsNothing);

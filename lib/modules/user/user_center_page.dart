@@ -4,6 +4,8 @@ import 'package:dpad/dpad.dart';
 
 import '../../core/glass/glass_mode.dart';
 import '../../widgets/studio_motion/studio_motion.dart';
+import '../../core/services/audio_micro_cache_service.dart';
+import '../settings/cached_audio_page.dart';
 import '../../core/build_flags.dart';
 import '../../core/layout/glass_dock_raise.dart';
 import '../../core/layout/page_layout.dart';
@@ -160,6 +162,7 @@ class _UserCenterPageState extends State<UserCenterPage> {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
 
+    final expressive = studioExpressiveSurfaceEnabled(context);
     Widget action(IconData icon, String label, VoidCallback onPressed) {
       return studio
           ? Padding(
@@ -251,10 +254,23 @@ class _UserCenterPageState extends State<UserCenterPage> {
                   ),
                 ),
                 _buildUserHeader(context, cs, tt, kugou, studio),
+                    if (expressive)
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                          child: StudioLiveCacheStorage(
+                            service: AudioMicroCacheService.instance,
+                            onOpen: () => AdaptiveNav.openDetail(
+                              context,
+                              (_) => const CachedAudioPage(),
+                            ),
+                          ),
+                        ),
+                      ),
                 const SliverToBoxAdapter(child: Gap(AppSpacing.lg)),
-                _buildActionGrid(cs, studio),
+                    _buildActionGrid(context, cs, studio),
                 const SliverToBoxAdapter(child: Gap(AppSpacing.lg)),
-                _buildVipCard(cs, tt, kugou, studio),
+                    _buildVipCard(context, cs, tt, kugou, studio),
 
                 // 登录设备管理 / 黑名单管理 / 听歌偏好只保留在「账号管理」
                 // 底部面板内（点用户卡片其余区域打开），主页不再重复展示。
@@ -272,7 +288,9 @@ class _UserCenterPageState extends State<UserCenterPage> {
           );
         },
         ),
-      )),
+        ),
+        fade: expressive,
+      ),
     );
   }
 
@@ -402,6 +420,78 @@ class _UserCenterPageState extends State<UserCenterPage> {
   ) {
     final grade = kugou.gradeInfo;
     if (studio) {
+      if (studioExpressiveSurfaceEnabled(context)) {
+        return SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+            child: Material(
+              color: cs.primaryContainer,
+              borderRadius: BorderRadius.circular(26),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(26),
+                onTap: () => _showAccountManager(context, kugou),
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(9),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: cs.onPrimaryContainer,
+                          border: Border.all(color: cs.primary, width: 3),
+                        ),
+                        child: _buildAvatarEntry(
+                          kugou,
+                          cs,
+                          _kAvatarRing,
+                          studio: true,
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              kugou.userInfo?.nickname ?? '用户',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: tt.titleLarge?.copyWith(
+                                color: cs.onPrimaryContainer,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                            Text(
+                              'ID: ${kugou.userid ?? ""}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: cs.onPrimaryContainer),
+                            ),
+                            if (grade != null)
+                              _buildGradeInfo(
+                                context,
+                                cs,
+                                tt,
+                                grade,
+                                kugou,
+                                studio: true,
+                              ),
+                          ],
+                        ),
+                      ),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        color: cs.onPrimaryContainer,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      }
       final palette = StudioGlassPalette.of(context);
       return SliverToBoxAdapter(
         child: StudioGlassCard(
@@ -434,7 +524,14 @@ class _UserCenterPageState extends State<UserCenterPage> {
                               style: tt.labelSmall?.copyWith(color: palette.inkMuted)),
                           if (grade != null) ...[
                             const SizedBox(height: 10),
-                            _buildGradeInfo(cs, tt, grade, kugou, studio: true),
+                              _buildGradeInfo(
+                                context,
+                                cs,
+                                tt,
+                                grade,
+                                kugou,
+                                studio: true,
+                              ),
                           ],
                         ],
                       ),
@@ -526,6 +623,7 @@ class _UserCenterPageState extends State<UserCenterPage> {
                         child: grade == null
                             ? SizedBox(height: 38)
                             : _buildGradeInfo(
+                                context,
                                 cs,
                                 tt,
                                 grade,
@@ -711,6 +809,7 @@ class _UserCenterPageState extends State<UserCenterPage> {
 
   /// 听歌等级信息：LV + 累计时长 + 云端同步入口。
   Widget _buildGradeInfo(
+    BuildContext context,
     ColorScheme cs,
     TextTheme tt,
     KugouGradeInfo grade,
@@ -1281,7 +1380,13 @@ class _UserCenterPageState extends State<UserCenterPage> {
   /// 会员卡片：左侧签到日历入口 + 右侧两种会员紧凑排布。
   ///
   /// 日历本体已移到 [SignInCalendarPage]（原来直接挂在本页底部）。
-  Widget _buildVipCard(ColorScheme cs, TextTheme tt, KugouProvider kugou, bool studio) {
+  Widget _buildVipCard(
+    BuildContext context,
+    ColorScheme cs,
+    TextTheme tt,
+    KugouProvider kugou,
+    bool studio,
+  ) {
     final palette = studio ? StudioGlassPalette.of(context) : null;
     final vip = kugou.vipInfo;
     final busiList = vip?.busiVipList;
@@ -1500,33 +1605,42 @@ class _UserCenterPageState extends State<UserCenterPage> {
     );
   }
 
-  Widget _buildActionGrid(ColorScheme cs, bool studio) {
+  Widget _buildActionGrid(BuildContext context, ColorScheme cs, bool studio) {
     final bool crystal = isCrystalUi(context);
     final actions = <Widget>[
-      _actionItem(cs, studio, Icons.history, '历史', () {
+      _actionItem(context, cs, studio, Icons.history, '历史', () {
         AdaptiveNav.openDetail(context, (_) => const PlayHistoryPage());
       }),
-      _actionItem(cs, studio, Icons.bar_chart, '排行', () {
+      _actionItem(context, cs, studio, Icons.bar_chart, '排行', () {
         AdaptiveNav.openDetail(context, (_) => const ListenRankingPage());
       }),
-      _actionItem(cs, studio, Icons.insights_outlined, '听歌档案', _openLocalArchive),
-      _actionItem(cs, studio, Icons.auto_awesome, '年度总结', () {
+      _actionItem(
+        context,
+        cs,
+        studio,
+        Icons.insights_outlined,
+        '听歌档案',
+        _openLocalArchive,
+      ),
+      _actionItem(context, cs, studio, Icons.auto_awesome, '年度总结', () {
         AdaptiveNav.openDetail(context, (_) => const ListenWrappedPage());
       }),
-      _actionItem(cs, studio, Icons.cloud, '云盘', () {
+      _actionItem(context, cs, studio, Icons.cloud, '云盘', () {
         AdaptiveNav.openDetail(context, (_) => const CloudMusicPage());
       }),
-      _actionItem(cs, studio, Icons.shopping_bag_outlined, '已购', () {
+      _actionItem(context, cs, studio, Icons.shopping_bag_outlined, '已购', () {
         AdaptiveNav.openDetail(context, (_) => const PurchasedPage());
       }),
       // 可选扩展：宿主注入的额外操作项（默认无）
       ...?UserCenterPage.extraActionItemsBuilder?.call(context, cs),
     ];
+    final expressive = studioExpressiveSurfaceEnabled(context);
     final grid = LayoutBuilder(
       builder: (context, constraints) {
         // 窄屏按三列排齐两行，宽屏沿用原有的均匀间距。额外入口也可换行。
         final width = constraints.maxWidth;
-        final compact = width < actions.length * (studio ? 72 : 64);
+        final compact =
+            expressive || width < actions.length * (studio ? 72 : 64);
         return Wrap(
           alignment: WrapAlignment.spaceAround,
           runSpacing: studio ? 10 : AppSpacing.lg,
@@ -1573,6 +1687,7 @@ class _UserCenterPageState extends State<UserCenterPage> {
   }
 
   Widget _actionItem(
+    BuildContext context,
     ColorScheme cs,
     bool studio,
     IconData icon,
@@ -1581,6 +1696,35 @@ class _UserCenterPageState extends State<UserCenterPage> {
   ) {
     final bool crystal = isCrystalUi(context);
     final Color gold = crystalGoldColor(context);
+    if (studioExpressiveSurfaceEnabled(context)) {
+      return Material(
+        color: cs.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(20),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(20),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 14),
+            child: Column(
+              children: [
+                CircleAvatar(
+                  backgroundColor: cs.primaryContainer,
+                  foregroundColor: cs.onPrimaryContainer,
+                  child: Icon(icon, size: 22),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     // 图标 + 文字：触摸与 TV 共用同一份视觉。
     if (studio) {
       final palette = StudioGlassPalette.of(context);
