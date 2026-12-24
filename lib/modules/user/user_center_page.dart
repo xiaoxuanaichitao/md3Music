@@ -171,9 +171,34 @@ class _UserCenterPageState extends State<UserCenterPage> {
           : AppIconButton(icon: Icon(icon), tooltip: label, onPressed: onPressed);
     }
 
+    final actions = <Widget>[
+      action(
+        studio ? Icons.settings_outlined : Icons.settings,
+        '设置',
+        () => Navigator.of(
+          context,
+          rootNavigator: true,
+        ).push(MaterialPageRoute(builder: (_) => const SettingsPage())),
+      ),
+      Consumer<KugouProvider>(
+        builder: (context, kugou, _) => action(
+          kugou.isLoggedIn ? Icons.logout : Icons.login,
+          kugou.isLoggedIn ? '退出登录' : '登录',
+          kugou.isLoggedIn
+              ? () => _confirmLogout(context, kugou)
+              : () => Navigator.of(context, rootNavigator: true).push(
+                  MaterialPageRoute(builder: (_) => const LoginPage()),
+                ),
+        ),
+      ),
+    ];
+    final masthead = StudioMasthead(
+      '我的',
+      actions: actions,
+    );
     return Scaffold(
       extendBodyBehindAppBar: glassAppBarFloats(),
-      appBar: ScrollAwareAppBar(
+      appBar: studio ? null : ScrollAwareAppBar(
         title: '我的',
         // 有壁纸时顶栏完全透明（与发现页一致），无壁纸时恒不透明 surface
         opaque: true,
@@ -182,32 +207,28 @@ class _UserCenterPageState extends State<UserCenterPage> {
         titleTrailing: isCrystalUi(context)
             ? const CrystalDiscoverStatusPill()
             : null,
-        actions: [
-          action(
-            studio ? Icons.settings_outlined : Icons.settings,
-            '设置',
-            () => Navigator.of(
-              context,
-            rootNavigator: true,
-            ).push(MaterialPageRoute(builder: (_) => const SettingsPage())),
-          ),
-          Consumer<KugouProvider>(
-            builder: (context, kugou, _) => action(
-              kugou.isLoggedIn ? Icons.logout : Icons.login,
-              kugou.isLoggedIn ? '退出登录' : '登录',
-              kugou.isLoggedIn
-                  ? () => _confirmLogout(context, kugou)
-                  : () => Navigator.of(context, rootNavigator: true).push(
-                      MaterialPageRoute(builder: (_) => const LoginPage()),
-                    ),
-            ),
-          ),
-        ],
+        actions: actions,
       ),
-      body: ContentWidth(
+      body: studioPageBody(studio, ContentWidth(
         child: Consumer<KugouProvider>(
         builder: (context, kugou, _) {
-          if (!kugou.isLoggedIn) return _buildNotLoggedIn(cs, tt);
+          if (!kugou.isLoggedIn) {
+            final guest = _buildNotLoggedIn(cs, tt, studio);
+            if (!studio) return guest;
+            return CustomScrollView(
+              controller: _scrollController,
+              slivers: [
+                SliverToBoxAdapter(child: masthead),
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Padding(
+                    padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom),
+                    child: guest,
+                  ),
+                ),
+              ],
+            );
+          }
           return Md3PullToRefresh(
             onRefresh: () async {
               await kugou.getVipDetail();
@@ -219,6 +240,7 @@ class _UserCenterPageState extends State<UserCenterPage> {
               // 内容不满屏时也允许下拉触发刷新
               physics: const AlwaysScrollableScrollPhysics(),
               slivers: [
+                if (studio) SliverToBoxAdapter(child: masthead),
                 // 液态玻璃：CustomScrollView 不自动消费 padding，先让出顶栏高度；
                 // 头部头像向上溢出卡片 18dp，再补这一段，头像才不压到标题栏。
                 SliverToBoxAdapter(
@@ -240,7 +262,7 @@ class _UserCenterPageState extends State<UserCenterPage> {
                 // 玻璃模式再叠加悬浮胶囊的 Dock 抬升量（胶囊顶随 Dock 升高）。
                 SliverToBoxAdapter(
                   child: SizedBox(
-                    height: 80 +
+                    height: (studio ? 24.0 : 80.0) +
                         MediaQuery.paddingOf(context).bottom +
                         floatingPlayerBottomAvoidance(context),
                   ),
@@ -250,7 +272,7 @@ class _UserCenterPageState extends State<UserCenterPage> {
           );
         },
         ),
-      ),
+      )),
     );
   }
 
@@ -261,57 +283,56 @@ class _UserCenterPageState extends State<UserCenterPage> {
     );
   }
 
-  Widget _buildNotLoggedIn(ColorScheme cs, TextTheme tt) {
+  Widget _buildNotLoggedIn(ColorScheme cs, TextTheme tt, bool studio) {
     final archive = TextButton.icon(
       onPressed: _openLocalArchive,
       icon: const Icon(Icons.insights_outlined, size: 18),
       label: const Text('查看本地听歌档案'),
     );
-    return Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(AppSpacing.xxl),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              Icons.person_outline,
-              size: 80,
-              color: cs.onSurfaceVariant.withValues(alpha: 0.4),
+    final content = Padding(
+      padding: const EdgeInsets.all(AppSpacing.xxl),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(
+            Icons.person_outline,
+            size: 80,
+            color: cs.onSurfaceVariant.withValues(alpha: 0.4),
+          ),
+          const Gap(AppSpacing.lg),
+          Text(
+            '登录后享受更多精彩',
+            style: tt.titleMedium?.copyWith(color: cs.onSurfaceVariant),
+          ),
+          const Gap(AppSpacing.sm),
+          Text(
+            '同步歌单、收藏、云盘等',
+            style: tt.bodyMedium?.copyWith(
+              color: cs.onSurfaceVariant.withValues(alpha: 0.7),
             ),
-            const Gap(AppSpacing.lg),
-            Text(
-              '登录后享受更多精彩',
-              style: tt.titleMedium?.copyWith(color: cs.onSurfaceVariant),
-            ),
-            const Gap(AppSpacing.sm),
-            Text(
-              '同步歌单、收藏、云盘等',
-              style: tt.bodyMedium?.copyWith(
-                color: cs.onSurfaceVariant.withValues(alpha: 0.7),
-              ),
-            ),
-            const Gap(AppSpacing.xl),
-            FilledButton.icon(
-              icon: const Icon(Icons.person),
-              label: const Text('登录'),
-              onPressed: () => Navigator.of(
-                context,
-                rootNavigator: true,
-              ).push(MaterialPageRoute(builder: (_) => const LoginPage())),
-            ),
-            const Gap(AppSpacing.sm),
-            if (kTvBuild)
-              DpadFocusable(
-                debugLabel: 'user-center/local-archive',
-                onSelect: _openLocalArchive,
-                child: archive,
-              )
-            else
-              archive,
-          ],
-        ),
+          ),
+          const Gap(AppSpacing.xl),
+          FilledButton.icon(
+            icon: const Icon(Icons.person),
+            label: const Text('登录'),
+            onPressed: () => Navigator.of(
+              context,
+              rootNavigator: true,
+            ).push(MaterialPageRoute(builder: (_) => const LoginPage())),
+          ),
+          const Gap(AppSpacing.sm),
+          if (kTvBuild)
+            DpadFocusable(
+              debugLabel: 'user-center/local-archive',
+              onSelect: _openLocalArchive,
+              child: archive,
+            )
+          else
+            archive,
+        ],
       ),
     );
+    return Center(child: studio ? content : SingleChildScrollView(child: content));
   }
 
   Widget _buildUserAvatar(KugouProvider kugou, ColorScheme cs) {

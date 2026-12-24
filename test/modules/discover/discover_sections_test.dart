@@ -16,6 +16,7 @@ import 'package:md3music/providers/tab_config_provider.dart';
 import 'package:md3music/providers/theme_provider.dart';
 import 'package:md3music/services/kugou_api/kugou_models.dart';
 import 'package:md3music/widgets/compact_album_grid.dart';
+import 'package:md3music/widgets/studio_motion/studio_glass.dart';
 import 'package:md3music/widgets/taotone_now_hero_card.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -238,6 +239,11 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     final studio = find.byType(TaoToneNowHeroCard);
+    expect(find.byType(StudioTopFeatherScrim), findsOneWidget);
+    expect(find.ancestor(
+      of: find.byType(StudioMasthead), matching: find.byType(SliverToBoxAdapter),
+    ), findsOneWidget);
+    expect(tester.widget<Scaffold>(find.byType(Scaffold).first).appBar, isNull);
     final fm = find.byType(PersonalFmSection);
     expect(studio, findsOneWidget);
     expect(fm, findsNothing);
@@ -257,6 +263,8 @@ void main() {
     await theme.setDiscoverTopCardMode(DiscoverTopCardMode.both);
     await tester.pump();
     expect(studio, findsNothing);
+    expect(find.byType(StudioTopFeatherScrim), findsNothing);
+    expect(tester.widget<Scaffold>(find.byType(Scaffold).first).appBar, isNotNull);
     expect(fm, findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());

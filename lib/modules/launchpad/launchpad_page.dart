@@ -136,38 +136,44 @@ class _LaunchPadPageState extends State<LaunchPadPage> {
     final sideGutter =
         (windowWidth - ContentWidth.resolveWidth(context, windowWidth)) / 2;
 
+    final actions = <Widget>[
+      // 液态玻璃：编辑入口与其它顶栏图标按钮同一套正圆玻璃；外层留出与内容
+      // 同宽的边距（对齐主线 sideGutter 约定）。
+      Padding(
+        padding: EdgeInsets.only(right: studio ? 6 : sideGutter),
+        child: studio
+            ? StudioGlassCircleButton(
+                icon: Icons.edit_outlined,
+                tooltip: '编辑固定项',
+                onPressed: _showEditSheet,
+              )
+            : AppIconButton(
+                icon: const Icon(Icons.edit_outlined),
+                tooltip: '编辑固定项',
+                onPressed: _showEditSheet,
+              ),
+      ),
+    ];
+    final masthead = StudioMasthead(
+      '探索 · 功能台',
+      actions: actions,
+    );
     return Scaffold(
       extendBodyBehindAppBar: glassAppBarFloats(),
-      appBar: ScrollAwareAppBar(
-        title: studio ? '探索 · 功能台' : 'LaunchPad',
+      appBar: studio ? null : ScrollAwareAppBar(
+        title: 'LaunchPad',
         tabId: 'launchpad',
         opaque: true,
         titleSpacing: sideGutter + AppSpacing.lg,
         titleTrailing: isCrystalUi(context)
             ? const CrystalDiscoverStatusPill()
             : null,
-        actions: [
-          // 液态玻璃：编辑入口与其它顶栏图标按钮同一套正圆玻璃；外层留出与内容
-          // 同宽的边距（对齐主线 sideGutter 约定）。
-          Padding(
-            padding: EdgeInsets.only(right: sideGutter + (studio ? 12 : 0)),
-            child: studio
-                ? StudioGlassCircleButton(
-                    icon: Icons.edit_outlined,
-                    tooltip: '编辑固定项',
-                    onPressed: _showEditSheet,
-                  )
-                : AppIconButton(
-                    icon: const Icon(Icons.edit_outlined),
-                    tooltip: '编辑固定项',
-                    onPressed: _showEditSheet,
-                  ),
-          ),
-        ],
+        actions: actions,
       ),
-      body: ContentWidth(
+      body: studioPageBody(studio, ContentWidth(
         child: CustomScrollView(
           slivers: [
+            if (studio) SliverToBoxAdapter(child: masthead),
             // 液态玻璃：让出顶栏高度（CustomScrollView 不自动消费 padding）。
             SliverToBoxAdapter(
               child: SizedBox(height: glassTopContentInset(context)),
@@ -189,12 +195,14 @@ class _LaunchPadPageState extends State<LaunchPadPage> {
             // 玻璃模式下底部还要让出悬浮 Dock 与悬浮播放器（取较大者）。
             SliverToBoxAdapter(
               child: SizedBox(
-                height: glassBottomContentInset(context, min: 88),
+                height: studio
+                    ? MediaQuery.paddingOf(context).bottom + 24
+                    : glassBottomContentInset(context, min: 88),
               ),
             ),
           ],
         ),
-      ),
+      )),
     );
   }
 

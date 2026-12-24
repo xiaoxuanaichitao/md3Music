@@ -1184,7 +1184,7 @@ class _AppViewState extends State<_AppView> {
         elevation: 0,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(24),
-          side: BorderSide(color: p.border),
+          side: BorderSide(color: p.border, width: p.borderWidth),
         ),
       ),
       navigationRailTheme: base.navigationRailTheme.copyWith(
@@ -3804,58 +3804,51 @@ class _MainLayoutState extends State<_MainLayout>
       immersive: immersive,
       // 宿主按「标题左对齐」判据识别一级页面（不回缩），需要当前 tab id。
       tabId: _currentTabId(visibleTabs),
-      child: Column(
-        children: [
-          // 本地 API 异常只记后台日志，由服务层自动重试。
-          Expanded(
-            child: ResponsiveShell(
-              key: _responsiveShellKey,
-              visibleTabs: visibleTabs,
-              selectedIndex: _selectedIndex,
-              pageBuilder: _buildPageForTab,
-              persistentBarBuilder: (tabId) =>
-                  PrimaryPagePersistentBar(tabId: tabId),
-              onSecondaryRouteChanged: _onSecondaryRouteChanged,
-              // 导航时刻的形态信号（见 _onPageRouteEvent 与
-              // ResponsiveShell.onPageRouteEvent 的说明）：底栏收起/常驻条隐藏
-              // 继续走上面那条推迟上报，两者解耦。
-              onPageRouteEvent: _onPageRouteEvent,
-            ),
-          ),
-          // 封面流页横屏沉浸：隐藏 MiniPlayer，实现全屏浏览。
-          // 沉浸下子树直接不挂载（收起动画看不见播放），但目标态仍经
-          // [_residentMiniPlayerHidden] 的沉浸项置位，退出沉浸重新挂载时从收起
-          // 端点反向播放，与底栏同一条 260ms 通道。
-          // 二级路由形态的设置页开在当前 tab 栈顶时，常驻条与底栏同一节奏
-          // 收起/展开（见 [_syncMiniPlayerHide]），沉底式收缩（底边贴住底栏
-          // 槽位、顶缘被裁），与底栏「槽位收缩 + 下沉」同一视觉语言。
-          if (!immersive)
-            ListenableBuilder(
-              listenable: kSecondaryPlayerEnabled,
-              builder: (context, _) {
-                // 悬浮播放器形态：常驻条不存在（形态切换保持瞬时，与原行为一致）。
-                if (kSecondaryPlayerEnabled.value) {
-                  return const SizedBox.shrink();
-                }
-                return AnimatedBuilder(
-                  animation: _miniPlayerHide,
-                  builder: (context, child) {
-                    final t = _miniPlayerHide.value;
-                    if (t <= 0) return child!;
-                    if (t >= 1) return const SizedBox.shrink();
-                    return ClipRect(
-                      child: Align(
-                        alignment: Alignment.bottomCenter,
-                        heightFactor: 1 - t,
-                        child: child,
-                      ),
-                    );
-                  },
-                  child: const ImeCollapse(child: MiniPlayerFrame()),
-                );
-              },
-            ),
-        ],
+      child: ListenableBuilder(
+        listenable: Listenable.merge([kSecondaryPlayerEnabled, kLiquidGlassEnabled]),
+        child: ResponsiveShell(
+          key: _responsiveShellKey,
+          visibleTabs: visibleTabs,
+          selectedIndex: _selectedIndex,
+          pageBuilder: _buildPageForTab,
+          persistentBarBuilder: (tabId) =>
+              PrimaryPagePersistentBar(tabId: tabId),
+          onSecondaryRouteChanged: _onSecondaryRouteChanged,
+          // 导航时刻的形态信号（见 _onPageRouteEvent 与
+          // ResponsiveShell.onPageRouteEvent 的说明）：底栏收起/常驻条隐藏
+          // 继续走上面那条推迟上报，两者解耦。
+          onPageRouteEvent: _onPageRouteEvent,
+        ),
+        builder: (context, shell) {
+          final resident = !kSecondaryPlayerEnabled.value;
+          if (resident && !isDesktopLayout(context) && studioSurfaceEnabled(context)) {
+            return StudioResidentPlayerStack(
+              hide: _miniPlayerHide,
+              immersive: immersive,
+              child: shell!,
+            );
+          }
+          return Column(children: [
+            Expanded(child: shell!),
+            if (!immersive && resident)
+              AnimatedBuilder(
+                animation: _miniPlayerHide,
+                builder: (context, child) {
+                  final t = _miniPlayerHide.value;
+                  if (t <= 0) return child!;
+                  if (t >= 1) return const SizedBox.shrink();
+                  return ClipRect(
+                    child: Align(
+                      alignment: Alignment.bottomCenter,
+                      heightFactor: 1 - t,
+                      child: child,
+                    ),
+                  );
+                },
+                child: const ImeCollapse(child: MiniPlayerFrame()),
+              ),
+          ]);
+        },
       ),
     );
   }

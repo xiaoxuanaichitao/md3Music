@@ -21,6 +21,7 @@ class ArtistPhotoHeader extends StatelessWidget {
 
   /// header 是否在可视区（驱动 banner 轮播停表）。
   final bool active;
+  final bool transparentBase;
 
   /// 写真归属过滤用的歌手 id（透传给 banner，见 [ArtistPhotoBanner.artistId]）。
   final String? artistId;
@@ -43,6 +44,7 @@ class ArtistPhotoHeader extends StatelessWidget {
     required this.artistName,
     required this.intervalSeconds,
     this.active = true,
+    this.transparentBase = false,
     this.fallbackUrl,
     this.artistId,
     this.service,
@@ -65,7 +67,7 @@ class ArtistPhotoHeader extends StatelessWidget {
             // 回落底色：无写真时即主体视觉；有写真时是淡出区的承接底
             DecoratedBox(
               decoration: BoxDecoration(
-                gradient: LinearGradient(
+                gradient: transparentBase ? null : LinearGradient(
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
                   colors: [
@@ -89,20 +91,21 @@ class ArtistPhotoHeader extends StatelessWidget {
                 flipKey: flipKey,
               ),
             // 顶部压暗：状态栏与返回/操作按钮在照片上的对比度
-            IgnorePointer(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.center,
-                    colors: [
-                      Colors.black.withValues(alpha: 0.30),
-                      Colors.black.withValues(alpha: 0),
-                    ],
+            if (!transparentBase || photoHash != null)
+              IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.center,
+                      colors: [
+                        Colors.black.withValues(alpha: 0.30),
+                        Colors.black.withValues(alpha: 0),
+                      ],
+                    ),
                   ),
                 ),
               ),
-            ),
             // 歌手名：居中压在写真下缘（圆点上方）。
             // 无写真参数（回落渐变态）时改用主题前景色，避免白字压浅色
             // primaryContainer 不可读；「有 hash 但拉到空写真」的边界仍为白字

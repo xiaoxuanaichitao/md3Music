@@ -28,6 +28,7 @@ import '../../core/utils/app_haptics.dart';
 import '../../data/repositories/settings_repository.dart';
 import '../../providers/car_mode_provider.dart';
 import '../../providers/player_provider.dart';
+import '../../widgets/studio_motion/studio_glass.dart';
 import '../../providers/tab_config_provider.dart';
 import '../../providers/theme_provider.dart';
 import '../../widgets/smart_artwork_image.dart';
@@ -179,8 +180,7 @@ class _SecondaryMiniPlayerHostState extends State<SecondaryMiniPlayerHost> {
   /// 只在二级页面补上 —— 主页由 `_MainLayout` 的 shell 直接承载同一条，若此处
   /// 再渲染会出现两条，故按 `isSecondaryRoutePage` 区分。
   ///
-  /// 放进 `Column`（真实布局空间）而非悬浮 `Stack`：MiniPlayer 占据的高度由
-  /// 内容自动让位，无需再注入底部预留 padding，也与 shell 的承载方式同构。
+  /// Studio 将常驻条覆盖在内容上，其余布局维持原占位。
   Widget _buildBottomBarFallback(BuildContext context, Widget child) {
     // 桌面布局：底部已有全宽 NowPlayingBar，透传即可。
     if (isDesktopLayout(context)) return child;
@@ -192,12 +192,14 @@ class _SecondaryMiniPlayerHostState extends State<SecondaryMiniPlayerHost> {
     if (!isSecondaryRoutePage(context)) return child;
 
     return _SecondaryPlayerHostScope(
-      child: Column(
-        children: [
-          Expanded(child: child),
-          const ImeCollapse(child: MiniPlayerFrame()),
-        ],
-      ),
+      child: studioSurfaceEnabled(context)
+          ? StudioResidentPlayerStack(child: child)
+          : Column(
+              children: [
+                Expanded(child: child),
+                const ImeCollapse(child: MiniPlayerFrame()),
+              ],
+            ),
     );
   }
 
@@ -2381,4 +2383,67 @@ class _SecondaryPlayerCardBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => _state._buildPlayerCard(context);
+}
+
+
+/// 主壳和独立详情页共用。歌曲切换、收起动画都保持内容槽持续挂载。
+class StudioResidentPlayerStack extends StatelessWidget {
+  const StudioResidentPlayerStack({
+    super.key,
+    required this.child,
+    this.hide = const AlwaysStoppedAnimation<double>(0),
+    this.immersive = false,
+  });
+
+  final Widget child;
+  final Animation<double> hide;
+  final bool immersive;
+
+  @override
+  Widget build(BuildContext context) {
+    final hasSong = context.select<PlayerProvider?, bool>(
+      (p) => p?.currentSong != null,
+    );
+    final driving = context.select<CarModeProvider?, bool>(
+      (p) => p?.active ?? false,
+    );
+    final mq = MediaQuery.of(context);
+    return ListenableBuilder(
+      listenable: Listenable.merge([hide, kTextInputFocused]),
+      child: child,
+      builder: (context, content) {
+        final visible = immersive ? 0.0 : (1.0 - hide.value).clamp(0.0, 1.0);
+        final extent = hasSong && !driving && !isImeVisible(context) ? visible : 0.0;
+        const bar = ImeCollapse(child: MiniPlayerFrame());
+        return Stack(children: [
+          Positioned.fill(
+            child: MediaQuery(
+              data: mq.copyWith(
+                padding: mq.padding.copyWith(bottom: mq.padding.bottom + 74 * extent),
+              ),
+              child: content!,
+            ),
+          ),
+          if (extent > 0)
+            Positioned(
+              left: 0, right: 0, bottom: 0,
+              child: Opacity(opacity: extent, child: const StudioBottomFeatherScrim()),
+            ),
+          if (visible > 0)
+            Positioned(
+              key: const ValueKey('studio-resident-bar'),
+              left: 0, right: 0, bottom: 0,
+              child: ClipRect(
+                clipBehavior: visible == 1 ? Clip.none : Clip.hardEdge,
+                child: Align(
+                  alignment: Alignment.bottomCenter,
+                  heightFactor: visible,
+                  child: bar,
+                ),
+              ),
+            ),
+        ]);
+      },
+    );
+  }
 }

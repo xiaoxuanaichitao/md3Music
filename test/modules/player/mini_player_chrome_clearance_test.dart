@@ -3,7 +3,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:md3music/core/build_flags.dart';
 import 'package:md3music/core/layout/bottom_chrome_scope.dart';
+import 'package:md3music/modules/player/secondary_mini_player.dart';
+import 'package:md3music/widgets/studio_motion/studio_glass.dart';
 import 'package:md3music/core/layout/responsive_layout.dart';
 import 'package:md3music/data/models/song.dart';
 import 'package:md3music/modules/player/full_player_route.dart';
@@ -26,6 +29,11 @@ class _FakePlayer extends PlayerProvider {
   @override
   bool get isPlaying => _playing;
 
+  void clearSong() {
+    _song = null;
+    notifyListeners();
+  }
+
   void simulate({Song? song, bool? playing}) {
     if (song != null) _song = song;
     if (playing != null) _playing = playing;
@@ -46,7 +54,8 @@ void main() {
   late CarModeProvider carMode;
 
   setUp(() {
-    SharedPreferences.setMockInitialValues(<String, Object>{});
+    // 满宽进度条与 4dp 封面基线属于普通模式，单独验证 Studio 的悬浮几何。
+    SharedPreferences.setMockInitialValues({'settings_taotone_studio_enabled': false});
     playerExpansion.value = 0.0;
     playerDragOriginTop = 0.0;
     playerDragOriginBottom = 0.0;
@@ -126,6 +135,55 @@ void main() {
     addTearDown(controller.dispose);
     return controller;
   }
+
+  testWidgets('Studio 常驻条随收起进度释放留白，内容始终铺满且保持挂载', (tester) async {
+    SharedPreferences.setMockInitialValues({'settings_taotone_studio_enabled': true});
+    final hide = progress(tester, 0);
+    const bodyKey = ValueKey('studio-body');
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        ChangeNotifierProvider<PlayerProvider>.value(value: player),
+        ChangeNotifierProvider<CarModeProvider>.value(value: carMode),
+        ChangeNotifierProvider<DeviceProvider>(create: (_) => DeviceProvider()),
+        ChangeNotifierProvider<ThemeProvider>(create: (_) => ThemeProvider()),
+      ],
+      child: MaterialApp(
+        home: Scaffold(
+          body: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(400, 800),
+              padding: EdgeInsets.only(bottom: 16),
+              viewPadding: EdgeInsets.only(bottom: 16),
+              disableAnimations: true,
+            ),
+            child: StudioResidentPlayerStack(
+              hide: hide,
+              child: const SizedBox.expand(key: bodyKey),
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final body = find.byKey(bodyKey);
+    final element = tester.element(body);
+    final height = tester.getSize(find.byType(StudioResidentPlayerStack)).height;
+    for (final t in [0.0, .5, 1.0, 0.0]) {
+      hide.value = t;
+      await tester.pump();
+      expect(tester.element(body), same(element));
+      expect(tester.getSize(body).height, height);
+      expect(element.getInheritedWidgetOfExactType<MediaQuery>()!.data.padding.bottom, 16 + 74 * (1 - t));
+      expect(find.byType(StudioBottomFeatherScrim), t == 1 ? findsNothing : findsOneWidget);
+      expect(find.byType(MiniPlayerFrame), t == 1 ? findsNothing : findsOneWidget);
+    }
+    player.clearSong();
+    await tester.pumpAndSettle();
+    expect(find.byType(StudioBottomFeatherScrim), findsNothing);
+    expect(element.getInheritedWidgetOfExactType<MediaQuery>()!.data.padding.bottom, 16);
+    expect(tester.binding.transientCallbackCount, 0);
+    expect(tester.takeException(), isNull);
+  }, skip: kTvBuild);
 
   testWidgets('收起进度 0 / 0.5 / 1 对应净空 0 / 24 / 48（线性，不是二选一）', (WidgetTester tester) async {
     tester.view.devicePixelRatio = 1.0;

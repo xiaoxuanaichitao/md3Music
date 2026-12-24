@@ -437,6 +437,7 @@ class _PersonalFmSectionState extends State<PersonalFmSection> {
 
     if (studioSurfaceEnabled(context)) {
       return StudioGlassCard(
+        emphasized: true,
         margin: const EdgeInsets.symmetric(horizontal: 16),
         onTap: openLogin,
         child: inner,
@@ -473,6 +474,7 @@ class _PersonalFmSectionState extends State<PersonalFmSection> {
     );
     if (studioSurfaceEnabled(context)) {
       return StudioGlassCard(
+        emphasized: true,
         margin: const EdgeInsets.symmetric(horizontal: 16),
         child: Material(
           type: MaterialType.transparency,

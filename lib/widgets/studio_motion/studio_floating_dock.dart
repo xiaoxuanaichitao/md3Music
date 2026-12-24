@@ -56,11 +56,11 @@ class StudioFloatingDock extends StatelessWidget {
                   curve: Curves.easeOutCubic,
                   start: width * selectedIndex,
                   width: width,
-                  top: 5,
-                  bottom: 11,
+                  top: 6,
+                  bottom: 12,
                   child: Container(
                     key: const ValueKey('studio-dock-indicator'),
-                    margin: const EdgeInsets.symmetric(horizontal: 6),
+                    margin: const EdgeInsets.symmetric(horizontal: 10),
                     decoration: ShapeDecoration(
                       shape: const StadiumBorder(),
                       color: palette.pillFill,
@@ -105,7 +105,9 @@ class StudioFloatingDock extends StatelessWidget {
     final selected = selectedIndex == index;
     final show = labels == NavigationDestinationLabelBehavior.alwaysShow ||
         (selected && labels == NavigationDestinationLabelBehavior.onlyShowSelected);
-    final color = selected ? palette.accent : palette.inkMuted;
+    final color = selected
+        ? palette.accent
+        : palette.ink.withValues(alpha: palette.dark ? .50 : .45);
     final icon = selected ? item.selectedIcon ?? item.icon : item.icon;
     final tap = item.enabled ? () => onDestinationSelected(index) : null;
     return Semantics(

@@ -9,7 +9,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:md3music/core/build_flags.dart';
 import 'package:md3music/core/layout/responsive_layout.dart';
 import 'package:md3music/providers/theme_provider.dart';
+import 'package:md3music/data/models/album.dart';
 import 'package:md3music/data/models/song.dart';
+import 'package:md3music/widgets/album_favorite_button.dart';
+import 'package:md3music/widgets/playlist_cover_hero.dart';
 import 'package:md3music/modules/discover/discover_page.dart';
 import 'package:md3music/modules/settings/cached_audio_page.dart';
 import 'package:md3music/modules/settings/settings_search_index.g.dart';
@@ -80,7 +83,9 @@ void main() {
       final night = StudioGlassPalette.fromScheme(const ColorScheme.dark(), style: style);
       expect(day.canvasBase.toARGB32(), light);
       expect(night.canvasBase.toARGB32(), dark);
-      expect(day.cardFillStrong, Colors.white);
+      expect(day.cardFillStrong, const Color(0xECFFFFFF));
+      expect(day.border, Colors.black.withValues(alpha: .048));
+      expect(day.cardShadows.map((s) => s.blurRadius), [26, 6]);
       expect(day.cardShadows, hasLength(2));
       expect(night.cardShadows, hasLength(1));
     }
@@ -174,7 +179,7 @@ void main() {
         find.descendant(of: card, matching: find.byType(DecoratedBox)),
       ).map((box) => box.decoration).whereType<BoxDecoration>();
       expect(boxes.any((box) => box.gradient is LinearGradient &&
-          box.border?.dimensions.horizontal == 2), isTrue);
+          box.border?.dimensions.horizontal == 1.2), isTrue);
       expect(boxes.any((box) => box.boxShadow?.isNotEmpty == true), isTrue);
     }
   });
@@ -264,7 +269,7 @@ void main() {
         final pill = find.byKey(const ValueKey('studio-dock-indicator'));
         final before = tester.getCenter(pill).dx;
         expect(tester.getSize(find.byType(StudioFloatingDock)).height, hidden ? 82 : 92);
-        expect(tester.getSize(pill).height, hidden ? 42 : 52);
+        expect(tester.getSize(pill).height, hidden ? 40 : 50);
         expect(tester.getSize(find.byType(StudioGlassCard)).height, hidden ? 52 : 62);
         expect(find.text('发现'), hidden ? findsNothing : findsOneWidget);
         expect(find.text('我的'), mode == NavigationDestinationLabelBehavior.alwaysShow
@@ -416,6 +421,87 @@ void main() {
     expect(tester.binding.hasScheduledFrame, isFalse);
   });
 
+  testWidgets('羽化层覆盖安全区，点击穿透且静止时不调度帧', (tester) async {
+    var taps = 0;
+    await tester.pumpWidget(MaterialApp(
+      home: MediaQuery(
+        data: const MediaQueryData(padding: EdgeInsets.only(top: 28)),
+        child: Stack(children: [
+          Positioned.fill(child: GestureDetector(
+            behavior: HitTestBehavior.opaque, onTap: () => taps++,
+          )),
+          const Positioned(top: 0, left: 0, right: 0, child: StudioTopFeatherScrim()),
+          const Positioned(bottom: 0, left: 0, right: 0, child: StudioBottomFeatherScrim()),
+        ]),
+      ),
+    ));
+    for (final (type, height, alphas) in [
+      (StudioTopFeatherScrim, 48.0, [.96, .72, 0.0]),
+      (StudioBottomFeatherScrim, 88.0, [0.0, .82, .98]),
+    ]) {
+      final layer = find.byType(type);
+      expect(tester.getSize(layer).height, height);
+      final box = tester.widget<Container>(
+        find.descendant(of: layer, matching: find.byType(Container)),
+      );
+      final gradient = (box.decoration! as BoxDecoration).gradient! as LinearGradient;
+      expect(gradient.colors, [for (final alpha in alphas) Colors.white.withValues(alpha: alpha)]);
+      await tester.tapAt(tester.getCenter(layer));
+    }
+    expect(taps, 2);
+    await tester.pumpAndSettle();
+    expect(tester.binding.hasScheduledFrame, isFalse);
+  });
+
+  testWidgets('无封面和空白地址均显示音符占位', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(
+      body: Row(children: [
+        SmartArtworkImage(size: 44),
+        SmartArtworkImage(size: 44, artworkUri: '  '),
+      ]),
+    )));
+    expect(find.byIcon(Icons.music_note_rounded), findsNWidgets(2));
+    expect(find.byType(Image), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final width in [320.0, 960.0]) {
+    testWidgets('新碟画廊在 $width 宽时保持两列方封面及收藏操作', (tester) async {
+      await tester.binding.setSurfaceSize(Size(width, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      int? opened;
+      final albums = List.generate(5, (i) => Album(
+        id: 'id-$i', name: '专辑 $i 很长很长的专辑名称', artist: '歌手 $i', songCount: 9,
+      ));
+      await tester.pumpWidget(MaterialApp(home: Scaffold(
+        body: SingleChildScrollView(
+          child: SizedBox(width: width, child: StudioAlbumGallery(
+            albums: albums, onTap: (index) => opened = index,
+          )),
+        ),
+      )));
+      await tester.pumpAndSettle();
+      final covers = find.byType(SmartArtworkImage);
+      expect(covers, findsNWidgets(4));
+      expect(find.byType(AlbumFavoriteButton), findsNWidgets(4));
+      expect(tester.widget<PlaylistCoverHero>(find.byType(PlaylistCoverHero).first).tag,
+          albumCoverHeroTag('id-0'));
+      final a = tester.getRect(covers.first);
+      final b = tester.getRect(covers.at(1));
+      final c = tester.getRect(covers.at(2));
+      expect(a.width, a.height);
+      expect(a.top, b.top);
+      expect(a.right, lessThan(b.left));
+      expect(a.left, c.left);
+      expect(a.bottom, lessThan(c.top));
+      await tester.tap(covers.at(1));
+      expect(opened, 1);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(tester.binding.transientCallbackCount, 0);
+    });
+  }
+
   testWidgets('每日画廊仅预览十二首，点最后一张从第十二首起播完整队列', (tester) async {
     final player = _Player();
     addTearDown(player.dispose);
@@ -427,8 +513,8 @@ void main() {
         home: Scaffold(body: StudioDailyGallery(songs: songs)),
       ),
     ));
-    expect(tester.getSize(find.byType(StudioDailyGallery)).height, 196);
-    expect(tester.widget<SmartArtworkImage>(find.byType(SmartArtworkImage).first).size, 140);
+    expect(tester.getSize(find.byType(StudioDailyGallery)).height, 214);
+    expect(tester.widget<SmartArtworkImage>(find.byType(SmartArtworkImage).first).size, 152);
     await tester.drag(find.byType(ListView), const Offset(-2000, 0));
     await tester.pumpAndSettle();
     expect(find.text('推荐 12'), findsNothing);

@@ -69,11 +69,11 @@ class _SmartArtworkImageState extends State<SmartArtworkImage> {
     if (widget.songId == null || widget.songId!.isEmpty) return;
     final String songId = widget.songId!;
     final int requestVersion = _localArtworkRequestVersion;
-    final uri = widget.artworkUri;
+    final uri = widget.artworkUri?.trim();
     // artworkUri 为 null（云盘歌曲封面内嵌、无 URL）或 http(s) 封面时，
     // 尝试从本地持久化读取封面（云盘歌曲播放时提取的内嵌封面）。
     // 其余类型（local:// / content:// 等）走各自的本地加载逻辑，不查本地持久化。
-    if (uri != null && !uri.startsWith('http://') && !uri.startsWith('https://')) {
+    if (uri != null && uri.isNotEmpty && !uri.startsWith('http://') && !uri.startsWith('https://')) {
       return;
     }
     final reader = SmartArtworkImage.localArtworkReader;
@@ -96,7 +96,7 @@ class _SmartArtworkImageState extends State<SmartArtworkImage> {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final uri = widget.artworkUri;
+    final uri = widget.artworkUri?.trim();
     // 缩略图解码：列表项封面仅显示 ~52px，但在线封面 URL 是 400×400 原图
     // （kugou_provider._stripArtworkUrl 把 {size} 替换为 400）。不带 cacheWidth
     // 会全尺寸解码（内存/解码时间浪费 ~6.6 倍），且 400×400 位图 ~640KB/张
@@ -110,7 +110,7 @@ class _SmartArtworkImageState extends State<SmartArtworkImage> {
             .clamp(32, 480);
 
     Widget child;
-    if (uri == null) {
+    if (uri == null || uri.isEmpty) {
       // 云盘歌曲封面内嵌、无 URL：优先显示本地已持久化封面
       // （播放过歌曲后，SmartArtworkImage 预查本地拿到了字节）
       if (_localArtworkBytes != null) {
@@ -120,8 +120,10 @@ class _SmartArtworkImageState extends State<SmartArtworkImage> {
           height: widget.size,
           fit: BoxFit.cover,
           cacheWidth: decodeWidth,
+          frameBuilder: _frame,
+          errorBuilder: (_, _, _) => _placeholder(colorScheme),
         );
-      } else if (widget.fallbackFilePath != null) {
+      } else if (widget.fallbackFilePath?.trim().isNotEmpty == true) {
         // URI 为空时，尝试用 fallbackFilePath 读内嵌封面
         child = LocalArtworkImage(
           filePath: widget.fallbackFilePath!,
@@ -150,7 +152,7 @@ class _SmartArtworkImageState extends State<SmartArtworkImage> {
     } else if (uri.startsWith('content://')) {
       // content:// URI 无法被 Image.network 加载（非 HTTP 协议），
       // 直接用 fallbackFilePath 走 LocalArtworkImage 懒加载内嵌封面
-      if (widget.fallbackFilePath != null) {
+      if (widget.fallbackFilePath?.trim().isNotEmpty == true) {
         child = LocalArtworkImage(
           filePath: widget.fallbackFilePath!,
           size: widget.size,
@@ -173,6 +175,8 @@ class _SmartArtworkImageState extends State<SmartArtworkImage> {
           height: isFill ? double.infinity : widget.size,
           fit: BoxFit.cover,
           cacheWidth: decodeWidth,
+          frameBuilder: _frame,
+          errorBuilder: (_, _, _) => _placeholder(colorScheme),
         );
       } else {
         child = Image.network(
@@ -181,19 +185,7 @@ class _SmartArtworkImageState extends State<SmartArtworkImage> {
           height: isFill ? double.infinity : widget.size,
           fit: BoxFit.cover,
           cacheWidth: decodeWidth,
-          // tv: 10-foot 图片占位审计补齐——占位符（loadingBuilder）与错误兜底
-          // （errorBuilder）原本就有，缺 fadeIn：首帧到达时从占位符硬切到图片，
-          // 电视上遍历长列表会成片突跳。frameBuilder 淡入 200ms；命中内存缓存
-          // （wasSynchronouslyLoaded）直接显示不淡入，滚动回访不闪。对触屏同样
-          // 是标准 Material 淡入行为，不按 kTvBuild 分叉。
-          frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
-            if (wasSynchronouslyLoaded) return child;
-            return AnimatedOpacity(
-              opacity: frame == null ? 0 : 1,
-              duration: const Duration(milliseconds: 200),
-              child: child,
-            );
-          },
+          frameBuilder: _frame,
           errorBuilder: (_, _, _) {
             // 在线加载失败：先尝试本地持久化兜底，再退到 fallbackFilePath / 占位符
             if (!_hasTriedLocalFallback) {
@@ -207,9 +199,11 @@ class _SmartArtworkImageState extends State<SmartArtworkImage> {
                 height: isFill ? double.infinity : widget.size,
                 fit: BoxFit.cover,
                 cacheWidth: decodeWidth,
+                frameBuilder: _frame,
+                errorBuilder: (_, _, _) => _placeholder(colorScheme),
               );
             }
-            if (widget.fallbackFilePath != null) {
+            if (widget.fallbackFilePath?.trim().isNotEmpty == true) {
               return LocalArtworkImage(
                 filePath: widget.fallbackFilePath!,
                 size: widget.size,
@@ -217,19 +211,6 @@ class _SmartArtworkImageState extends State<SmartArtworkImage> {
               );
             }
             return _placeholder(colorScheme);
-          },
-          loadingBuilder: (context, child, progress) {
-            if (progress == null) return child;
-            return Container(
-              width: isFill ? double.infinity : widget.size,
-              height: isFill ? double.infinity : widget.size,
-              color: colorScheme.surfaceContainerHighest,
-              child: Icon(
-                Icons.hourglass_empty,
-                size: isFill ? 40 : widget.size * 0.4,
-                color: colorScheme.onSurfaceVariant,
-              ),
-            );
           },
         );
       }
@@ -243,6 +224,7 @@ class _SmartArtworkImageState extends State<SmartArtworkImage> {
           height: isFill ? double.infinity : widget.size,
           fit: BoxFit.cover,
           cacheWidth: decodeWidth,
+          frameBuilder: _frame,
           errorBuilder: (_, _, _) => _placeholder(colorScheme),
         );
       } else {
@@ -256,15 +238,7 @@ class _SmartArtworkImageState extends State<SmartArtworkImage> {
         height: widget.size,
         fit: BoxFit.cover,
         cacheWidth: decodeWidth,
-        // tv: 与上方 http(s) 主路径同一 fadeIn（见那里的注释）。
-        frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
-          if (wasSynchronouslyLoaded) return child;
-          return AnimatedOpacity(
-            opacity: frame == null ? 0 : 1,
-            duration: const Duration(milliseconds: 200),
-            child: child,
-          );
-        },
+        frameBuilder: _frame,
         errorBuilder: (_, _, _) => _placeholder(colorScheme),
       );
     }
@@ -298,25 +272,9 @@ class _SmartArtworkImageState extends State<SmartArtworkImage> {
     }
   }
 
-  Widget _placeholder(ColorScheme colorScheme) {
-    // 无封面占位跟随主题莫奈色：与 LocalArtworkImage 的占位同口径——
-    // 底色 primaryContainer、音符 primary，避免本地音乐列表一整列灰格子
-    // 在开莫奈取色后不跟主题（smart 路径为在线失败/云盘无封面的兜底）。
-    return Container(
-      width: widget.size,
-      height: widget.size,
-      decoration: BoxDecoration(
-        color: colorScheme.primaryContainer,
-        borderRadius: BorderRadius.circular(widget.borderRadius),
-      ),
-      child: Icon(
-        Icons.music_note,
-        // size 为 infinity（列表/网格卡片按容器铺满）时不能直接乘比例：Icon 拿到
-        // 非有限字号会在 TextPainter 布局断言（`fontSize.isFinite`）。与上面
-        // loadingBuilder 的 isFill 分支取同一档 40。
-        size: widget.size.isFinite ? widget.size * 0.4 : 40,
-        color: colorScheme.primary,
-      ),
-    );
-  }
+  Widget _frame(BuildContext context, Widget image, int? frame, bool sync) =>
+      artworkFrame(context, image, frame, sync, widget.size, widget.borderRadius);
+
+  Widget _placeholder(ColorScheme cs) =>
+      artworkPlaceholder(cs, widget.size, widget.borderRadius);
 }

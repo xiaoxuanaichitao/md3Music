@@ -18,6 +18,7 @@ import '../../data/repositories/collected_playlist_store.dart';
 import '../../providers/player_provider.dart';
 import '../../providers/playlist_collection_notifier.dart';
 import '../../providers/theme_provider.dart';
+import '../../widgets/studio_motion/studio_glass.dart';
 import '../../services/kugou_api/kugou_api_client.dart';
 import '../../services/kugou_api/kugou_models.dart';
 import '../../widgets/glass/glass_controls.dart';
@@ -475,13 +476,22 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
   // ==================== UI ====================
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: kLiquidGlassEnabled,
+    builder: (context, _) => _buildDetail(context),
+  );
+
+  Widget _buildDetail(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
-    final useBackgroundImage =
-        context.watch<ThemeProvider>().useBackgroundImage;
-    // 字段级 fallback：API 返回的 albumDetail 优先，但其 artworkUri 为 null 时
-    // 保留传入的 widget.album.artworkUri（即 song.artworkUri），避免丢失初始封面
+    final theme = context.watch<ThemeProvider>();
+    final useBackgroundImage = theme.useBackgroundImage;
+    final studio = studioSurfaceEnabled(context);
+    final solid = studio && theme.studioCanvasStyle != StudioCanvasStyle.followTheme;
+    final fade = ((_scrollOffset -
+            (DetailPaneContent.headerHeight(context, 280) - kToolbarHeight)) / 60.0)
+        .clamp(0.0, 1.0);
+    // 详情没有封面时保留入口传来的专辑图。
     final apiAlbum = _albumDetail?.toAlbum();
     final displayAlbum = apiAlbum != null
         ? (apiAlbum.artworkUri == null && widget.album.artworkUri != null
@@ -522,16 +532,9 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                                         kLiquidGlassEnabled.value) ||
                                     useBackgroundImage
                                 ? Colors.transparent
-                                : colorScheme.surface.withValues(
-                                    alpha: ((_scrollOffset -
-                                                (DetailPaneContent.headerHeight(
-                                                      context,
-                                                      280,
-                                                    ) -
-                                                    kToolbarHeight)) /
-                                            60.0)
-                                        .clamp(0.0, 1.0),
-                                  ),
+                                : solid
+                                    ? StudioGlassPalette.of(context).canvasBase.withValues(alpha: fade * .94)
+                                    : colorScheme.surface.withValues(alpha: fade),
                             surfaceTintColor: Colors.transparent,
                             scrolledUnderElevation: 0,
                             actions: [
@@ -585,11 +588,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                                 ),
                             ],
                             title: Opacity(
-                              opacity: ((_scrollOffset - (DetailPaneContent.headerHeight(
-                                                  context,
-                                                  280 ,
-                                                ) - kToolbarHeight)) / 60.0)
-                                  .clamp(0.0, 1.0),
+                              opacity: fade,
                               child: Text(
                                 displayAlbum.name,
                                 maxLines: 1,
@@ -689,7 +688,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                                     children: [
                                       Container(
                                         decoration: BoxDecoration(
-                                          gradient: LinearGradient(
+                                          gradient: solid ? null : LinearGradient(
                                             begin: Alignment.topCenter,
                                             end: Alignment.bottomCenter,
                                             colors: [
@@ -726,6 +725,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                                               : null,
                                         ),
                                         child: SafeArea(
+                                          bottom: !studio,
                                           child: Padding(
                                             padding: const EdgeInsets.fromLTRB(
                                               AppSpacing.xl,
@@ -1143,9 +1143,9 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                           // 宿主已把悬浮播放器高度合入底部 padding，这里显式补成可滚动空间，
                           // 让专辑最后一首歌也能滚到悬浮条上方。
                           SliverToBoxAdapter(
-                            child: SizedBox(
-                              height: MediaQuery.paddingOf(context).bottom,
-                            ),
+                            child: Builder(builder: (inner) => SizedBox(
+                              height: MediaQuery.paddingOf(inner).bottom,
+                            )),
                           ),
                         ],
                       ),

@@ -107,6 +107,8 @@ class _LocalArtworkImageState extends State<LocalArtworkImage> {
           height: isFill ? double.infinity : widget.size,
           fit: BoxFit.cover,
           cacheWidth: decodeWidth,
+          frameBuilder: _frame,
+          errorBuilder: (_, _, _) => _placeholder(colorScheme),
         ),
       );
     }
@@ -118,7 +120,7 @@ class _LocalArtworkImageState extends State<LocalArtworkImage> {
     }
 
     // 加载中或无封面：显示占位符
-    return _placeholder(colorScheme, loading: !_loaded);
+    return _placeholder(colorScheme);
   }
 
   /// 在线封面（匹配结果）：加载失败时回落内嵌封面（有则显示），再退占位符。
@@ -141,16 +143,7 @@ class _LocalArtworkImageState extends State<LocalArtworkImage> {
         height: isFill ? double.infinity : widget.size,
         fit: BoxFit.cover,
         cacheWidth: decodeWidth,
-        // tv: 与 SmartArtworkImage 的网络封面同款 fadeIn（200ms 淡入，
-        // 命中内存缓存不淡入），避免占位符到图片硬切突跳。
-        frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
-          if (wasSynchronouslyLoaded) return child;
-          return AnimatedOpacity(
-            opacity: frame == null ? 0 : 1,
-            duration: const Duration(milliseconds: 200),
-            child: child,
-          );
-        },
+        frameBuilder: _frame,
         errorBuilder: (_, _, _) {
           if (_bytes != null) {
             return Image.memory(
@@ -159,6 +152,8 @@ class _LocalArtworkImageState extends State<LocalArtworkImage> {
               height: isFill ? double.infinity : widget.size,
               fit: BoxFit.cover,
               cacheWidth: decodeWidth,
+              frameBuilder: _frame,
+              errorBuilder: (_, _, _) => _placeholder(colorScheme),
             );
           }
           return _placeholder(colorScheme);
@@ -167,29 +162,39 @@ class _LocalArtworkImageState extends State<LocalArtworkImage> {
     );
   }
 
-  Widget _placeholder(ColorScheme colorScheme, {bool loading = false}) {
-    final isFill = widget.size == double.infinity;
-    // 无封面占位跟随主题莫奈色：底色用 primaryContainer（动态主色的浅容器），
-    // 音符用 primary；此前固定 surfaceContainerHighest 灰底 + 灰音符，开启
-    // 封面取色/莫奈取色后一整列灰格子不跟主题（本地音乐页最明显）。
-    // 加载中的沙漏保持低调用 onSurfaceVariant，与加载完成态区分。
-    return Container(
-      width: isFill ? double.infinity : widget.size,
-      height: isFill ? double.infinity : widget.size,
-      decoration: BoxDecoration(
-        color: colorScheme.primaryContainer,
-        borderRadius: BorderRadius.circular(widget.borderRadius),
-      ),
-      child: Icon(
-        loading ? Icons.hourglass_empty : Icons.music_note,
-        size: isFill ? 40 : widget.size * 0.4,
-        color: loading
-            ? colorScheme.onSurfaceVariant
-            : colorScheme.primary,
-      ),
-    );
-  }
+  Widget _frame(BuildContext context, Widget image, int? frame, bool sync) =>
+      artworkFrame(context, image, frame, sync, widget.size, widget.borderRadius);
+
+  Widget _placeholder(ColorScheme cs) =>
+      artworkPlaceholder(cs, widget.size, widget.borderRadius);
 }
+
+/// 字节下载完成到解码出第一帧之间也保留占位。缓存命中时无需转场。
+Widget artworkFrame(BuildContext context, Widget image, int? frame, bool sync,
+    double size, double radius) {
+  if (sync) return image;
+  final face = frame == null
+      ? artworkPlaceholder(Theme.of(context).colorScheme, size, radius)
+      : image;
+  if (MediaQuery.disableAnimationsOf(context)) return face;
+  return AnimatedSwitcher(duration: const Duration(milliseconds: 200), child: face);
+}
+
+Widget artworkPlaceholder(ColorScheme cs, double size, double radius) => Container(
+  width: size,
+  height: size,
+  decoration: BoxDecoration(
+    color: cs.surfaceContainerHighest.withValues(alpha: .65),
+    borderRadius: BorderRadius.circular(radius),
+    border: Border.all(color: cs.onSurface.withValues(alpha: .06), width: .5),
+  ),
+  alignment: Alignment.center,
+  child: Icon(
+    Icons.music_note_rounded,
+    size: size.isFinite ? size * .4 : 40,
+    color: cs.onSurfaceVariant.withValues(alpha: .62),
+  ),
+);
 
 /// 判断 artworkUri 是否为本地封面标识（`local://<filePath>`）。
 bool isLocalArtwork(String? artworkUri) {

@@ -1224,6 +1224,41 @@ class _FavoritesPageState extends State<FavoritesPage>
     final textTheme = Theme.of(context).textTheme;
     final bool crystal = isCrystalUi(context);
     // 批量管理模式下拦截系统返回：退出管理模式而非退出 App
+    final actions = <Widget>[
+      // 常规态提供单列 / 双列显示切换按钮；批量管理模式下保留删除按钮。
+      if (_tabController.index == 0 && !_isManaging && !kTvBuild &&
+          _playlists.isNotEmpty &&
+          (_reorderingGroup == 0 || _reorderingGroup == _bothGroups))
+        _buildSortButton(),
+      if (_gallery)
+        Padding(
+          padding: const EdgeInsets.only(right: 10),
+          child: StudioGlassCircleButton(
+            icon: _twoColumn ? Icons.view_list_outlined : Icons.grid_view,
+            tooltip: _twoColumn ? '切换为单列显示' : '切换为双列显示',
+            onPressed: _toggleTwoColumn,
+          ),
+        )
+      else if (_browsing)
+        Padding(
+          padding: const EdgeInsets.only(right: 4),
+          child: ColumnToggleButton(
+            twoColumn: _twoColumn,
+            onToggle: _toggleTwoColumn,
+          ),
+        ),
+      if (_isManaging)
+        AppIconButton(
+          icon: const Icon(Icons.delete),
+          onPressed: _managingTab == 1
+              ? _deleteSelectedAlbums
+              : _deleteSelectedPlaylists,
+        ),
+    ];
+    final masthead = StudioMasthead(
+      '我的收藏',
+      actions: actions,
+    );
     return PopScope(
       canPop: !_isManaging,
       onPopInvokedWithResult: (didPop, result) {
@@ -1235,7 +1270,7 @@ class _FavoritesPageState extends State<FavoritesPage>
         extendBodyBehindAppBar: glassAppBarFloats(),
         // 五件套统一走 [glassAppBar]。本页顶栏有页签（bottom），遮罩只能
         // 盖到「状态栏 + 工具栏」，否则页签被糊住、透不出下方内容。
-        appBar: glassAppBar(
+        appBar: _gallery ? null : glassAppBar(
           context,
           leading: glassBackLeading(context),
           maskHeight: glassAppBarMaskHeight(context),
@@ -1262,39 +1297,22 @@ class _FavoritesPageState extends State<FavoritesPage>
                     fontWeight: FontWeight.w600,
                   ),
                 ),
-          actions: [
-            // 常规态提供单列 / 双列显示切换按钮；批量管理模式下保留删除按钮。
-            if (_tabController.index == 0 && !_isManaging && !kTvBuild &&
-                _playlists.isNotEmpty &&
-                (_reorderingGroup == 0 || _reorderingGroup == _bothGroups))
-              _buildSortButton(),
-            if (_gallery)
-              Padding(
-                padding: const EdgeInsets.only(right: 10),
-                child: StudioGlassCircleButton(
-                  icon: _twoColumn ? Icons.view_list_outlined : Icons.grid_view,
-                  tooltip: _twoColumn ? '切换为单列显示' : '切换为双列显示',
-                  onPressed: _toggleTwoColumn,
-                ),
-              )
-            else if (_browsing)
-              Padding(
-                padding: const EdgeInsets.only(right: 4),
-                child: ColumnToggleButton(
-                  twoColumn: _twoColumn,
-                  onToggle: _toggleTwoColumn,
-                ),
-              ),
-            if (_isManaging)
-              AppIconButton(
-                icon: const Icon(Icons.delete),
-                onPressed: _managingTab == 1
-                    ? _deleteSelectedAlbums
-                    : _deleteSelectedPlaylists,
-              ),
-          ],
+          actions: actions,
         ),
-        body: NotificationListener<ScrollNotification>(
+        body: _gallery
+            ? studioPageBody(true, NestedScrollView(
+                headerSliverBuilder: (context, _) => [
+                  SliverToBoxAdapter(
+                    child: ContentWidth(child: Column(children: [
+                      masthead,
+                      _buildTabStrip(textTheme),
+                      _buildOfflineBanner(),
+                    ])),
+                  ),
+                ],
+                body: ContentWidth(child: _buildTabPages(0)),
+              ))
+            : NotificationListener<ScrollNotification>(
           // 只看纵向滚动：TabBarView 横滑切 tab 的 PageView 滚动要放过。
           onNotification: _onVerticalScroll,
           // 玻璃态把页签/离线横幅改成**浮层头部**，列表铺满整页从它背后滚过；
@@ -1346,20 +1364,22 @@ class _FavoritesPageState extends State<FavoritesPage>
             // **必须显式读**：三处列表都自带 padding（底部要叠系统净空与胶囊
             // 避让），ScrollView 一旦收到非 null padding 就不再消费 MediaQuery。
             final double top = MediaQuery.paddingOf(inner).top;
-            return TabBarView(
-              controller: _tabController,
-              physics: const TabSnapPhysics(),
-              children: [
-                _buildPlaylistsTab(top),
-                _buildAlbumsTab(top),
-                _buildArtistsTab(top),
-              ],
-            );
+            return _buildTabPages(top);
           },
         ),
       ),
     );
   }
+
+  Widget _buildTabPages(double top) => TabBarView(
+    controller: _tabController,
+    physics: const TabSnapPhysics(),
+    children: [
+      _buildPlaylistsTab(top),
+      _buildAlbumsTab(top),
+      _buildArtistsTab(top),
+    ],
+  );
 
   /// 非玻璃态 body：改造前的结构原样保留（顶部内衬恒 0、头部占位）。
   Widget _buildMaterialBody(TextTheme textTheme, {bool crystal = false}) {
@@ -1377,15 +1397,7 @@ class _FavoritesPageState extends State<FavoritesPage>
           // 主要来源之一）。与其它页面同走 ContentWidth（92% 居中，
           // 手机端无变化），只做限宽、不改任何行结构或交互。
           child: ContentWidth(
-            child: TabBarView(
-              controller: _tabController,
-              physics: const TabSnapPhysics(),
-              children: [
-                _buildPlaylistsTab(0),
-                _buildAlbumsTab(0),
-                _buildArtistsTab(0),
-              ],
-            ),
+            child: _buildTabPages(0),
           ),
         ),
       ],
@@ -1528,7 +1540,8 @@ class _FavoritesPageState extends State<FavoritesPage>
       child: M3EPullToRefreshIndicator(
         onRefresh: () => _loadPlaylists(forceNoCache: true, showLoading: false),
         child: ListView(
-          controller: _scrollController,
+          controller: _gallery ? null : _scrollController,
+          primary: _gallery ? true : null,
           // 内容不满一屏时也能下拉（M3EPullToRefreshIndicator 依赖 overscroll）
           physics: const AlwaysScrollableScrollPhysics(),
           // 底部叠加系统手势条（小横条）高度，避免末项被压住；
@@ -2162,6 +2175,7 @@ class _FavoritesPageState extends State<FavoritesPage>
       return Md3PullToRefresh(
         onRefresh: () => _loadAlbums(noCache: true, showLoading: false),
         child: ListView.builder(
+          primary: _gallery ? true : null,
           physics: const AlwaysScrollableScrollPhysics(),
           padding: listPadding,
           itemCount: rowCount,
@@ -2201,6 +2215,7 @@ class _FavoritesPageState extends State<FavoritesPage>
     return Md3PullToRefresh(
       onRefresh: () => _loadAlbums(noCache: true, showLoading: false),
       child: ListView.builder(
+        primary: _gallery ? true : null,
         physics: const AlwaysScrollableScrollPhysics(),
         padding: listPadding,
         itemCount: _albums.length,
@@ -2427,6 +2442,7 @@ class _FavoritesPageState extends State<FavoritesPage>
       return Md3PullToRefresh(
         onRefresh: () => _loadArtists(noCache: true, showLoading: false),
         child: ListView.builder(
+          primary: _gallery ? true : null,
           physics: const AlwaysScrollableScrollPhysics(),
           padding: listPadding,
           itemCount: rowCount,
@@ -2458,6 +2474,7 @@ class _FavoritesPageState extends State<FavoritesPage>
     return Md3PullToRefresh(
       onRefresh: () => _loadArtists(noCache: true, showLoading: false),
       child: ListView.builder(
+        primary: _gallery ? true : null,
         physics: const AlwaysScrollableScrollPhysics(),
         padding: listPadding,
         itemCount: _artists.length,

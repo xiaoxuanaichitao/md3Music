@@ -545,7 +545,7 @@ MorphBarLayout resolveMorphBarLayout({
   );
   final double barRadius = l(studio ? 20 : 0, BottomChromeDimens.discDiameter / 2);
   final inset = studio ? 8.0 : kMorphResidentSideInset;
-  final top = studio ? 8.0 : kMorphResidentCoverTop;
+  final top = studio ? 7.0 : kMorphResidentCoverTop;
 
   // 封面盒（条内局部）：两端都锚在**可见封面**的真实左上角 —— 常驻条 left = 4
   // （内容行内缩 4）、胶囊 left = 3（64 盒里 58 封面居中）；圆盘端封面 56 在
@@ -604,7 +604,7 @@ MorphBarLayout resolveMorphBarLayout({
     // 0/0（行居中于 64）。上行内缩取 `kMorphResidentCoverTop`（= 4，与封面顶端
     // 同源）——恒等于常驻条真身行盒，旧注释写的 2/2 与实际值不符。
     rowTop: l(top, 0.0),
-    rowBottom: l(studio ? 8 : 2, 0.0),
+    rowBottom: l(studio ? 7 : 2, 0.0),
     progressHeight: l(kPlayerBarProgressLineStroke, barHeight),
     lyricOpacity: 1.0 - t,
     lyricWidthFactor: 1.0 - t,
@@ -758,8 +758,13 @@ class PlayerBarTransport extends StatelessWidget {
       tooltip: studio ? (player.isPlaying ? '暂停' : '播放') : null,
       style: studio
           ? IconButton.styleFrom(
-              backgroundColor: cs.primary,
-              foregroundColor: cs.onPrimary,
+              fixedSize: const Size.square(36),
+              minimumSize: const Size.square(36),
+              padding: EdgeInsets.zero,
+              backgroundColor: cs.primary.withValues(
+                alpha: cs.brightness == Brightness.dark ? .24 : .13,
+              ),
+              foregroundColor: cs.primary,
               shape: const CircleBorder(),
             )
           : null,
@@ -1268,16 +1273,21 @@ class _MorphBarLayerState extends State<_MorphBarLayer> {
                       top: layout.coverTop,
                       width: layout.coverSize,
                       height: layout.coverSize,
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(layout.coverRadius),
-                        child: Transform.rotate(
-                          angle: layout.coverRotation,
-                          child: FittedBox(
-                            fit: BoxFit.fill,
-                            child: SizedBox(
-                              width: kMorphCapsuleCoverSize,
-                              height: kMorphCapsuleCoverSize,
-                              child: _MorphCoverArtwork(song: song),
+                      child: Container(
+                        foregroundDecoration: studio
+                            ? studioCoverBorder(colorScheme, layout.coverRadius)
+                            : null,
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(layout.coverRadius),
+                          child: Transform.rotate(
+                            angle: layout.coverRotation,
+                            child: FittedBox(
+                              fit: BoxFit.fill,
+                              child: SizedBox(
+                                width: kMorphCapsuleCoverSize,
+                                height: kMorphCapsuleCoverSize,
+                                child: _MorphCoverArtwork(song: song),
+                              ),
                             ),
                           ),
                         ),
@@ -1369,7 +1379,7 @@ Rect _fallbackResidentRect(
   bool studio = false,
 }) {
   final inset = studio ? 14.0 : 0.0;
-  final barHeight = kMorphResidentBarHeight + (studio ? 10 : 0);
+  final barHeight = kMorphResidentBarHeight + (studio ? 8 : 0);
   final double bottom = (height - safeBottom - navBarHeight - (studio ? 8 : 0))
       .clamp(0.0, height);
   final double left = (leadingReserve + inset).clamp(0.0, width);

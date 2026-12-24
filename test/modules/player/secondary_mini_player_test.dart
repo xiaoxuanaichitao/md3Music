@@ -552,10 +552,18 @@ void main() {
       findsOneWidget,
       reason: '关闭后二级页面应回退为底部常驻播放条（与主页同一条）',
     );
+    expect(find.byType(StudioResidentPlayerStack), findsOneWidget);
+    expect(probedBottom, closeTo(74.0, .5));
+
+    final theme = tester.element(find.byType(MiniPlayer)).read<ThemeProvider>();
+    await theme.setTaoToneStudioEnabled(false);
+    await tester.pump();
+    expect(find.byType(StudioResidentPlayerStack), findsNothing);
+    expect(find.byType(MiniPlayer), findsOneWidget);
     expect(
       probedBottom,
       closeTo(0.0, 0.5),
-      reason: '回落形态用 Column（真实布局空间）承载，无需注入底部预留',
+      reason: '普通模式由 Column 为常驻条占位，无需注入底部预留',
     );
 
     await tester.pumpWidget(const SizedBox());

@@ -25,6 +25,7 @@ import '../../providers/favorites_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../providers/playlist_collection_notifier.dart';
 import '../../providers/theme_provider.dart';
+import '../../widgets/studio_motion/studio_glass.dart';
 import '../../services/kugou_api/kugou_api_client.dart';
 import '../../services/kugou_api/kugou_models.dart';
 import '../../widgets/alphabet_index_bar.dart';
@@ -212,8 +213,9 @@ class _PlaylistPageState extends State<PlaylistPage> {
 
   /// 顶栏渐变起点/窗口：与主页 [ScrollAwareAppBar] 同口径的 alpha 渐变，
   /// 仅在 offset 越过 header 折叠点时渐变，窗口 60px（与原版一致）。
-  double get _appBarFadeStart =>
-      DetailPaneContent.headerHeight(context, 280 ) - kToolbarHeight;
+  double _expandedHeight = 280;
+  double get _appBarFadeStart => _expandedHeight - kToolbarHeight;
+
   static const double _appBarFadeRange = 60;
 
   /// 连续渐变进度（0→1），量化到 60 档：滚动时只在跨档时重建顶栏，
@@ -1223,7 +1225,12 @@ class _PlaylistPageState extends State<PlaylistPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: kLiquidGlassEnabled,
+    builder: (context, _) => _buildDetail(context),
+  );
+
+  Widget _buildDetail(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     // 「我喜欢」（默认收藏）歌单本身无封面：头部封面套用与收藏页一致的
@@ -1249,13 +1256,21 @@ class _PlaylistPageState extends State<PlaylistPage> {
         }
       }
     }
+    final theme = context.watch<ThemeProvider>();
+    final studio = studioSurfaceEnabled(context);
+    final theater = studio && !_isMultiSelectMode && _trackOrder == null;
+    final solid = studio && theme.studioCanvasStyle != StudioCanvasStyle.followTheme;
+    final scaler = MediaQuery.textScalerOf(context);
+    final cover = _theaterCoverSize(context);
+    // 工具栏和上下间距共 80dp，标题预留两行，副信息一行。
+    _expandedHeight = theater
+        ? 80 + cover + scaler.scale(24) * 2.4 + scaler.scale(13) * 1.4
+        : DetailPaneContent.headerHeight(context, 280);
     final displayPlaylist = widget.playlist.copyWith(
       songs: _songs,
       artworkUri: effectiveArtwork,
     );
-    final useBackgroundImage = context
-        .watch<ThemeProvider>()
-        .useBackgroundImage;
+    final useBackgroundImage = theme.useBackgroundImage;
 
     // 可选扩展：筛选/变换状态变更时重建本页（默认监听空信号，无额外开销）
     return ListenableBuilder(
@@ -1305,6 +1320,8 @@ class _PlaylistPageState extends State<PlaylistPage> {
                               displayPlaylist,
                               useBackgroundImage,
                               fade,
+                              theater,
+                              solid,
                             ),
                           ),
                         // 歌单介绍（默认折叠，最多显示2行，带动画）
@@ -1468,50 +1485,19 @@ class _PlaylistPageState extends State<PlaylistPage> {
                                 horizontal: AppSpacing.lg,
                                 vertical: AppSpacing.sm,
                               ),
-                              child: Row(
+                              child: theater ? _studioActions(colorScheme) : Row(
                                 children: [
                                   Expanded(
                                     child: FilledButton.icon(
-                                      onPressed: _trackOrder != null ? null : () {
-                                        final songs = _displaySongs;
-                                        if (songs.isNotEmpty) {
-                                          context
-                                              .read<PlayerProvider>()
-                                              .playOnlinePlaylist(
-                                                songs,
-                                                0,
-                                                // 整单播放入口：标记队列来源歌单
-                                                playingSourcePlaylistId:
-                                                    widget.playlist.id,
-                                              );
-                                        }
-                                      },
+                                      onPressed: _trackOrder != null ? null : _playTracks,
                                       icon: const Icon(Icons.play_arrow),
-                                      label: Text(
-                                        '播放全部${_isSearching && _searchQuery.isNotEmpty ? ' (${_displaySongs.length})' : ''}',
-                                      ),
+                                      label: Text(_playLabel),
                                     ),
                                   ),
                                   const Gap(AppSpacing.md),
                                   Expanded(
                                     child: OutlinedButton.icon(
-                                      onPressed: _trackOrder != null ? null : () {
-                                        final songs = _displaySongs;
-                                        if (songs.isNotEmpty) {
-                                          final shuffled = List<Song>.from(
-                                            songs,
-                                          )..shuffle();
-                                          context
-                                              .read<PlayerProvider>()
-                                              .playOnlinePlaylist(
-                                                shuffled,
-                                                0,
-                                                // 随机整单播放：同样标记队列来源歌单
-                                                playingSourcePlaylistId:
-                                                    widget.playlist.id,
-                                              );
-                                        }
-                                      },
+                                      onPressed: _trackOrder != null ? null : () => _playTracks(shuffle: true),
                                       icon: const Icon(Icons.shuffle),
                                       label: const Text('随机播放'),
                                     ),
@@ -1519,15 +1505,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
                                   const Gap(AppSpacing.sm),
                                   IconButton.filledTonal(
                                     tooltip: '批量下载歌曲',
-                                    onPressed: _trackOrder != null
-                                        ? null
-                                        : () => SongDownloadService
-                                              .showBatchDownloadDialog(
-                                                context,
-                                                _displaySongs,
-                                                playlistTitle:
-                                                    widget.playlist.name,
-                                              ),
+                                    onPressed: _trackOrder != null ? null : _downloadTracks,
                                     icon: const Icon(Icons.download_rounded),
                                   ),
                                   // 红心收藏按钮：搜索/发现页需要收藏功能，保留显示；
@@ -1698,6 +1676,111 @@ class _PlaylistPageState extends State<PlaylistPage> {
     );
   }
 
+  double _theaterCoverSize(BuildContext context) =>
+      (MediaQuery.sizeOf(context).width - 80).clamp(96.0, 184.0);
+
+  void _showStudioMore(bool showTrackOrder) {
+    showGlassModalSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheet) {
+        Widget option(IconData icon, String title, VoidCallback? action) => ListTile(
+          leading: Icon(icon),
+          title: Text(title),
+          enabled: action != null,
+          onTap: action == null ? null : () {
+            Navigator.pop(sheet);
+            action();
+          },
+        );
+        final canReorder = !_isLoading && !_orderSaving && _sortBy == PlaylistSongSort.time;
+        return SafeArea(
+          child: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              if (showTrackOrder)
+                option(Icons.sort, _sortBy == PlaylistSongSort.time
+                    ? '自由排序' : '请先切换为歌单顺序', canReorder ? _editTrackOrder : null),
+              option(Icons.comment_outlined, '评论', () => _showCommentsSheet(context)),
+              option(Icons.my_location, '定位正在播放', _scrollToPlayingSong),
+              if (!widget.isAlbum && !widget.isUserCreated)
+                option(Icons.auto_awesome, '相似歌单', () => _showSimilarPlaylists(context)),
+            ]),
+          ),
+        );
+      },
+    );
+  }
+
+  void _playTracks({bool shuffle = false}) {
+    final songs = _displaySongs;
+    if (songs.isEmpty) return;
+    context.read<PlayerProvider>().playOnlinePlaylist(
+      shuffle ? (List<Song>.of(songs)..shuffle()) : songs,
+      0,
+      playingSourcePlaylistId: widget.playlist.id,
+    );
+  }
+
+  Widget _studioActions(ColorScheme cs) {
+    final tint = cs.primary.withValues(alpha: .10);
+    Widget playButton(bool shuffle) => Expanded(
+      child: SizedBox(
+        height: 46,
+        child: FilledButton(
+          style: FilledButton.styleFrom(
+            elevation: 0,
+            backgroundColor: shuffle ? tint : cs.primary,
+            foregroundColor: shuffle ? cs.primary : cs.onPrimary,
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            shape: const StadiumBorder(),
+          ),
+          onPressed: () => _playTracks(shuffle: shuffle),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(shuffle ? Icons.shuffle : Icons.play_arrow, size: 20),
+              const Gap(4),
+              Text(shuffle ? '随机播放' : _playLabel),
+            ]),
+          ),
+        ),
+      ),
+    );
+    Widget circle(String label, IconData icon, VoidCallback onPressed) => SizedBox.square(
+      dimension: 46,
+      child: IconButton(
+        tooltip: label,
+        style: IconButton.styleFrom(
+          backgroundColor: tint, foregroundColor: cs.primary, shape: const CircleBorder(),
+        ),
+        onPressed: onPressed,
+        icon: Icon(icon),
+      ),
+    );
+    return Row(children: [
+      playButton(false),
+      const Gap(8),
+      playButton(true),
+      const Gap(8),
+      circle('批量下载歌曲', Icons.download_rounded, _downloadTracks),
+      if (!widget.isInMyFavorites && !widget.isUserCreated) ...[
+        const Gap(8),
+        circle(_isCollected ? '取消收藏' : '收藏歌单',
+            _isCollected ? Icons.favorite : Icons.favorite_border,
+            _isCollected ? _uncollectPlaylist : _collectPlaylist),
+      ],
+    ]);
+  }
+
+  String get _playLabel =>
+      '播放全部${_isSearching && _searchQuery.isNotEmpty ? ' (${_displaySongs.length})' : ''}';
+
+  void _downloadTracks() {
+    SongDownloadService.showBatchDownloadDialog(
+      context, _displaySongs, playlistTitle: widget.playlist.name,
+    );
+  }
+
   /// 顶栏 SliverAppBar：背景/标题依赖连续渐变进度 [fade]（量化 60 档），
   /// 由 `ValueListenableBuilder<double>` 在跨档时局部重建——滚动中绝大多数
   /// 帧零重建；背景用主页同款 alpha 渐变（surface.withValues(alpha: t)），
@@ -1709,20 +1792,24 @@ class _PlaylistPageState extends State<PlaylistPage> {
     Playlist displayPlaylist,
     bool useBackgroundImage,
     double fade,
+    bool theater,
+    bool solid,
   ) {
     final showTrackOrder = !widget.isAlbum &&
         (widget.isUserCreated || widget.isDefaultFavorite) &&
         KugouApiClient().isLoggedIn && _songs.isNotEmpty;
     final bool glass = kLiquidGlassSupported && kLiquidGlassEnabled.value;
     return SliverAppBar(
-      expandedHeight: DetailPaneContent.headerHeight(context, 280),
+      expandedHeight: _expandedHeight,
       pinned: true,
       // 玻璃模式：顶栏透明，滚动内容从栏下透出供玻璃按钮折射；
       // 背景图模式恒透明透出壁纸；其余走主页同款 surface alpha 渐变
       // （不再 Color.lerp 中点发灰）。
       backgroundColor: glass || useBackgroundImage
           ? Colors.transparent
-          : colorScheme.surface.withValues(alpha: fade),
+          : solid
+              ? StudioGlassPalette.of(context).canvasBase.withValues(alpha: fade * .94)
+              : colorScheme.surface.withValues(alpha: fade),
       surfaceTintColor: Colors.transparent,
       scrolledUnderElevation: 0,
       // 保留完整头部（封面/渐变）：玻璃模式下它本身就是被折射的内容，
@@ -1733,12 +1820,14 @@ class _PlaylistPageState extends State<PlaylistPage> {
         textTheme,
         displayPlaylist,
         useBackgroundImage,
+        theater,
+        solid,
       ),
       leading: glassBackLeading(context),
       actions: [
         // 可选扩展：宿主注入的额外操作按钮（默认无）
         ...?PlaylistPage.extraAppBarActionsBuilder?.call(context),
-        if (showTrackOrder)
+        if (!theater && showTrackOrder)
           AppIconButton(
             tooltip: _sortBy != PlaylistSongSort.time
                 ? '请先切换为歌单顺序'
@@ -1754,23 +1843,24 @@ class _PlaylistPageState extends State<PlaylistPage> {
           ),
         if (_songs.isNotEmpty && _trackOrder == null)
           AppIconButton(
+            tooltip: theater ? (_isSearching ? '关闭搜索' : '搜索') : null,
             icon: Icon(_isSearching ? Icons.close : Icons.search),
             onPressed: _toggleSearch,
           ),
-        if (_songs.isNotEmpty && _trackOrder == null)
+        if (!theater && _songs.isNotEmpty && _trackOrder == null)
           AppIconButton(
             icon: const Icon(Icons.comment_outlined),
             onPressed: () => _showCommentsSheet(context),
             tooltip: '评论',
           ),
-        if (_songs.isNotEmpty && _trackOrder == null)
+        if (!theater && _songs.isNotEmpty && _trackOrder == null)
           AppIconButton(
             icon: const Icon(Icons.my_location),
             onPressed: _scrollToPlayingSong,
             tooltip: '定位正在播放',
           ),
         // 专辑详情（isAlbum）与用户自建歌单（isUserCreated）不展示相似歌单
-        if (_songs.isNotEmpty &&
+        if (!theater && _songs.isNotEmpty &&
             !widget.isAlbum &&
             !widget.isUserCreated &&
             _trackOrder == null)
@@ -1817,6 +1907,12 @@ class _PlaylistPageState extends State<PlaylistPage> {
               _saveSortPreference();
             },
           ),
+        if (theater && _songs.isNotEmpty)
+          AppIconButton(
+            tooltip: '更多',
+            icon: const Icon(Icons.more_horiz_rounded),
+            onPressed: () => _showStudioMore(showTrackOrder),
+          ),
       ],
       // pinned 后顶栏标题：与背景同一渐变进度连续淡入（主页同款口径）。
       title: Opacity(
@@ -1842,6 +1938,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
   String? _cachedFsCreator;
   int _cachedFsSongCount = -1;
   bool? _cachedFsUseBgImage;
+  (bool, bool, double)? _cachedHeaderLayout;
   bool? _cachedFsCrystalUi;
   ColorScheme? _cachedFsColorScheme;
 
@@ -1851,9 +1948,13 @@ class _PlaylistPageState extends State<PlaylistPage> {
     TextTheme textTheme,
     Playlist displayPlaylist,
     bool useBackgroundImage,
+    bool theater,
+    bool solid,
   ) {
+    final layout = (theater, solid, _expandedHeight);
     final bool crystal = isCrystalUi(context);
     if (_cachedFlexibleSpace != null &&
+        _cachedHeaderLayout == layout &&
         _cachedFsName == displayPlaylist.name &&
         _cachedFsArtwork == displayPlaylist.artworkUri &&
         _cachedFsCreator == displayPlaylist.creator &&
@@ -1863,6 +1964,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
         _cachedFsColorScheme == colorScheme) {
       return _cachedFlexibleSpace!;
     }
+    _cachedHeaderLayout = layout;
     _cachedFsName = displayPlaylist.name;
     _cachedFsArtwork = displayPlaylist.artworkUri;
     _cachedFsCreator = displayPlaylist.creator;
@@ -1882,13 +1984,14 @@ class _PlaylistPageState extends State<PlaylistPage> {
             final textOpacity = ((availH - 100) / 22).clamp(0.0, 1.0);
             final Widget heroCover = PlaylistCoverHero(
               tag: playlistCoverHeroTag(displayPlaylist.id),
-              radius: crystal ? BorderRadius.zero : AppRadius.mdAll,
+              radius: theater ? BorderRadius.circular(22)
+                  : crystal ? BorderRadius.zero : AppRadius.mdAll,
               destReady: _headerCoverReady,
               child: displayPlaylist.artworkUri != null
                   ? CachedNetworkImage(
                       imageUrl: displayPlaylist.artworkUri!,
-                      memCacheWidth: 420,
-                      memCacheHeight: 420,
+                      memCacheWidth: theater ? 640 : 420,
+                      memCacheHeight: theater ? 640 : 420,
                       fadeOutDuration: Duration.zero,
                       fadeInDuration: Duration.zero,
                       imageBuilder: (context, provider) {
@@ -1902,8 +2005,8 @@ class _PlaylistPageState extends State<PlaylistPage> {
                         return Image(
                           image: ResizeImage(
                             provider,
-                            width: 420,
-                            height: 420,
+                            width: theater ? 640 : 420,
+                            height: theater ? 640 : 420,
                           ),
                           fit: BoxFit.cover,
                         );
@@ -1935,12 +2038,69 @@ class _PlaylistPageState extends State<PlaylistPage> {
                       ),
                     ),
             );
+            if (theater) {
+              final fullHeight = layout.$3 + safeTop;
+              final size = (constraints.maxWidth - 48).clamp(
+                0.0, _theaterCoverSize(context),
+              );
+              final creator = displayPlaylist.creator?.trim() ?? '';
+              return ClipRect(
+                child: Opacity(
+                  opacity: ((constraints.maxHeight - safeTop - kToolbarHeight) / 100)
+                      .clamp(0.0, 1.0),
+                  child: OverflowBox(
+                    alignment: Alignment.bottomCenter,
+                    minHeight: fullHeight,
+                    maxHeight: fullHeight,
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(20, safeTop + kToolbarHeight, 20, 10),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          Container(
+                            width: size,
+                            height: size,
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(22),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: .16),
+                                  blurRadius: 32,
+                                  offset: const Offset(0, 14),
+                                ),
+                              ],
+                            ),
+                            child: heroCover,
+                          ),
+                          const SizedBox(height: 14),
+                          Text(displayPlaylist.name,
+                            maxLines: 2, textAlign: TextAlign.center,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: colorScheme.onSurface,
+                                fontSize: 24, fontWeight: FontWeight.w800, height: 1.2),
+                          ),
+                          const SizedBox(height: 4),
+                          Text([
+                            '${_songs.length} 首歌曲',
+                            if (creator.isNotEmpty) creator,
+                          ].join(' · '),
+                            maxLines: 1, overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 13, height: 1.4,
+                                color: colorScheme.onSurfaceVariant),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }
             return Stack(
               fit: StackFit.expand,
               children: [
                 Container(
                   decoration: BoxDecoration(
-                    gradient: LinearGradient(
+                    gradient: solid ? null : LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
                       colors: [
@@ -1966,6 +2126,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
                         : null,
                   ),
                   child: SafeArea(
+                    bottom: !solid,
                     child: Padding(
                       padding: const EdgeInsets.fromLTRB(
                         AppSpacing.xl,

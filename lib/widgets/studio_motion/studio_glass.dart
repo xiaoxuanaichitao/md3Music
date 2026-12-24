@@ -49,13 +49,14 @@ class StudioGlassPalette {
           dark ? const Color(0xBD171C28) : const Color(0xCCFFFFFF),
         );
   Color get cardFillStrong => _lightSolid
-      ? Colors.white
+      ? const Color(0xECFFFFFF)
       : Color.alphaBlend(
           accent.withValues(alpha: dark ? .16 : .08),
           dark ? const Color(0xD41D2434) : const Color(0xDEFFFFFF),
         );
+  double get borderWidth => _lightSolid ? .6 : 1;
   Color get border => _lightSolid
-      ? Colors.black.withValues(alpha: .065)
+      ? Colors.black.withValues(alpha: .048)
       : Colors.white.withValues(alpha: dark ? .14 : .88);
   Color get hairline => dark
       ? Colors.white.withValues(alpha: .09)
@@ -63,20 +64,20 @@ class StudioGlassPalette {
   Color get shadow => dark
       ? Colors.black.withValues(alpha: .36)
       : _lightSolid
-          ? Colors.black.withValues(alpha: .055)
+          ? Colors.black.withValues(alpha: .075)
           : accent.withValues(alpha: .09);
   List<BoxShadow> get cardShadows => [
     BoxShadow(
       color: shadow,
-      offset: const Offset(0, 6),
-      blurRadius: _lightSolid ? 20 : 24,
+      offset: _lightSolid ? const Offset(0, 8) : const Offset(0, 6),
+      blurRadius: _lightSolid ? 26 : 24,
       spreadRadius: _lightSolid ? 0 : -4,
     ),
     if (_lightSolid)
       BoxShadow(
-        color: accent.withValues(alpha: .035),
+        color: Colors.black.withValues(alpha: .035),
         offset: const Offset(0, 2),
-        blurRadius: 8,
+        blurRadius: 6,
       ),
   ];
   Color get pillFill => accent.withValues(alpha: dark ? .24 : .13);
@@ -201,7 +202,7 @@ class StudioGlassCard extends StatelessWidget {
     final face = DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: borderRadius,
-        border: Border.all(color: p.border),
+        border: Border.all(color: p.border, width: p.borderWidth),
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
@@ -293,7 +294,7 @@ class StudioGlassPillTabs extends StatelessWidget {
                 child: DecoratedBox(
                   decoration: ShapeDecoration(
                     color: p.dark ? p.cardFillStrong : Colors.white,
-                    shape: StadiumBorder(side: BorderSide(color: p.border)),
+                    shape: StadiumBorder(side: BorderSide(color: p.border, width: p.borderWidth)),
                     shadows: [BoxShadow(color: p.shadow, blurRadius: 8)],
                   ),
                 ),
@@ -322,4 +323,124 @@ class StudioGlassPillTabs extends StatelessWidget {
       ),
     );
   }
+}
+
+class StudioTopFeatherScrim extends StatelessWidget {
+  const StudioTopFeatherScrim({super.key});
+
+  @override
+  Widget build(BuildContext context) => _feather(
+    context, MediaQuery.paddingOf(context).top + 20, const [.96, .72, 0],
+  );
+}
+
+class StudioBottomFeatherScrim extends StatelessWidget {
+  const StudioBottomFeatherScrim({super.key});
+
+  @override
+  Widget build(BuildContext context) => _feather(context, 88, const [0, .82, .98]);
+}
+
+Widget _feather(BuildContext context, double height, List<double> opacity) {
+  final base = StudioGlassPalette.of(context).canvasBase;
+  return IgnorePointer(
+    child: Container(
+      height: height,
+      width: double.infinity,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [for (final a in opacity) base.withValues(alpha: a)],
+        ),
+      ),
+    ),
+  );
+}
+
+Widget studioPageBody(bool studio, Widget content) => studio
+    ? Stack(
+        children: [
+          Positioned.fill(child: content),
+          const Positioned(top: 0, left: 0, right: 0, child: StudioTopFeatherScrim()),
+        ],
+      )
+    : content;
+
+class StudioMasthead extends StatelessWidget {
+  const StudioMasthead(this.title, {
+    super.key,
+    required this.actions,
+    this.subtitle,
+    this.trailing,
+  });
+
+  final String title;
+  final List<Widget> actions;
+  final String? subtitle;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final heading = Text(title, maxLines: 1, style: TextStyle(
+      color: cs.onSurface, fontSize: 30, fontWeight: FontWeight.w800, letterSpacing: -.6,
+    ));
+    return SafeArea(
+      bottom: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 6, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (subtitle != null)
+              Text(subtitle!, style: TextStyle(
+                fontSize: 12, fontWeight: FontWeight.w600, color: cs.onSurfaceVariant,
+              )),
+            LayoutBuilder(builder: (context, box) {
+              final back = Navigator.canPop(context);
+              final split = trailing != null &&
+                  box.maxWidth < 210 + (back ? 48 : 0) + MediaQuery.textScalerOf(context).scale(108);
+              final titleRow = Row(children: [
+                if (back) const BackButton(),
+                if (trailing == null)
+                  Expanded(child: FittedBox(
+                    fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: heading,
+                  ))
+                else ...[
+                  heading,
+                  const SizedBox(width: 8),
+                  Flexible(child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 112),
+                      child: trailing,
+                    ),
+                  )),
+                ],
+              ]);
+              if (split) {
+                return Column(children: [
+                  titleRow,
+                  Row(mainAxisAlignment: MainAxisAlignment.end, children: actions),
+                ]);
+              }
+              return Row(children: [Expanded(child: titleRow), ...actions]);
+            }),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+BoxDecoration studioCoverBorder(ColorScheme cs, double radius) {
+  final dark = cs.brightness == Brightness.dark;
+  return BoxDecoration(
+    borderRadius: BorderRadius.circular(radius),
+    border: Border.all(
+      width: .5,
+      color: dark ? Colors.white.withValues(alpha: .12) : Colors.black.withValues(alpha: .06),
+    ),
+  );
 }

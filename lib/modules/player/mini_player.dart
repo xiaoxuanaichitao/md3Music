@@ -906,16 +906,17 @@ class _MiniPlayerState extends State<MiniPlayer>
                   // 本体撑满宽度（Stack 对非定位子给 loose 约束，需显式撑满）
                   SizedBox(width: double.infinity, child: child),
                   // 背景色遮罩：t=0 完全盖住本体（只见纯色块），t=1 淡出露出本体
-                  Positioned.fill(
-                    child: IgnorePointer(
-                      child: Opacity(
-                        opacity: (1.0 - t).clamp(0.0, 1.0),
-                        child: ColoredBox(
-                          color: background,
+                  if (!studio)
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: Opacity(
+                          opacity: (1.0 - t).clamp(0.0, 1.0),
+                          child: ColoredBox(
+                            color: background,
+                          ),
                         ),
                       ),
                     ),
-                  ),
                 ],
               ),
             ),
@@ -1006,7 +1007,7 @@ class _MiniPlayerState extends State<MiniPlayer>
       key: _glassSurfaceKey,
       emphasized: true,
       borderRadius: BorderRadius.circular(20),
-      padding: const EdgeInsets.fromLTRB(0, 6, 0, 4),
+      padding: const EdgeInsets.fromLTRB(0, 5, 0, 3),
       child: child,
     );
   }
@@ -1202,7 +1203,10 @@ class _MiniPlayerState extends State<MiniPlayer>
                                   child: ClipRRect(
                                     borderRadius: studio
                                         ? BorderRadius.circular(12) : AppRadius.coverAll,
-                                    child: SizedBox(
+                                    child: Container(
+                                      foregroundDecoration: studio
+                                          ? studioCoverBorder(colorScheme, 12)
+                                          : null,
                                       width: BottomChromeDimens
                                           .miniPlayerCoverSize,
                                       height: BottomChromeDimens

@@ -29,6 +29,7 @@ import '../crystal_ui/crystal_discover_widgets.dart';
 import '../../services/kugou_api/kugou_models.dart';
 import '../../widgets/scroll_aware_app_bar.dart';
 import '../../widgets/song_list_item.dart';
+import '../../data/models/album.dart';
 import '../../data/models/song.dart';
 import '../../widgets/smart_artwork_image.dart';
 import '../../widgets/studio_motion/studio_motion.dart';
@@ -489,10 +490,40 @@ class _DiscoverPageState extends State<DiscoverPage>
   Widget _buildPage(BuildContext context, bool studio) {
     final colorScheme = Theme.of(context).colorScheme;
 
+    final actions = <Widget>[
+      const DiscoverTopCardPicker(compact: true),
+      _buildActionIcon(
+        studio: studio,
+        icon: Icons.search,
+        // 页面形态（非搜索 tab）也要能出双栏：包 TwoPanePage 让详情入口有
+        // 面板作用域可分派；窄屏由 TwoPanePage 内部退化成单栏整屏，手机不变。
+        onPressed: () => _openSearch(context),
+      ),
+      // 听歌识曲：依赖 Android 端麦克风采集 + RMS 分析链路，
+      // 桌面端点了只会进到一个不工作的页面，故整块隐藏。
+      if (supportsSongRecognition)
+        Padding(
+          padding: const EdgeInsets.only(right: _kActionTrailingGap),
+          child: KeyedSubtree(
+            key: _recognitionActionKey,
+            child: _buildActionIcon(
+              studio: studio,
+              icon: Icons.mic_outlined,
+              onPressed: () => _openRecognition(context),
+            ),
+          ),
+        ),
+    ];
+    final masthead = StudioMasthead(
+      '发现',
+      actions: actions,
+      subtitle: taoToneGreetingForHour(DateTime.now().hour).$1,
+      trailing: _buildGreetingPill(colorScheme),
+    );
     return Scaffold(
       // 液态玻璃：内容滚到顶栏下，顶栏渐变遮罩才有内容可透出。
       extendBodyBehindAppBar: glassAppBarFloats(),
-      appBar: ScrollAwareAppBar(
+      appBar: studio ? null : ScrollAwareAppBar(
         title: '发现',
         tabId: 'discover',
         scrollController: _scrollController,
@@ -504,36 +535,15 @@ class _DiscoverPageState extends State<DiscoverPage>
         )
             ? const CrystalDiscoverStatusPill()
             : _buildGreetingPill(colorScheme),
-        actions: [
-          const DiscoverTopCardPicker(compact: true),
-          _buildActionIcon(
-            studio: studio,
-            icon: Icons.search,
-            // 页面形态（非搜索 tab）也要能出双栏：包 TwoPanePage 让详情入口有
-            // 面板作用域可分派；窄屏由 TwoPanePage 内部退化成单栏整屏，手机不变。
-            onPressed: () => _openSearch(context),
-          ),
-          // 听歌识曲：依赖 Android 端麦克风采集 + RMS 分析链路，
-          // 桌面端点了只会进到一个不工作的页面，故整块隐藏。
-          if (supportsSongRecognition)
-            Padding(
-              padding: const EdgeInsets.only(right: _kActionTrailingGap),
-              child: KeyedSubtree(
-                key: _recognitionActionKey,
-                child: _buildActionIcon(
-                  studio: studio,
-                  icon: Icons.mic_outlined,
-                  onPressed: () => _openRecognition(context),
-                ),
-              ),
-            ),
-        ],
+        actions: actions,
       ),
-      body: _buildDiscoverContent(context, colorScheme, studio),
+      body: studioPageBody(
+        studio, _buildDiscoverContent(context, colorScheme, studio, masthead),
+      ),
     );
   }
 
-  Widget _buildDiscoverContent(BuildContext context, ColorScheme colorScheme, bool studio) {
+  Widget _buildDiscoverContent(BuildContext context, ColorScheme colorScheme, bool studio, Widget masthead) {
     final topMode = context.select<ThemeProvider?, DiscoverTopCardMode>(
       (theme) => theme?.discoverTopCardMode ?? DiscoverTopCardMode.studioOnly,
     );
@@ -548,6 +558,7 @@ class _DiscoverPageState extends State<DiscoverPage>
         child: CustomScrollView(
           controller: _scrollController,
           slivers: [
+            if (studio) SliverToBoxAdapter(child: masthead),
             // 液态玻璃：顶栏浮在内容上（extendBodyBehindAppBar），
             // CustomScrollView 不会自动消费 padding，这里显式补顶栏高度，
             // 首屏内容才不会钻到状态栏 / 标题下面。
@@ -580,7 +591,7 @@ class _DiscoverPageState extends State<DiscoverPage>
             // 液态玻璃：底部让出悬浮 Dock 与悬浮播放器的高度，
             // 末项滚到底时不会被它们压住。
             SliverToBoxAdapter(
-              child: SizedBox(height: glassBottomContentInset(context)),
+              child: SizedBox(height: studio ? MediaQuery.paddingOf(context).bottom : glassBottomContentInset(context)),
             ),
           ],
         ),
@@ -640,14 +651,14 @@ class _DiscoverPageState extends State<DiscoverPage>
                 ),
                 child: albums.isEmpty
                     ? _buildInlineEmpty(context, '暂无新碟')
+                    : studioSurfaceEnabled(context)
+                    ? StudioAlbumGallery(
+                        albums: albums,
+                        onTap: (index) => AdaptiveNav.openDetail(context,
+                            (_) => AlbumDetailPage(album: albums[index])),
+                      )
                     : CompactAlbumGrid(
                         albums: albums,
-                        dividerColor: studioSurfaceEnabled(context)
-                            ? StudioGlassPalette.of(context).hairline : null,
-                        // 4 个（原 8）且强制单列 = 4 行。
-                        // 宽屏这一块与「新歌速递」（4 行单列）并排；若按宽度
-                        // 自适应成 2 列，4 个只排 2 行，右半边空一大块、与邻居
-                        // 参差不齐（用户指出过）。完整列表在标题右侧「›」里。
                         maxItems: 4,
                         columns: 1,
                         // 行尾收藏按钮：与歌曲行的红心同规格（44 触控盒、18 图标、
@@ -889,7 +900,6 @@ class _DiscoverPageState extends State<DiscoverPage>
                         ),
                       ),
                     ),
-                    gallery: true,
                     child: studioSurfaceEnabled(context)
                         ? StudioDailyGallery(songs: all)
                         : Padding(
@@ -977,17 +987,19 @@ class _DiscoverPageState extends State<DiscoverPage>
                               false;
                           return Column(
                             children: [
-                              for (var i = 0; i < top.length; i++)
-                                crystalUi
+                              for (var i = 0; i < top.length; i++) ...[
+                                if (studio && i > 0)
+                                  Divider(
+                                    height: .5, thickness: .5, indent: 74, endIndent: 10,
+                                    color: StudioGlassPalette.of(ctx).hairline,
+                                  ),
+                                crystalUi && !studio
                                     ? CrystalDiscoverTrackRow(
                                         index: i + 1,
                                         song: top[i],
                                         onTap: () => _play(i),
                                       )
                                     : SongListItem(
-                                        compact: studio,
-                                        dividerColor: studio && i < top.length - 1
-                                            ? StudioGlassPalette.of(ctx).hairline : null,
                                         song: top[i],
                                         showDuration: false,
                                         // 与每日推荐一致：右侧仅收藏按钮，时长对"刷"没有参考价值。
@@ -998,6 +1010,7 @@ class _DiscoverPageState extends State<DiscoverPage>
                                         // 刻意不接 onArtistTap / onAlbumTap：刷歌定位是"划走就换"，
                                         // 点歌手/专辑跳出发现页会打断刷的节奏，副标题保持纯文本。
                                       ),
+                              ],
                             ],
                           );
                         },
@@ -1053,8 +1066,13 @@ class _DiscoverPageState extends State<DiscoverPage>
                               false;
                           return Column(
                             children: [
-                              for (var i = 0; i < top.length; i++)
-                                crystalUi
+                              for (var i = 0; i < top.length; i++) ...[
+                                if (studio && i > 0)
+                                  Divider(
+                                    height: .5, thickness: .5, indent: 74, endIndent: 10,
+                                    color: StudioGlassPalette.of(ctx).hairline,
+                                  ),
+                                crystalUi && !studio
                                     ? CrystalDiscoverTrackRow(
                                         index: i + 1,
                                         song: top[i],
@@ -1063,9 +1081,6 @@ class _DiscoverPageState extends State<DiscoverPage>
                                             .playOnlinePlaylist(all, i),
                                       )
                                     : SongListItem(
-                                        compact: studio,
-                                        dividerColor: studio && i < top.length - 1
-                                            ? StudioGlassPalette.of(ctx).hairline : null,
                                         song: top[i],
                                         showDuration: false,
                                         // 与每日推荐/刷歌一致：右侧仅收藏按钮。
@@ -1077,6 +1092,7 @@ class _DiscoverPageState extends State<DiscoverPage>
                                             .read<PlayerProvider>()
                                             .playOnlinePlaylist(all, i),
                                       ),
+                              ],
                             ],
                           );
                         },
@@ -1899,6 +1915,75 @@ Widget _buildInlineEmpty(BuildContext context, String text) {
   );
 }
 
+class StudioAlbumGallery extends StatelessWidget {
+  const StudioAlbumGallery({super.key, required this.albums, required this.onTap});
+
+  final List<Album> albums;
+  final ValueChanged<int> onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = StudioGlassPalette.of(context);
+    final first = firstIndexById([for (final album in albums) album.id]);
+    final count = math.min(4, albums.length);
+    final radius = BorderRadius.circular(18);
+
+    Widget tile(int index) {
+      final album = albums[index];
+      final image = SmartArtworkImage(
+        artworkUri: album.artworkUri, size: double.infinity, borderRadius: 18,
+      );
+      return InkWell(
+        borderRadius: radius,
+        onTap: () => onTap(index),
+        child: Column(children: [
+          AspectRatio(
+            aspectRatio: 1,
+            child: Container(
+              decoration: BoxDecoration(borderRadius: radius, boxShadow: p.cardShadows),
+              foregroundDecoration: BoxDecoration(
+                borderRadius: radius, border: Border.all(color: p.border, width: .5),
+              ),
+              child: first[album.id] == index
+                  ? PlaylistCoverHero(
+                      tag: albumCoverHeroTag(album.id), radius: radius, child: image,
+                    )
+                  : image,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(children: [
+            Expanded(child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(album.name, maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: p.ink, fontSize: 15, fontWeight: FontWeight.w700)),
+                Text(album.artist, maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: p.inkMuted, fontSize: 12)),
+              ],
+            )),
+            AlbumFavoriteButton(album: album),
+          ]),
+        ]),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+      child: Column(children: [
+        for (var i = 0; i < count; i += 2) ...[
+          if (i > 0) const SizedBox(height: 18),
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(child: tile(i)),
+            const SizedBox(width: 16),
+            Expanded(child: i + 1 < count ? tile(i + 1) : const SizedBox.shrink()),
+          ]),
+        ],
+      ]),
+    );
+  }
+}
+
 /// 只限制预览数量，播放时保留每日推荐的完整顺序。
 class StudioDailyGallery extends StatelessWidget {
   const StudioDailyGallery({super.key, required this.songs});
@@ -1911,7 +1996,7 @@ class StudioDailyGallery extends StatelessWidget {
     final scale = MediaQuery.textScalerOf(context);
     final lines = (scale.scale(14) + scale.scale(12)) * 1.3;
     return SizedBox(
-      height: math.max(196.0, 158 + lines),
+      height: math.max(214.0, 172 + lines),
       child: ListView.separated(
         primary: false,
         scrollDirection: Axis.horizontal,
@@ -1921,7 +2006,7 @@ class StudioDailyGallery extends StatelessWidget {
         itemBuilder: (context, i) {
           final song = songs[i];
           return SizedBox(
-            width: 140,
+            width: 152,
             child: Semantics(
               button: true,
               child: InkWell(
@@ -1938,27 +2023,25 @@ class StudioDailyGallery extends StatelessWidget {
                           color: p.dark
                               ? p.hairline
                               : Colors.black.withValues(alpha: .07),
-                          width: .8,
+                          width: .5,
                         ),
                       ),
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(20),
                         boxShadow: [
-                          BoxShadow(
-                            color: p.shadow,
-                            blurRadius: 14,
-                            offset: const Offset(0, 5),
-                          ),
+                          BoxShadow(color: p.shadow, blurRadius: 16, offset: const Offset(0, 6)),
+                          BoxShadow(color: Colors.black.withValues(alpha: .04),
+                              blurRadius: 5, offset: const Offset(0, 2)),
                         ],
                       ),
                       child: SizedBox.square(
-                        dimension: 140,
+                        dimension: 152,
                         child: SmartArtworkImage(
                           key: ValueKey(song.id),
                           artworkUri: song.artworkUri,
                           fallbackFilePath: song.localPath,
                           songId: song.id,
-                          size: 140,
+                          size: 152,
                           borderRadius: 20,
                         ),
                       ),
@@ -1987,13 +2070,11 @@ class _SectionBlock extends StatelessWidget {
     required this.title,
     required this.child,
     this.trailing,
-    this.gallery = false,
   });
 
   final String title;
   final Widget child;
   final Widget? trailing;
-  final bool gallery;
 
   @override
   Widget build(BuildContext context) {
@@ -2008,7 +2089,7 @@ class _SectionBlock extends StatelessWidget {
             child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis,
               style: tt.titleMedium?.copyWith(
                 color: Theme.of(context).colorScheme.onSurface,
-                fontSize: 18, fontWeight: FontWeight.w800,
+                fontSize: 21, letterSpacing: -.4, fontWeight: FontWeight.w800,
               ),
             ),
           ),
@@ -2019,12 +2100,8 @@ class _SectionBlock extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [header, child],
       );
-      if (gallery) {
-        return Padding(padding: const EdgeInsets.only(top: 8), child: content);
-      }
-      return StudioGlassCard(
-        margin: const EdgeInsets.fromLTRB(16, AppSpacing.xl, 16, 0),
-        padding: const EdgeInsets.only(bottom: 8),
+      return Padding(
+        padding: const EdgeInsets.only(top: 16),
         child: content,
       );
     }
@@ -2087,10 +2164,9 @@ class _SectionMore extends StatelessWidget {
     return StudioClickSpark(
       child: TextButton(
         style: TextButton.styleFrom(
-          shape: const StadiumBorder(),
           foregroundColor: p.accent,
-          backgroundColor: p.cardFill,
-          side: BorderSide(color: p.border),
+          side: BorderSide.none,
+          textStyle: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
           padding: const EdgeInsets.only(left: 12, right: 6),
           minimumSize: const Size(0, 32),
         ),

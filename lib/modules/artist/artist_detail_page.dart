@@ -20,6 +20,7 @@ import '../../providers/blacklist_provider.dart';
 import '../../providers/kugou_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../providers/theme_provider.dart';
+import '../../widgets/studio_motion/studio_glass.dart';
 import '../../services/kugou_api/kugou_api_client.dart';
 import '../../services/kugou_api/kugou_models.dart';
 import '../../widgets/glass/glass_controls.dart';
@@ -1270,13 +1271,23 @@ class _ArtistDetailPageState extends State<ArtistDetailPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: kLiquidGlassEnabled,
+    builder: (context, _) => _buildDetail(context),
+  );
+
+  Widget _buildDetail(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final themeProvider = context.watch<ThemeProvider>();
     final bannerH = _bannerH =
         artistBannerHeightFor(MediaQuery.sizeOf(context).height);
     // 标题与顶栏遮罩共用同一淡入进度：banner 底缘进入顶栏前 60px 起，
     // 到 banner 完全滚入后渐显到 1。遮罩跟随标题一起淡入/淡出，不再常驻。
+    final studio = studioSurfaceEnabled(context);
+    final solid = studio &&
+        themeProvider.studioCanvasStyle != StudioCanvasStyle.followTheme;
+    final backgroundFade = ((_scrollOffset - (bannerH - kToolbarHeight - 60)) / 60.0)
+        .clamp(0.0, 1.0);
     final titleFade = ((_scrollOffset - (bannerH - kToolbarHeight)) / 60.0)
         .clamp(0.0, 1.0);
 
@@ -1423,10 +1434,9 @@ class _ArtistDetailPageState extends State<ArtistDetailPage> {
         // 其余走主页同款 surface alpha 渐变（不再 lerp 中点发灰）。
         backgroundColor: kLiquidGlassSupported && kLiquidGlassEnabled.value
             ? Colors.transparent
-            : colorScheme.surface.withValues(
-                alpha: ((_scrollOffset - (bannerH - kToolbarHeight - 60)) / 60.0)
-                    .clamp(0.0, 1.0),
-              ),
+            : solid
+                ? StudioGlassPalette.of(context).canvasBase.withValues(alpha: backgroundFade * .94)
+                : colorScheme.surface.withValues(alpha: backgroundFade),
         surfaceTintColor: Colors.transparent,
         scrolledUnderElevation: 0,
         // 玻璃模式补主页同款 alpha 渐变遮罩：状态栏区保持不透明、
@@ -1462,6 +1472,7 @@ class _ArtistDetailPageState extends State<ArtistDetailPage> {
                   slivers: [
                     SliverToBoxAdapter(
                       child: ArtistPhotoHeader(
+                        transparentBase: solid,
                         photoHash: _photoHash,
                         artistName: widget.artistName,
                         // 写真归属过滤：剔除合作曲响应里其他歌手的写真
@@ -1633,6 +1644,12 @@ class _ArtistDetailPageState extends State<ArtistDetailPage> {
                       _buildAlbumsContent()
                     else
                       _buildMvContent(),
+                    if (studio)
+                      SliverToBoxAdapter(
+                        child: Builder(builder: (inner) => SizedBox(
+                          height: MediaQuery.paddingOf(inner).bottom,
+                        )),
+                      ),
                     ],
                   ),
       ),
