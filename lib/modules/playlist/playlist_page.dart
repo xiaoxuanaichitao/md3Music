@@ -313,6 +313,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
       if (cached.isNotEmpty && _songs.isEmpty) {
         setState(() {
           _songs = cached;
+          _invalidateDisplaySongs();
           _isLoading = false;
           // 兜底：清掉之前网络失败留下的错误文案（dio 失败通常比
           // SharedPreferences 快，会先写 _error 覆盖 UI）
@@ -336,8 +337,10 @@ class _PlaylistPageState extends State<PlaylistPage> {
 
   /// 滚动监听：只更新量化后的渐变进度，跨档才通知（60 档/滚屏），
   /// SliverAppBar 仅在跨档时重建；flexibleSpace 有实例缓存不参与重建。
+  final _tableKey = GlobalKey();
+
   void _onScroll() {
-    if (!mounted) return;
+    if (!mounted || _tableKey.currentContext != null) return;
     final fade = _appBarFadeOf(_scrollController.offset);
     if (fade != _appBarFade.value) {
       _appBarFade.value = fade;
@@ -722,6 +725,10 @@ class _PlaylistPageState extends State<PlaylistPage> {
       return;
     }
 
+    if (_tableKey.currentContext != null) {
+      StudioTrackTable.reveal(_scrollController, index);
+      return;
+    }
     // 高亮提示
     setState(() {
       _highlightSongId = currentSong.id;
@@ -1224,13 +1231,58 @@ class _PlaylistPageState extends State<PlaylistPage> {
     }
   }
 
+  Widget _sortButton(bool glass, bool showTrackOrder) =>
+      M3ESortButton<PlaylistSongSort>(
+        glass: glass,
+        tooltip: '排序',
+        // 新增自由排序时，高亮范围向左扩展一个按钮位。
+        panelWidth: showTrackOrder ? 268 : 220,
+        // 图标随升/降序切换（与本地音乐页一致）
+        icon: _sortAscending
+            ? Icons.arrow_upward_rounded
+            : Icons.arrow_downward_rounded,
+        current: _sortBy,
+        options: [
+          (
+            value: PlaylistSongSort.time,
+            label: widget.isAlbum ? '专辑顺序' : '歌单顺序',
+          ),
+          (value: PlaylistSongSort.title, label: '歌曲名称'),
+          (value: PlaylistSongSort.artist, label: '歌手名'),
+          (value: PlaylistSongSort.duration, label: '时长'),
+          (value: PlaylistSongSort.playCount, label: '播放次数'),
+          (value: PlaylistSongSort.lastPlayed, label: '最近播放'),
+        ],
+        onPicked: (value) {
+          setState(() {
+            _sortBy = value;
+            _sortAscending =
+                (widget.isAlbum && value == PlaylistSongSort.time) ||
+                !_descendingByDefault.contains(value);
+            _invalidateDisplaySongs();
+          });
+          _saveSortPreference();
+          _ensureSortData(_sortBy);
+        },
+        ascending: _sortAscending,
+        onDirectionChanged: (ascending) {
+          setState(() {
+            _sortAscending = ascending;
+            _invalidateDisplaySongs();
+          });
+          _saveSortPreference();
+        },
+      );
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: kLiquidGlassEnabled,
-    builder: (context, _) => _buildDetail(context),
+    builder: (context, _) => LayoutBuilder(
+      builder: (context, box) => _buildDetail(context, box.maxWidth),
+    ),
   );
 
-  Widget _buildDetail(BuildContext context) {
+  Widget _buildDetail(BuildContext context, double width) {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     // 「我喜欢」（默认收藏）歌单本身无封面：头部封面套用与收藏页一致的
@@ -1259,13 +1311,15 @@ class _PlaylistPageState extends State<PlaylistPage> {
     final theme = context.watch<ThemeProvider>();
     final studio = studioSurfaceEnabled(context);
     final expressive = studioExpressiveSurfaceEnabled(context);
-    final floor = expressive ? StudioGlassPalette.of(context).canvasBase : null;
-    final theater = studio && !_isMultiSelectMode && _trackOrder == null;
+    final narrow = (expressive ? width : MediaQuery.sizeOf(context).width) < 840;
+    final separateHeader = expressive || narrow;
+    final floor = separateHeader ? StudioGlassPalette.of(context).canvasBase : null;
+    final theater = (narrow || studio) && !_isMultiSelectMode && _trackOrder == null;
     final solid = studio && theme.studioCanvasStyle != StudioCanvasStyle.followTheme;
     final scaler = MediaQuery.textScalerOf(context);
     final cover = _theaterCoverSize(context);
     // 工具栏和上下间距共 80dp，标题预留两行，副信息一行。
-    _expandedHeight = expressive
+    _expandedHeight = separateHeader
         ? kToolbarHeight + 210
         : theater
         ? 80 + cover + scaler.scale(24) * 2.4 + scaler.scale(13) * 1.4
@@ -1276,6 +1330,26 @@ class _PlaylistPageState extends State<PlaylistPage> {
     );
     final useBackgroundImage = theme.useBackgroundImage;
 
+    final poster = StudioCoverPoster(
+      kind: expressive && !narrow ? (widget.isAlbum ? '专辑' : '歌单') : null,
+      description: displayPlaylist.description,
+      onMore: () => _showStudioMore(_canOrder),
+      artwork: displayPlaylist.artworkUri,
+      tag: playlistCoverHeroTag(displayPlaylist.id),
+      title: displayPlaylist.name,
+      subtitle:
+          '${_songs.isEmpty ? widget.playlist.songCount : _songs.length} 首 · ${displayPlaylist.creator ?? "歌单"}',
+      onPlay: _playTracks,
+      onShuffle: () => _playTracks(shuffle: true),
+      onDownload: _downloadTracks,
+      collected: _isCollected,
+      onFavorite: widget.isInMyFavorites || widget.isUserCreated
+          ? null
+          : _isCollected
+          ? _uncollectPlaylist
+          : _collectPlaylist,
+    );
+
     // 可选扩展：筛选/变换状态变更时重建本页（默认监听空信号，无额外开销）
     return ListenableBuilder(
       listenable:
@@ -1284,6 +1358,35 @@ class _PlaylistPageState extends State<PlaylistPage> {
       builder: (context, _) {
         // 本 builder 只负责「筛选切换时重建」；缓存失效在 _onFilterChanged
         // （initState 注册）。在此处失效会让每次页面重建都重排整个歌单。
+        if (expressive && !narrow && theater) {
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              StudioTrackTable(
+                key: _tableKey,
+                poster: poster,
+                songs: _displaySongs,
+                controller: _scrollController,
+                search: _searchController,
+                loading: _isLoading,
+                onSearch: (value) => setState(() {
+                  _isSearching = value.isNotEmpty;
+                  _searchQuery = value;
+                  _invalidateDisplaySongs();
+                }),
+                sort: _sortButton(false, _canOrder),
+                onPlay: _activateSongRow,
+                onLongPress: (i) => _enterMultiSelectMode(_displaySongs[i].id),
+                banner: _error != null
+                    ? _buildErrorBanner(context, colorScheme, textTheme)
+                    : _songsIncomplete
+                    ? _buildIncompleteBanner(colorScheme, textTheme)
+                    : null,
+              ),
+              M3EUndoPillHost(request: _undoRequest),
+            ],
+          );
+        }
         return PopScope(
           canPop: !_isMultiSelectMode && _trackOrder == null && !_orderSaving,
           onPopInvokedWithResult: (didPop, _) {
@@ -1330,29 +1433,9 @@ class _PlaylistPageState extends State<PlaylistPage> {
                                       floor,
                             ),
                           ),
-                                if (expressive && theater)
+                                if (separateHeader && theater)
                                   SliverToBoxAdapter(
-                                    child: StudioCoverPoster(
-                                      artwork: displayPlaylist.artworkUri,
-                                      tag: playlistCoverHeroTag(
-                                        displayPlaylist.id,
-                                      ),
-                                      title: displayPlaylist.name,
-                                      subtitle:
-                                          '${_songs.isEmpty ? widget.playlist.songCount : _songs.length} 首 · ${displayPlaylist.creator ?? "歌单"}',
-                                      onPlay: _playTracks,
-                                      onShuffle: () =>
-                                          _playTracks(shuffle: true),
-                                      onDownload: _downloadTracks,
-                                      collected: _isCollected,
-                                      onFavorite:
-                                          widget.isInMyFavorites ||
-                                              widget.isUserCreated
-                                          ? null
-                                          : _isCollected
-                                          ? _uncollectPlaylist
-                                          : _collectPlaylist,
-                                    ),
+                                    child: narrow ? poster.compactHeader() : poster,
                                   ),
                         // 歌单介绍（默认折叠，最多显示2行，带动画）
                         if (!_isMultiSelectMode &&
@@ -1509,7 +1592,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
                             ),
                           )
                                 else if (!_isMultiSelectMode &&
-                                    !(expressive && theater))
+                                    !(separateHeader && theater))
                           SliverToBoxAdapter(
                             child: Padding(
                               padding: const EdgeInsets.symmetric(
@@ -1710,6 +1793,11 @@ class _PlaylistPageState extends State<PlaylistPage> {
   double _theaterCoverSize(BuildContext context) =>
       (MediaQuery.sizeOf(context).width - 80).clamp(96.0, 184.0);
 
+  bool get _canOrder =>
+      !widget.isAlbum &&
+      (widget.isUserCreated || widget.isDefaultFavorite) &&
+      KugouApiClient().isLoggedIn &&
+      _songs.isNotEmpty;
   void _showStudioMore(bool showTrackOrder) {
     showGlassModalSheet<void>(
       context: context,
@@ -1827,9 +1915,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
     bool solid,
     Color? floor,
   ) {
-    final showTrackOrder = !widget.isAlbum &&
-        (widget.isUserCreated || widget.isDefaultFavorite) &&
-        KugouApiClient().isLoggedIn && _songs.isNotEmpty;
+    final showTrackOrder = _canOrder;
     final bool glass = kLiquidGlassSupported && kLiquidGlassEnabled.value;
     return SliverAppBar(
       expandedHeight: floor != null ? kToolbarHeight : _expandedHeight,
@@ -1904,43 +1990,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
             tooltip: '相似歌单',
           ),
         if (_songs.isNotEmpty && _trackOrder == null)
-          M3ESortButton<PlaylistSongSort>(
-            glass: glass,
-            tooltip: '排序',
-            // 新增自由排序时，高亮范围向左扩展一个按钮位。
-            panelWidth: showTrackOrder ? 268 : 220,
-            // 图标随升/降序切换（与本地音乐页一致）
-            icon: _sortAscending
-                ? Icons.arrow_upward_rounded
-                : Icons.arrow_downward_rounded,
-            current: _sortBy,
-            options: [
-              (value: PlaylistSongSort.time, label: widget.isAlbum ? '专辑顺序' : '歌单顺序'),
-              (value: PlaylistSongSort.title, label: '歌曲名称'),
-              (value: PlaylistSongSort.artist, label: '歌手名'),
-              (value: PlaylistSongSort.duration, label: '时长'),
-              (value: PlaylistSongSort.playCount, label: '播放次数'),
-              (value: PlaylistSongSort.lastPlayed, label: '最近播放'),
-            ],
-            onPicked: (value) {
-              setState(() {
-                _sortBy = value;
-                _sortAscending = (widget.isAlbum && value == PlaylistSongSort.time) ||
-                    !_descendingByDefault.contains(value);
-                _invalidateDisplaySongs();
-              });
-              _saveSortPreference();
-              _ensureSortData(_sortBy);
-            },
-            ascending: _sortAscending,
-            onDirectionChanged: (ascending) {
-              setState(() {
-                _sortAscending = ascending;
-                _invalidateDisplaySongs();
-              });
-              _saveSortPreference();
-            },
-          ),
+          _sortButton(glass,showTrackOrder),
         if (theater && _songs.isNotEmpty)
           AppIconButton(
             tooltip: '更多',

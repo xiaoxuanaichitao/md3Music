@@ -1,7 +1,9 @@
 import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
-enum StudioOrganicCoverKind { liked, cached, archive, cloud, local, recent }
+import '../../data/repositories/collection_cover_store.dart';
+
+typedef StudioOrganicCoverKind = CollectionCoverKey;
 
 class StudioOrganicCover extends StatelessWidget {
   const StudioOrganicCover({super.key, required this.kind, this.size});

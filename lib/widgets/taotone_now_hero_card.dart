@@ -62,15 +62,15 @@ class _TaoToneNowHeroCardState extends State<TaoToneNowHeroCard> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final p = StudioGlassPalette.of(context);
-    final vinyl = context.select<ThemeProvider?, bool>(
-      (t) => t?.playerPageStyle == PlayerPageStyle.vinylStudio,
+    final yesPlay = context.select<ThemeProvider?, bool>(
+      (t) => t?.playerPageStyle == PlayerPageStyle.yesPlay,
     );
     return Selector<PlayerProvider, (Song?, bool)>(
       selector: (_, player) => (player.currentSong, player.isPlaying),
       shouldRebuild: (a, b) => !identical(a.$1, b.$1) || a.$2 != b.$2,
       builder: (context, playback, _) {
         final (song, playing) = playback;
-        final actions = _actions(song, playing, vinyl, p);
+        final actions = _actions(song, playing, yesPlay, p);
         return StudioGlareCard(
           child: StudioMovingBorder(
             key: ValueKey(song?.id),
@@ -197,7 +197,7 @@ class _TaoToneNowHeroCardState extends State<TaoToneNowHeroCard> {
     );
   }
 
-  void _openVinyl() => openFullPlayer(context, vinyl: true);
+  void _openYesPlay() => openFullPlayer(context, yesPlay: true);
 
   Widget _cover(Song? song, double size, StudioGlassPalette p) {
     final radius = BorderRadius.circular(18);
@@ -232,16 +232,16 @@ class _TaoToneNowHeroCardState extends State<TaoToneNowHeroCard> {
       Semantics(
         button: true,
         container: true,
-        label: '打开黑胶播放页',
+        label: '打开播放页',
         child: StudioClickSpark(
-          child: GestureDetector(onTap: _openVinyl, child: art),
+          child: GestureDetector(onTap: _openYesPlay, child: art),
         ),
       ),
-      _openVinyl,
+      _openYesPlay,
     );
   }
 
-  Widget _actions(Song? song, bool playing, bool vinyl, StudioGlassPalette p) {
+  Widget _actions(Song? song, bool playing, bool yesPlay, StudioGlassPalette p) {
     void archive() {
       AdaptiveNav.openDetail(
         context,
@@ -258,20 +258,20 @@ class _TaoToneNowHeroCardState extends State<TaoToneNowHeroCard> {
           if (song != null)
             _pill(
               p,
-            playing ? '进入黑胶播放页' : '继续聆听',
+            playing ? '进入播放页' : '继续聆听',
               playing ? Icons.graphic_eq : Icons.play_arrow_rounded,
               playing
-                ? _openVinyl
+                ? _openYesPlay
                   : () => PlayerController.togglePlayPause(context),
             ),
           _pill(p, '听歌档案', Icons.insights_outlined, archive, tonal: true),
           if (song == null)
             _pill(
               p,
-              '黑胶风格',
-              vinyl ? Icons.check_rounded : Icons.album_outlined,
+              'YesPlay 剧场',
+              yesPlay ? Icons.check_rounded : Icons.album_outlined,
               () => context.read<ThemeProvider?>()?.setPlayerPageStyle(
-                PlayerPageStyle.vinylStudio,
+                PlayerPageStyle.yesPlay,
               ),
               tonal: true,
             ),

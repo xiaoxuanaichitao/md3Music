@@ -27,7 +27,7 @@ void showCommentComposeSheet(
   void Function(String text)? onDanmakuSent,
   bool startInDanmakuMode = false,
 }) {
-  // 玻璃托盘在独立路由中构建，保留黑胶页等调用方的局部深色主题。
+  // 玻璃托盘在独立路由中构建，保留 YesPlay 页等调用方的局部深色主题。
   final theme = Theme.of(context);
   showGlassM3EModalSheet<void>(
     context: context,

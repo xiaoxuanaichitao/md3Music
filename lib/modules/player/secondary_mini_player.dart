@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/physics.dart';
 import 'package:prism_ui/prism_ui.dart' as prism;
 
+import '../../widgets/studio_motion/studio_yesplay_desktop_chrome.dart';
 import '../../core/theme/motion_constants.dart';
 import '../../core/build_flags.dart';
 import '../../core/glass/glass_mode.dart';
@@ -146,7 +147,7 @@ class _SecondaryMiniPlayerHostState extends State<SecondaryMiniPlayerHost> {
     // 底部常驻条一律退场 —— 与桌面布局的透传同语义，且必须在形态开关之前
     // 判定（开关开着时 _buildHost 会渲染悬浮胶囊，详情双栏底部就会浮出一条，
     // 2026-10-16 真机实锤）。
-    if (kTvBuild) return widget.child;
+    if (kTvBuild || context.findAncestorWidgetOfExactType<StudioYesPlayBody>() != null) return widget.child;
     // 播放器形态的两个开关（设置页可关）：关闭时直渲染内容、不预留底部空间。
     // 用 ListenableBuilder 订阅全局开关，切换后各页宿主即时生效，不依赖上层重建。
     return ListenableBuilder(

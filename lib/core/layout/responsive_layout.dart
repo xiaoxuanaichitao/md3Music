@@ -6,6 +6,7 @@ import 'package:m3e_core/m3e_core.dart';
 import 'package:prism_ui/prism_ui.dart' as prism;
 import 'package:provider/provider.dart';
 
+import '../../widgets/studio_motion/studio_yesplay_desktop_chrome.dart';
 import '../../widgets/studio_motion/studio_floating_dock.dart';
 import '../../widgets/studio_motion/studio_glass.dart';
 import '../build_flags.dart';
@@ -1157,6 +1158,7 @@ class _ResponsiveScaffoldState extends State<ResponsiveScaffold>
     final theater = context.select<ThemeProvider?, bool>(
       (t) => t?.studioDesignStyle == StudioDesignStyle.recordTheater,
     );
+    final wide = studioWideShell(context);
     final floating = studio && !kTvBuild && !wallpaper;
     return AnimatedBuilder(
       // 逐帧源是合并进度 [_collapse]（转场 ∨ 滚动跟手）；玻璃开关一并作为重建
@@ -1194,7 +1196,9 @@ class _ResponsiveScaffoldState extends State<ResponsiveScaffold>
               // completed，与「此刻往哪走」无关。
               collapseAscending: widget.hideNavigation,
               child: rail
-                  ? _buildRailLayout(getScreenType(breakpointWidth))
+                  ? wide && constraints.maxWidth >= 760
+                      ? _buildYesPlayLayout(context, getScreenType(breakpointWidth))
+                      : _buildRailLayout(getScreenType(breakpointWidth))
                   : _buildCompactLayout(floating, theater),
             );
           },
@@ -1547,6 +1551,34 @@ class _ResponsiveScaffoldState extends State<ResponsiveScaffold>
     if (_scrollCollapse.value >= 1.0) return 1.0;
     // 其余情况只认路由转场那一位（滚动跟手期间恒 0，不逐帧改 MediaQuery）。
     return _chromeHideCurve.value;
+  }
+
+  Widget _buildYesPlayLayout(BuildContext context, ScreenType type) {
+    navigationRailReservedWidth = navigationRailVisibleInset = 72;
+    final page = type == ScreenType.expanded
+        ? widget.expandedBody ?? widget.mediumBody ?? widget.body
+        : widget.mediumBody ?? widget.body;
+    return Scaffold(
+      key: _scaffoldKey,
+      appBar: widget.appBar,
+      backgroundColor: StudioGlassPalette.of(context).canvasBase,
+      body: SafeArea(
+        top: false,
+        child: Row(
+          children: [
+            SafeArea(
+              bottom: false,
+              child: StudioYesPlayRail(
+                destinations: widget.railDestinations,
+                selectedIndex: widget.selectedIndex,
+                onDestinationSelected: widget.onDestinationSelected,
+              ),
+            ),
+            Expanded(child: StudioYesPlayBody(child: page)),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _buildRailLayout(ScreenType screenType) {

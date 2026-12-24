@@ -138,6 +138,7 @@ import 'providers/shortcut_config_provider.dart';
 import 'providers/tab_config_provider.dart';
 import 'providers/theme_provider.dart';
 import 'widgets/studio_motion/studio_glass.dart';
+import 'widgets/studio_motion/studio_yesplay_desktop_chrome.dart';
 import 'providers/comment_display_provider.dart';
 import 'providers/song_match_provider.dart';
 import 'providers/car_mode_provider.dart';
@@ -3828,6 +3829,7 @@ class _MainLayoutState extends State<_MainLayout>
           onPageRouteEvent: _onPageRouteEvent,
         ),
         builder: (context, shell) {
+          if(context.findAncestorWidgetOfExactType<StudioYesPlayBody>()!=null) return shell!;
           final resident = !kSecondaryPlayerEnabled.value;
           if (resident && !isDesktopLayout(context) && studioSurfaceEnabled(context)) {
             return StudioResidentPlayerStack(

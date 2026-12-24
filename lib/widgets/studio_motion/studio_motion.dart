@@ -11,3 +11,7 @@ export 'studio_spotlight_card.dart';
 export 'studio_expressive_discover.dart';
 export 'studio_cache_storage_card.dart';
 export 'studio_cover_poster.dart';
+export 'studio_collection_cover_picker.dart';
+export 'studio_detail_header.dart';
+export 'studio_yesplay_desktop_chrome.dart';
+export 'studio_track_table.dart';

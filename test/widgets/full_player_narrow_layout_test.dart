@@ -14,10 +14,7 @@ import 'package:md3music/modules/player/am_transport_controls.dart';
 import 'package:md3music/modules/player/comments_view.dart';
 import 'package:md3music/modules/player/full_player.dart';
 import 'package:md3music/modules/player/full_player_am.dart';
-import 'package:md3music/modules/player/full_player_vinyl.dart';
-import 'package:md3music/modules/player/widgets/vinyl_turntable.dart';
-import 'package:md3music/widgets/player_seek_bar.dart';
-import 'package:md3music/widgets/player_playlist_view.dart';
+import 'package:md3music/modules/player/full_player_yesplay.dart';
 import 'package:md3music/modules/player/lyrics_view.dart';
 import 'package:md3music/modules/player/full_player_route.dart';
 import 'package:md3music/widgets/apple_lyrics/apple_lyrics_view.dart';
@@ -140,7 +137,7 @@ class _ThrowingLyricProvider extends KugouProvider {
   }
 }
 
-class _VinylTestPlayer extends PlayerProvider {
+class _YesPlayTestPlayer extends PlayerProvider {
   Song? _replacement;
 
   @override
@@ -163,7 +160,7 @@ class _DelayedLyricProvider extends KugouProvider {
   }) async => const KugouCommentList(
     hotComments: [
       KugouComment(
-        id: 'vinyl-comment',
+        id: 'yesPlay-comment',
         username: '听众',
         content: '喜欢这首歌',
         isStar: true,
@@ -670,7 +667,7 @@ void main() {
     });
   }
 
-  testWidgets('黑胶页共用预览和全文歌词，840dp 起同时展示唱片与歌词', (tester) async {
+  testWidgets('YesPlay 共用预览和全文歌词，760dp 起同时展示封面与歌词', (tester) async {
     tester.view.physicalSize = const Size(320, 640);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -696,7 +693,7 @@ void main() {
           Builder(
             builder: (context) => MediaQuery(
               data: MediaQuery.of(context).copyWith(disableAnimations: true),
-              child: const VinylStudioFullPlayer(dockMode: true),
+              child: const YesPlayPlayerPage(dockMode: true),
             ),
           ),
         ),
@@ -711,52 +708,23 @@ void main() {
       expect(find.text('第一行'), findsOneWidget);
       expect(find.text('第二行'), findsOneWidget);
       expect(find.byTooltip('收起播放页'), findsNothing);
-      expect(find.byType(PlayerSeekBar), findsOneWidget);
-      expect(find.byType(AppleLyricsView), findsNothing);
-      expect(find.byIcon(Icons.queue_music), findsOneWidget);
-      final queueY = tester.getCenter(find.byIcon(Icons.queue_music)).dy;
-      expect(queueY, tester.getCenter(find.byIcon(Icons.skip_next_rounded)).dy);
-      expect(queueY, greaterThan(tester.getBottomLeft(find.byType(PlayerSeekBar)).dy));
-      for (final icon in [
-        Icons.playlist_add,
-        Icons.download_outlined,
-        Icons.timer_outlined,
-        Icons.speed,
-        Icons.cast,
-        Icons.comment_outlined,
-      ]) {
-        expect(find.byIcon(icon), findsNothing);
-      }
-      expect(tester.takeException(), isNull);
-
-      await tester.tap(find.byType(VinylTurntable));
+      await tester.tap(find.text('第一行'));
       await tester.pump();
+      expect(find.byKey(const ValueKey('yesplay-mini')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('yesplay-mini')));
       await tester.pump();
-      expect(find.byType(AppleLyricsView), findsOneWidget);
-      await tester.tap(find.byTooltip('切换到黑胶'));
+      tester.view.physicalSize = const Size(760, 640);
       await tester.pump();
-      await tester.pump();
-      expect(find.byType(AppleLyricsView), findsNothing);
-
-      tester.view.physicalSize = const Size(840, 540);
-      await tester.pump();
-      final deck = find.byType(VinylTurntable);
-      final lyrics = find.byType(AppleLyricsView);
-      expect(tester.getCenter(deck).dx, lessThan(840 * 0.45));
-      expect(tester.getTopLeft(lyrics).dx, greaterThanOrEqualTo(840 * 0.45));
-      expect(find.byTooltip('展开歌词'), findsNothing);
+      final deck = find.byKey(const ValueKey('yesplay-deck'));
+      expect(tester.getCenter(deck).dx, greaterThan(380));
       await tester.tap(find.text('评论'));
       await tester.pump();
       await tester.pump();
-      final comments = find.byType(CommentsView);
-      expect(tester.getTopLeft(comments).dx, greaterThanOrEqualTo(840 * 0.45));
-      expect(tester.widget<CommentsView>(comments).isAmStyle, isTrue);
+      expect(tester.getCenter(find.byType(CommentsView)).dx, lessThan(380));
       expect(deck, findsOneWidget);
-      expect(lyrics, findsNothing);
-      await tester.tap(find.text('歌词'));
+      await tester.tap(find.text('正在播放'));
       await tester.pump();
-      expect(lyrics, findsOneWidget);
-      expect(comments, findsNothing);
+      expect(find.text('第一行'), findsOneWidget);
       expect(kugou.requests, hasLength(1));
       expect(tester.takeException(), isNull);
     } finally {
@@ -769,7 +737,7 @@ void main() {
     }
   });
 
-  testWidgets('黑胶横滑到无标题歌词与暗色评论，关闭本地评论时退回歌词', (tester) async {
+  testWidgets('YesPlay 切换歌词与暗色评论，关闭本地评论时退回歌词', (tester) async {
     final originalIndex = playerTabIndex.value;
     playerTabIndex.value = 1;
     addTearDown(() => playerTabIndex.value = originalIndex);
@@ -781,7 +749,7 @@ void main() {
     final audio = ControlledAudioService();
     AudioServiceLoader.setTestOverride(() async => audio);
     final kugou = _DelayedLyricProvider();
-    late _VinylTestPlayer player;
+    late _YesPlayTestPlayer player;
     final song = _song();
     Future<void> finishMotion() async {
       await tester.pump();
@@ -791,7 +759,7 @@ void main() {
 
     try {
       await tester.runAsync(() async {
-        player = _VinylTestPlayer();
+        player = _YesPlayTestPlayer();
         await player.audioReady;
         final load = player.playPlaylist([song], 0);
         await audio.waitForPlaylistLoads(1);
@@ -804,7 +772,7 @@ void main() {
         Builder(
           builder: (context) => MediaQuery(
             data: MediaQuery.of(context).copyWith(disableAnimations: true),
-            child: const VinylStudioFullPlayer(),
+            child: const YesPlayPlayerPage(),
           ),
         ),
       ));
@@ -814,15 +782,10 @@ void main() {
       ));
       await finishMotion();
       expect(find.text(song.displayName), findsOneWidget);
-      final pages = find.byType(PageView);
-      await tester.drag(pages, const Offset(-260, 0));
+      await tester.tap(find.text('第一行'));
       await finishMotion();
       expect(playerTabIndex.value, 2);
-      expect(find.byType(AppleLyricsView), findsOneWidget);
-      expect(find.byType(VinylTurntable), findsNothing);
-      expect(find.text(song.displayName), findsNothing);
-      expect(find.text(song.artist), findsNothing);
-      await tester.drag(pages, const Offset(-260, 0));
+      await tester.tap(find.text('评论'));
       await finishMotion();
       expect(playerTabIndex.value, 3);
       final comments = tester.widget<CommentsView>(find.byType(CommentsView));
@@ -831,7 +794,7 @@ void main() {
       expect(comments.showComposer, isFalse);
       expect(comments.onReplyComment, isNotNull);
       expect(find.text('写评论'), findsOneWidget);
-      expect(find.byType(PlayerSeekBar), findsOneWidget);
+      expect(find.byKey(const ValueKey('yesplay-progress')), findsOneWidget);
       expect(tester.takeException(), isNull);
 
       for (final (entry, replyTo) in [('写评论', null), ('回复', '听众')]) {
@@ -844,47 +807,24 @@ void main() {
         await finishMotion();
       }
 
-      await tester.drag(pages, const Offset(260, 0));
+      await tester.tap(find.text('队列'));
       await finishMotion();
-      expect(playerTabIndex.value, 2);
-      expect(find.byType(AppleLyricsView), findsOneWidget);
-      await tester.tap(find.byTooltip('切换到黑胶'));
-      await finishMotion();
-      expect(playerTabIndex.value, 1);
-      await tester.tap(find.byTooltip('播放列表'));
-      await finishMotion();
-      final queue = find.byType(PlayerPlaylistView);
-      expect(tester.widget<PlayerPlaylistView>(queue).useAmColors, isTrue);
-      expect(Theme.of(tester.element(queue)).brightness, Brightness.dark);
-      Navigator.of(tester.element(queue)).pop();
-      await finishMotion();
+      expect(find.text(song.displayName), findsOneWidget);
       await tester.tap(find.byTooltip('更多操作'));
       await finishMotion();
-      for (final label in [
-        '下载歌曲', '添加到歌单', '定时关闭', '播放速度', '播放与输出', '音质切换', '歌曲评论',
-      ]) {
+      for (final label in ['下载歌曲', '定时关闭', '播放速度', '投屏 / DLNA', '音质切换', '歌曲信息']) {
         expect(find.text(label), findsOneWidget);
       }
-      expect(
-        Theme.of(tester.element(find.text('歌曲评论'))).brightness,
-        Brightness.dark,
-      );
-      await tester.tap(find.text('歌曲评论'));
+      Navigator.of(tester.element(find.text('播放速度'))).pop();
       await finishMotion();
-      expect(find.byType(CommentsView), findsOneWidget);
-      expect(playerTabIndex.value, 3);
-
+      await tester.tap(find.text('评论'));
+      await finishMotion();
       player.switchToLocalSong();
       await finishMotion();
       expect(find.byType(CommentsView), findsNothing);
-      expect(find.byTooltip('歌曲评论'), findsNothing);
-      expect(playerTabIndex.value, 2);
-      final controller = tester.widget<PageView>(pages).controller;
-      expect(controller, isA<PageController>());
-      expect((controller as PageController).page, 1);
       await player.setCloseLocalMusicComments(false);
       await tester.pump();
-      await tester.tap(find.byTooltip('歌曲评论'));
+      await tester.tap(find.text('评论'));
       await finishMotion();
       expect(
         tester.widget<CommentsView>(find.byType(CommentsView)).songHash,

@@ -7,6 +7,7 @@ import 'package:md3music/core/layout/bottom_chrome_scope.dart';
 import 'package:md3music/core/layout/bottom_chrome_sink.dart';
 import 'package:md3music/core/layout/responsive_layout.dart';
 import 'package:md3music/providers/theme_provider.dart';
+import 'native_layout_theme.dart';
 
 /// 滚动跟手收起底栏（[kNavBarScrollCollapseEnabled]）的回归测试。
 ///
@@ -121,7 +122,7 @@ void main() {
                   : _Probe(onCollapse: onCollapse)));
     return MultiProvider(
       providers: [
-        ChangeNotifierProvider<ThemeProvider>(create: (_) => ThemeProvider()),
+        ChangeNotifierProvider<ThemeProvider>(create: (_) => NativeLayoutTheme()),
       ],
       child: MaterialApp(
         home: ResponsiveScaffold(

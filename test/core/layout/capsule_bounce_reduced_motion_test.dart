@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:md3music/core/layout/responsive_layout.dart';
 import 'package:md3music/providers/theme_provider.dart';
+import 'native_layout_theme.dart';
 
 /// 底部导航胶囊回弹 `_CapsuleBounce` 的 reduced-motion 代表性用例（计划 §1.3 矩阵）。
 ///
@@ -30,7 +31,7 @@ void main() {
   /// 不触发 M3 选中指示器平移）。
   Widget scaffold({required int selected, required bool disable}) {
     return ChangeNotifierProvider<ThemeProvider>(
-      create: (_) => ThemeProvider(),
+      create: (_) => NativeLayoutTheme(),
       child: MaterialApp(
         home: Builder(
           builder: (context) => MediaQuery(

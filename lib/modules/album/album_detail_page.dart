@@ -187,8 +187,10 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
     super.dispose();
   }
 
+  final _tableKey = GlobalKey();
+
   void _onScroll() {
-    if (!mounted) return;
+    if (!mounted || _tableKey.currentContext != null) return;
     final offset = _scrollController.offset;
     if ((offset - _lastReportedOffset).abs() > 1.0) {
       _lastReportedOffset = offset;
@@ -221,6 +223,10 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
     final index = displayList.indexWhere((s) => s.id == currentSong.id);
     if (index == -1) return;
 
+    if (_tableKey.currentContext != null) {
+      StudioTrackTable.reveal(_scrollController, index);
+      return;
+    }
     setState(() => _highlightSongId = currentSong.id);
     Future.delayed(const Duration(seconds: 2), () {
       if (mounted) setState(() => _highlightSongId = null);
@@ -247,6 +253,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
 
       final results = await Future.wait([detailFuture, songsFuture]);
 
+      if (!mounted) return;
       final detail = results[0] as KugouAlbumDetail?;
       final songsResult = results[1] as KugouAlbumSongs?;
 
@@ -256,6 +263,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
         _invalidateDisplaySongs();
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _error = e.toString();
       });
@@ -475,23 +483,56 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
 
   // ==================== UI ====================
 
+  Widget _sortButton() => M3ESortButton<_SortBy>(
+    glass: kLiquidGlassSupported && kLiquidGlassEnabled.value,
+    tooltip: '排序',
+    // 图标随升/降序切换（与歌单页一致）
+    icon: _sortAscending
+        ? Icons.arrow_upward_rounded
+        : Icons.arrow_downward_rounded,
+    current: _sortBy,
+    options: const [
+      (value: _SortBy.time, label: '专辑顺序'),
+      (value: _SortBy.title, label: '歌曲名称'),
+      (value: _SortBy.duration, label: '时长'),
+    ],
+    onPicked: (value) {
+      setState(() {
+        _sortBy = value;
+        _sortAscending = true;
+        _invalidateDisplaySongs();
+      });
+    },
+    ascending: _sortAscending,
+    onDirectionChanged: (ascending) {
+      setState(() {
+        _sortAscending = ascending;
+        _invalidateDisplaySongs();
+      });
+    },
+  );
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: kLiquidGlassEnabled,
-    builder: (context, _) => _buildDetail(context),
+    builder: (context, _) => LayoutBuilder(
+      builder: (context, box) => _buildDetail(context, box.maxWidth),
+    ),
   );
 
-  Widget _buildDetail(BuildContext context) {
+  Widget _buildDetail(BuildContext context, double width) {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final theme = context.watch<ThemeProvider>();
     final useBackgroundImage = theme.useBackgroundImage;
     final studio = studioSurfaceEnabled(context);
     final expressive = studioExpressiveSurfaceEnabled(context);
-    final floor = expressive ? StudioGlassPalette.of(context).canvasBase : null;
+    final narrow = (expressive ? width : MediaQuery.sizeOf(context).width) < 840;
+    final separateHeader = expressive || narrow;
+    final floor = separateHeader ? StudioGlassPalette.of(context).canvasBase : null;
     final solid = studio && theme.studioCanvasStyle != StudioCanvasStyle.followTheme;
     final fade = ((_scrollOffset -
-                    (expressive
+                    (separateHeader
                         ? 210
                         : DetailPaneContent.headerHeight(context, 280) -
                               kToolbarHeight)) /
@@ -505,6 +546,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
             : apiAlbum)
         : widget.album;
     final description = _albumDetail?.description;
+    final year = RegExp(r'^[0-9]{4}').firstMatch(_albumDetail?.publishDate ?? '')?.group(0);
 
     void play(bool shuffle) {
       final songs = _displaySongs;
@@ -516,6 +558,69 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
       }
     }
 
+    final poster = StudioCoverPoster(
+      kind: expressive && !narrow ? '专辑' : null,
+      description: description,
+      onMore: () => showGlassModalSheet<void>(
+        context: context,
+        builder: (sheet) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.comment_outlined),
+                title: const Text('评论'),
+                onTap: () {
+                  Navigator.pop(sheet);
+                  _showCommentsSheet(context);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.my_location),
+                title: const Text('定位正在播放'),
+                onTap: () {
+                  Navigator.pop(sheet);
+                  _scrollToPlayingSong();
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+      artwork: displayAlbum.artworkUri,
+      tag: albumCoverHeroTag(widget.album.id),
+      title: displayAlbum.name,
+      subtitle:
+          '${_songs.isEmpty ? displayAlbum.songCount : _songs.length} 首 · ${displayAlbum.artist}${narrow && year != null ? ' · $year' : ''}',
+      onPlay: () => play(false),
+      onShuffle: () => play(true),
+      onDownload: () => SongDownloadService.showBatchDownloadDialog(
+        context,
+        _displaySongs,
+        playlistTitle: widget.album.name,
+      ),
+      collected: _isCollected,
+      onFavorite: _isCollected ? _uncollectAlbum : _collectAlbum,
+    );
+
+    if (expressive && !narrow && _error == null) {
+      return StudioTrackTable(
+        key: _tableKey,
+        poster: poster,
+        songs: _displaySongs,
+        controller: _scrollController,
+        search: _searchController,
+        loading: _isLoading,
+        onSearch: (value) => setState(() {
+          _isSearching = value.isNotEmpty;
+          _searchQuery = value;
+          _invalidateDisplaySongs();
+        }),
+        sort: _sortButton(),
+        onPlay: (i) =>
+            context.read<PlayerProvider>().playOnlinePlaylist(_displaySongs, i),
+      );
+    }
     return Scaffold(
       backgroundColor: floor,
       body: SecondaryMiniPlayerHost(
@@ -532,7 +637,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                         controller: _scrollController,
                         slivers: [
                           SliverAppBar(
-                          expandedHeight: expressive
+                          expandedHeight: separateHeader
                               ? kToolbarHeight
                               : DetailPaneContent.headerHeight(context, 280),
                             pinned: true,
@@ -544,7 +649,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                             // 非背景图：上划渐变到 surface（遮住列表不穿透）
                             // 玻璃：顶栏透明让内容从栏下透出；壁纸：恒透明；
                             // 其余走主页同款 surface alpha 渐变（不再 lerp 发灰）。
-                          backgroundColor: expressive
+                          backgroundColor: separateHeader
                               ? floor
                               : (kLiquidGlassSupported &&
                                         kLiquidGlassEnabled.value) ||
@@ -575,35 +680,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                                   tooltip: '定位正在播放',
                                 ),
                               if (_songs.isNotEmpty)
-                                M3ESortButton<_SortBy>(
-                                  glass: kLiquidGlassSupported &&
-                                      kLiquidGlassEnabled.value,
-                                  tooltip: '排序',
-                                  // 图标随升/降序切换（与歌单页一致）
-                                  icon: _sortAscending
-                                      ? Icons.arrow_upward_rounded
-                                      : Icons.arrow_downward_rounded,
-                                  current: _sortBy,
-                                  options: const [
-                                    (value: _SortBy.time, label: '专辑顺序'),
-                                    (value: _SortBy.title, label: '歌曲名称'),
-                                    (value: _SortBy.duration, label: '时长'),
-                                  ],
-                                  onPicked: (value) {
-                                    setState(() {
-                                      _sortBy = value;
-                                      _sortAscending = true;
-                                      _invalidateDisplaySongs();
-                                    });
-                                  },
-                                  ascending: _sortAscending,
-                                  onDirectionChanged: (ascending) {
-                                    setState(() {
-                                      _sortAscending = ascending;
-                                      _invalidateDisplaySongs();
-                                    });
-                                  },
-                                ),
+                                _sortButton(),
                             ],
                             title: Opacity(
                               opacity: fade,
@@ -615,7 +692,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                               ),
                               ),
                             ),
-                          flexibleSpace: expressive
+                          flexibleSpace: separateHeader
                               ? null
                               : ClipRect(
                               child: LayoutBuilder(
@@ -895,27 +972,9 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                               ),
                             ),
                         ),
-                        if (expressive)
+                        if (separateHeader)
                           SliverToBoxAdapter(
-                            child: StudioCoverPoster(
-                              artwork: displayAlbum.artworkUri,
-                              tag: albumCoverHeroTag(widget.album.id),
-                              title: displayAlbum.name,
-                              subtitle:
-                                  '${_songs.isEmpty ? displayAlbum.songCount : _songs.length} 首 · ${displayAlbum.artist}',
-                              onPlay: () => play(false),
-                              onShuffle: () => play(true),
-                              onDownload: () =>
-                                  SongDownloadService.showBatchDownloadDialog(
-                                    context,
-                                    _displaySongs,
-                                    playlistTitle: widget.album.name,
-                                  ),
-                              collected: _isCollected,
-                              onFavorite: _isCollected
-                                  ? _uncollectAlbum
-                                  : _collectAlbum,
-                            ),
+                            child: narrow ? poster.compactHeader() : poster,
                           ),
                           // 专辑元数据（发行时间 / 语言）
                           // 上游 /kmr/v2/albums 一直在返回 publish_date 与 language，
@@ -1085,7 +1144,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                               ),
                             ),
                           // 播放按钮 + 收藏红心
-                        if (!_isLoading && !expressive)
+                        if (!_isLoading && !separateHeader)
                           SliverToBoxAdapter(
                             child: Padding(
                               padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg, vertical: AppSpacing.sm,

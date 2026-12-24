@@ -32,6 +32,7 @@ import '../login/login_page.dart';
 import 'kugou_account_expired_dialog.dart';
 import '../settings/settings_page.dart';
 import 'cloud_music_page.dart';
+import 'collection_covers.dart';
 import 'listen_ranking_page.dart';
 import 'listen_stats_page.dart';
 import 'listen_wrapped_page.dart';
@@ -268,7 +269,12 @@ class _UserCenterPageState extends State<UserCenterPage> {
                         ),
                       ),
                 const SliverToBoxAdapter(child: Gap(AppSpacing.lg)),
-                    _buildActionGrid(context, cs, studio),
+                    if (studioExpressiveSurfaceEnabled(context))
+                      CollectionCoversBuilder(
+                        builder: (ctx, covers) => _buildActionGrid(ctx, cs, studio, covers),
+                      )
+                    else
+                      _buildActionGrid(context, cs, studio),
                 const SliverToBoxAdapter(child: Gap(AppSpacing.lg)),
                     _buildVipCard(context, cs, tt, kugou, studio),
 
@@ -1605,12 +1611,12 @@ class _UserCenterPageState extends State<UserCenterPage> {
     );
   }
 
-  Widget _buildActionGrid(BuildContext context, ColorScheme cs, bool studio) {
+  Widget _buildActionGrid(BuildContext context, ColorScheme cs, bool studio, [CollectionCovers? covers]) {
     final bool crystal = isCrystalUi(context);
     final actions = <Widget>[
       _actionItem(context, cs, studio, Icons.history, '历史', () {
         AdaptiveNav.openDetail(context, (_) => const PlayHistoryPage());
-      }),
+      }, covers: covers, kind: StudioOrganicCoverKind.recent),
       _actionItem(context, cs, studio, Icons.bar_chart, '排行', () {
         AdaptiveNav.openDetail(context, (_) => const ListenRankingPage());
       }),
@@ -1621,13 +1627,14 @@ class _UserCenterPageState extends State<UserCenterPage> {
         Icons.insights_outlined,
         '听歌档案',
         _openLocalArchive,
+        covers: covers, kind: StudioOrganicCoverKind.archive,
       ),
       _actionItem(context, cs, studio, Icons.auto_awesome, '年度总结', () {
         AdaptiveNav.openDetail(context, (_) => const ListenWrappedPage());
       }),
       _actionItem(context, cs, studio, Icons.cloud, '云盘', () {
         AdaptiveNav.openDetail(context, (_) => const CloudMusicPage());
-      }),
+      }, covers: covers, kind: StudioOrganicCoverKind.cloud),
       _actionItem(context, cs, studio, Icons.shopping_bag_outlined, '已购', () {
         AdaptiveNav.openDetail(context, (_) => const PurchasedPage());
       }),
@@ -1692,8 +1699,10 @@ class _UserCenterPageState extends State<UserCenterPage> {
     bool studio,
     IconData icon,
     String label,
-    VoidCallback onTap,
-  ) {
+    VoidCallback onTap, {
+    CollectionCovers? covers,
+    StudioOrganicCoverKind? kind,
+  }) {
     final bool crystal = isCrystalUi(context);
     final Color gold = crystalGoldColor(context);
     if (studioExpressiveSurfaceEnabled(context)) {
@@ -1703,11 +1712,16 @@ class _UserCenterPageState extends State<UserCenterPage> {
         child: InkWell(
           borderRadius: BorderRadius.circular(20),
           onTap: onTap,
+          onLongPress: covers != null && kind != null
+              ? () => covers.pick(context, kind, label)
+              : null,
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 14),
             child: Column(
               children: [
-                CircleAvatar(
+                if (covers != null && kind != null)
+                  SizedBox.square(dimension: 40, child: covers.tile(kind))
+                else CircleAvatar(
                   backgroundColor: cs.primaryContainer,
                   foregroundColor: cs.onPrimaryContainer,
                   child: Icon(icon, size: 22),

@@ -7,6 +7,7 @@ import 'package:md3music/core/layout/bottom_chrome_scope.dart';
 import 'package:md3music/core/layout/bottom_chrome_sink.dart';
 import 'package:md3music/core/layout/responsive_layout.dart';
 import 'package:md3music/providers/theme_provider.dart';
+import 'native_layout_theme.dart';
 
 /// body 子树的挂载探针：`initState` 每被叫一次就意味着 body 被卸载重建了一次。
 ///
@@ -58,7 +59,7 @@ void main() {
   }) {
     return MultiProvider(
       providers: [
-        ChangeNotifierProvider<ThemeProvider>(create: (_) => ThemeProvider()),
+        ChangeNotifierProvider<ThemeProvider>(create: (_) => NativeLayoutTheme()),
       ],
       child: MaterialApp(
         home: ResponsiveScaffold(

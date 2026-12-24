@@ -16,7 +16,7 @@ import '../../providers/car_mode_provider.dart';
 import '../../utils/landscape_immersive.dart';
 import 'full_player.dart';
 import 'full_player_am.dart';
-import 'full_player_vinyl.dart';
+import 'full_player_yesplay.dart';
 import 'player_cover_morph.dart';
 import 'player_morph_scene.dart';
 import 'player_panel_frame.dart';
@@ -437,7 +437,7 @@ void openFullPlayer(
   PlayerMorphScene? scene,
   bool bypassCarGuardOnce = false,
   Rect? waveSource,
-  bool vinyl = false,
+  bool yesPlay = false,
 }) {
   // MD3Music fork v43：恢复 v21 守卫（车机面板常驻播放器 + 全屏页 = 双实例
   // 双动画，v21 实测帧率翻倍+发热），深链经 bypassCarGuardOnce 旁路一次——
@@ -458,7 +458,7 @@ void openFullPlayer(
     return;
   }
   navigator.push(fullPlayerRoute(context,
-      scene: scene, waveSource: waveSource, vinyl: vinyl));
+      scene: scene, waveSource: waveSource, yesPlay: yesPlay));
 }
 
 /// 路由、拖拽预览、双栏详情和车机面板共用同一个样式分派入口。
@@ -466,7 +466,7 @@ Widget buildStyledFullPlayer({bool dockMode = false}) => Consumer<ThemeProvider>
   builder: (context, theme, _) => switch (theme.playerPageStyle) {
     PlayerPageStyle.md3 => FullPlayer(dockMode: dockMode),
     PlayerPageStyle.appleMusic => AmStyleFullPlayer(dockMode: dockMode),
-    PlayerPageStyle.vinylStudio => VinylStudioFullPlayer(dockMode: dockMode),
+    PlayerPageStyle.yesPlay => YesPlayPlayerPage(dockMode: dockMode),
   },
 );
 
@@ -492,7 +492,7 @@ DraggablePlayerRoute<void> fullPlayerRoute(
   double? screenHeight,
   double? dragOriginBottom,
   Rect? waveSource,
-  bool vinyl = false,
+  bool yesPlay = false,
 }) {
   return DraggablePlayerRoute<void>(
     // Windows 上把波边缘 SDF 圆角换成窗口实际 DWM 圆角（screenCenter 的 62
@@ -504,8 +504,8 @@ DraggablePlayerRoute<void> fullPlayerRoute(
       windowWillBeFullscreen: WindowsFullscreen.active.value,
     ),
     lightweightDesktopEntry:
-        vinyl || context.read<ThemeProvider>().playerPageStyle != PlayerPageStyle.md3,
-    builder: (_) => vinyl ? const VinylStudioFullPlayer() : buildStyledFullPlayer(),
+        yesPlay || context.read<ThemeProvider>().playerPageStyle != PlayerPageStyle.md3,
+    builder: (_) => yesPlay ? const YesPlayPlayerPage() : buildStyledFullPlayer(),
     scene: scene,
     dragOriginTop: dragOriginTop,
     screenHeight: screenHeight,
@@ -585,7 +585,7 @@ class DraggablePlayerRoute<T> extends PageRoute<T> {
 
   final WidgetBuilder builder;
 
-  /// Windows AM 与黑胶点击入口使用固定布局合成，不参与迷你条到全屏的轮廓形变。
+  /// Windows AM 与 YesPlay 点击入口使用固定布局合成，不参与迷你条到全屏的轮廓形变。
   /// 显式拖拽或顶栏下拉接管时仍走原来的跟手路径。
   final bool lightweightDesktopEntry;
   bool get usesLightweightDesktopEntry => lightweightDesktopEntry &&

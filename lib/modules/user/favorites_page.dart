@@ -2,6 +2,7 @@ import 'dart:async';
 import '../settings/cached_audio_page.dart';
 import '../library/library_page.dart';
 import 'cloud_music_page.dart';
+import 'collection_covers.dart';
 import 'listen_stats_page.dart';
 import 'play_history_page.dart';
 
@@ -131,6 +132,7 @@ class _FavoritesPageState extends State<FavoritesPage>
   bool? _columnPreference;
   bool _studio = false;
   bool _expressive = false;
+  double _wideWidth = 0;
   bool get _browsing => !_isManaging && _reorderingGroup == 0;
   bool get _gallery => _studio && _browsing;
   bool _expressiveGrid = true;
@@ -1228,12 +1230,23 @@ class _FavoritesPageState extends State<FavoritesPage>
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: kLiquidGlassEnabled,
-    builder: (context, _) {
-      _studio = studioSurfaceEnabled(context);
-      _expressive = studioExpressiveSurfaceEnabled(context);
-      return _buildPage(context);
-    },
+    builder: (context, _) => LayoutBuilder(
+      builder: (context, box) {
+        _studio = studioSurfaceEnabled(context);
+        _expressive = studioExpressiveSurfaceEnabled(context);
+        _wideWidth =
+            _expressive &&
+                MediaQuery.sizeOf(context).width >= 760 &&
+                box.maxWidth >= 740
+            ? box.maxWidth
+            : 0;
+        return _buildPage(context);
+      },
+    ),
   );
+
+  Widget _galleryWidth(Widget child) =>
+      _wideWidth > 0 ? child : ContentWidth(child: child);
 
   Widget _buildPage(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
@@ -1285,6 +1298,7 @@ class _FavoritesPageState extends State<FavoritesPage>
         _exitManageMode();
       },
       child: Scaffold(
+        backgroundColor: _wideWidth > 0 ? StudioGlassPalette.of(context).canvasBase : null,
         // 玻璃模式：body 延伸到顶栏下，页签后面的列表内容才能透出玻璃。
         extendBodyBehindAppBar: glassAppBarFloats(),
         // 五件套统一走 [glassAppBar]。本页顶栏有页签（bottom），遮罩只能
@@ -1322,14 +1336,14 @@ class _FavoritesPageState extends State<FavoritesPage>
             ? studioPageBody(true, NestedScrollView(
                 headerSliverBuilder: (context, _) => [
                   SliverToBoxAdapter(
-                    child: ContentWidth(child: Column(children: [
+                    child: _galleryWidth(Column(children: [
                       masthead,
                       _buildTabStrip(textTheme),
                       _buildOfflineBanner(),
                     ])),
                   ),
                 ],
-                body: ContentWidth(child: _buildTabPages(0)),
+                body: _galleryWidth(_buildTabPages(0)),
               ))
             : NotificationListener<ScrollNotification>(
           // 只看纵向滚动：TabBarView 横滑切 tab 的 PageView 滚动要放过。
@@ -1488,88 +1502,94 @@ class _FavoritesPageState extends State<FavoritesPage>
       ('本地音乐', (_) => const LibraryPage()),
       ('最近播放', (_) => const PlayHistoryPage()),
     ];
-    return GridView.count(
-      primary: false,
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-      crossAxisCount: 3,
-      childAspectRatio: .78,
-      crossAxisSpacing: 10,
-      mainAxisSpacing: 10,
-      children: [
-        for (final (i, entry) in entries.indexed)
-          InkWell(
-            borderRadius: BorderRadius.circular(18),
-            onTap: () async {
-              if (i == 0) {
-                if (liked == null) {
-                  showToast('暂未获取到我喜欢歌单');
-                  return;
-                }
-                await _recordPlaylistAccess(liked);
-                if (!mounted) return;
-              }
-              AdaptiveNav.openDetail(context, entry.$2);
-            },
-            onLongPress: i == 0 && liked != null
-                ? () => _playlistMenu(liked, () {
-                    final index = _playlists.indexOf(liked);
-                    if (index >= 0) {
-                      _enterManageMode(0);
-                      setState(() => _selectedIndices.add(index));
+    return CollectionCoversBuilder(
+      playlists: _playlists,
+      likedCover: _myFavoriteCoverUrl,
+      builder: (_, covers) {
+        void pick(int i) => covers.pick(context, StudioOrganicCoverKind.values[i], entries[i].$1);
+        return GridView.count(
+          primary: false,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+          crossAxisCount: _wideWidth >= 920 ? 6 : _wideWidth >= 740 ? 4 : 3,
+          childAspectRatio: .78,
+          crossAxisSpacing: 10,
+          mainAxisSpacing: 10,
+          children: [
+            for (final (i, entry) in entries.indexed)
+              InkWell(
+                borderRadius: BorderRadius.circular(18),
+                onTap: () async {
+                  if (i == 0) {
+                    if (liked == null) {
+                      showToast('暂未获取到我喜欢歌单');
+                      return;
                     }
-                  })
-                : null,
-            child: Column(
-              children: [
-                Stack(
+                    await _recordPlaylistAccess(liked);
+                    if (!mounted) return;
+                  }
+                  AdaptiveNav.openDetail(context, entry.$2);
+                },
+                onLongPress: i == 0 && liked != null
+                    ? () => _playlistMenu(liked, () {
+                        final index = _playlists.indexOf(liked);
+                        if (index >= 0) {
+                          _enterManageMode(0);
+                          setState(() => _selectedIndices.add(index));
+                        }
+                      }, changeCover: () => pick(i))
+                    : () => pick(i),
+                child: Column(
                   children: [
-                    StudioOrganicCover(kind: StudioOrganicCoverKind.values[i]),
-                    if (i == 0 && liked != null)
-                      Positioned(
-                        bottom: 0,
-                        right: 0,
-                        child: IconButton.filled(
-                          tooltip: '播放我喜欢',
-                          onPressed: () => _playPlaylistFromCover(
-                            liked,
-                            _playlists.indexOf(liked),
+                    Stack(
+                      children: [
+                        covers.tile(StudioOrganicCoverKind.values[i]),
+                        if (i == 0 && liked != null)
+                          Positioned(
+                            bottom: 0,
+                            right: 0,
+                            child: IconButton.filled(
+                              tooltip: '播放我喜欢',
+                              onPressed: () => _playPlaylistFromCover(
+                                liked,
+                                _playlists.indexOf(liked),
+                              ),
+                              icon: const Icon(Icons.play_arrow_rounded),
+                            ),
                           ),
-                          icon: const Icon(Icons.play_arrow_rounded),
+                      ],
+                    ),
+                    Expanded(
+                      child: Center(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                entry.$1,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 13,
+                                ),
+                              ),
+                              if (i == 0)
+                                Text(
+                                  ' · ${liked?.songCount ?? 0} 首',
+                                  style: const TextStyle(fontSize: 12),
+                                ),
+                            ],
+                          ),
                         ),
                       ),
+                    ),
                   ],
                 ),
-                Expanded(
-                  child: Center(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            entry.$1,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w700,
-                              fontSize: 13,
-                            ),
-                          ),
-                          if (i == 0)
-                            Text(
-                              ' · ${liked?.songCount ?? 0} 首',
-                              style: const TextStyle(fontSize: 12),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-      ],
-    );
+              ),
+          ],
+        );
+      });
   }
 
   Widget _buildPlaylistsTab(double topInset) {
@@ -1615,7 +1635,7 @@ class _FavoritesPageState extends State<FavoritesPage>
     List<Widget> group(int id, List<KugouPlaylistBrief> items, bool expanded) {
       final own = id == 1;
       final step = triple
-          ? 3
+          ? (_wideWidth >= 1100 ? 6 : _wideWidth >= 740 ? 5 : 3)
           : doubleColumn
           ? 2
           : 1;
@@ -1996,21 +2016,26 @@ class _FavoritesPageState extends State<FavoritesPage>
     );
   }
 
-  Future<void> _playlistMenu(KugouPlaylistBrief playlist, VoidCallback manage) async {
-    final edit = await showGlassM3EModalSheet<bool>(
+  Future<void> _playlistMenu(KugouPlaylistBrief playlist, VoidCallback manage, {VoidCallback? changeCover}) async {
+    final action = await showGlassM3EModalSheet<String>(
       context: context,
       showDragHandle: true,
       builder: (ctx) => SafeArea(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (changeCover != null)
+            ListTile(leading: const Icon(Icons.photo_outlined), title: const Text('更换封面'),
+              onTap: () => Navigator.pop(ctx, 'cover')),
           ListTile(leading: const Icon(Icons.edit_outlined), title: const Text('编辑歌单'),
-              onTap: () => Navigator.pop(ctx, true)),
+              onTap: () => Navigator.pop(ctx, 'edit')),
           ListTile(leading: const Icon(Icons.checklist), title: const Text('批量管理'),
-              onTap: () => Navigator.pop(ctx, false)),
+              onTap: () => Navigator.pop(ctx, 'manage')),
         ]),
       ),
     );
-    if (!mounted || edit == null || !_playlists.contains(playlist)) return;
-    if (edit) {
+    if (!mounted || action == null || !_playlists.contains(playlist)) return;
+    if (action == 'cover') {
+      changeCover?.call();
+    } else if (action == 'edit') {
       await _showEditPlaylistDialog(playlist);
     } else {
       manage();

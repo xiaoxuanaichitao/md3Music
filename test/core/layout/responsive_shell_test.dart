@@ -8,6 +8,7 @@ import 'package:md3music/core/layout/responsive_shell.dart';
 import 'package:md3music/core/theme/app_dimens.dart';
 import 'package:md3music/providers/tab_config_provider.dart';
 import 'package:md3music/providers/theme_provider.dart';
+import 'native_layout_theme.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:md3music/widgets/resizable_splitter.dart';
@@ -106,8 +107,8 @@ void main() {
     addTearDown(tester.view.reset);
     final key = GlobalKey<ResponsiveShellState>();
     await tester.pumpWidget(
-      ChangeNotifierProvider(
-        create: (_) => ThemeProvider(),
+      ChangeNotifierProvider<ThemeProvider>(
+        create: (_) => NativeLayoutTheme(),
         child: MaterialApp(
           home: ResponsiveScaffold(
             destinations: const [

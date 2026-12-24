@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'package:md3music/core/layout/responsive_layout.dart';
 import 'package:md3music/providers/device_provider.dart';
 import 'package:md3music/providers/theme_provider.dart';
+import 'native_layout_theme.dart';
 
 /// 横屏车机侧边面板的两处回归：
 /// 1. 主界面被压窄后不能从 rail 退化成 compact（底部 NavigationBar 会挡住内容）；
@@ -23,7 +24,7 @@ void main() {
   }) {
     return MultiProvider(
       providers: [
-        ChangeNotifierProvider<ThemeProvider>(create: (_) => ThemeProvider()),
+        ChangeNotifierProvider<ThemeProvider>(create: (_) => NativeLayoutTheme()),
       ],
       child: MaterialApp(
         theme: ThemeData(

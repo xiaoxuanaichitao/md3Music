@@ -489,10 +489,17 @@ class _DiscoverPageState extends State<DiscoverPage>
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: kLiquidGlassEnabled,
-    builder: (context, _) => _buildPage(context, studioSurfaceEnabled(context)),
+    builder: (context, _) => LayoutBuilder(
+      builder: (context, box) =>
+          _buildPage(context, studioSurfaceEnabled(context), box.maxWidth),
+    ),
   );
 
-  Widget _buildPage(BuildContext context, bool studio) {
+  Widget _buildPage(BuildContext context, bool studio, double width) {
+    final wide =
+        studioExpressiveSurfaceEnabled(context) &&
+        width >= 740 &&
+        MediaQuery.sizeOf(context).width >= 760;
     final colorScheme = Theme.of(context).colorScheme;
 
     final expressive = studioExpressiveSurfaceEnabled(context);
@@ -551,9 +558,9 @@ class _DiscoverPageState extends State<DiscoverPage>
                           fit: BoxFit.scaleDown,
                           child: Text(
                             taoToneGreetingForHour(now.hour).$1,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontWeight: FontWeight.w900,
-                              fontSize: 29,
+                              fontSize: wide ? 34 : 29,
                               height: 1.15,
                             ),
                           ),
@@ -573,6 +580,7 @@ class _DiscoverPageState extends State<DiscoverPage>
       trailing: _buildGreetingPill(colorScheme),
     );
     return Scaffold(
+      backgroundColor: wide ? StudioGlassPalette.of(context).canvasBase : null,
       // 液态玻璃：内容滚到顶栏下，顶栏渐变遮罩才有内容可透出。
       extendBodyBehindAppBar: glassAppBarFloats(),
       appBar: studio ? null : ScrollAwareAppBar(
@@ -591,13 +599,20 @@ class _DiscoverPageState extends State<DiscoverPage>
       ),
       body: studioPageBody(
         studio,
-        _buildDiscoverContent(context, colorScheme, studio, masthead),
+        _buildDiscoverContent(context, colorScheme, studio, masthead, wide ? width : 0),
         fade: expressive,
       ),
     );
   }
 
-  Widget _buildDiscoverContent(BuildContext context, ColorScheme colorScheme, bool studio, Widget masthead) {
+  Widget _buildDiscoverContent(
+    BuildContext context,
+    ColorScheme colorScheme,
+    bool studio,
+    Widget masthead,
+    double wideWidth,
+  ) {
+    final wide = wideWidth > 0;
     final topMode = context.select<ThemeProvider?, DiscoverTopCardMode>(
       (theme) => theme?.discoverTopCardMode ?? DiscoverTopCardMode.studioOnly,
     );
@@ -613,108 +628,133 @@ class _DiscoverPageState extends State<DiscoverPage>
           )
         : _sectionConfig.forTopCardMode(topMode);
     final showStudio = studio && topMode.includesStudio;
-    return ContentWidth(
-      child: Md3PullToRefresh(
-        onRefresh: _loadAllData,
-        // 冷启动骨架：加载期不再用整页转圈顶替区块，而是每个区块各自渲染
-        // 同构骨架（带倾斜扫光）；请求完成时各自收起骨架，数据到达后淡入替换。
-        // Future.wait 仍用于整页加载标记，但不再让慢区块拖住已完成区块的骨架。
-        child: CustomScrollView(
-          controller: _scrollController,
-          slivers: [
-            if (studio) SliverToBoxAdapter(child: masthead),
-            // 液态玻璃：顶栏浮在内容上（extendBodyBehindAppBar），
-            // CustomScrollView 不会自动消费 padding，这里显式补顶栏高度，
-            // 首屏内容才不会钻到状态栏 / 标题下面。
-            SliverToBoxAdapter(
-              child: SizedBox(height: glassTopContentInset(context)),
-            ),
-            if (expressive) ...[
-              if (showStudio)
-                SliverToBoxAdapter(
-                  child: Consumer<KugouProvider>(
-                    builder: (context, k, _) {
-                      final songs = k.recommendSongs
-                          .map((s) => s.toSong())
-                          .toList();
-                      return Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-                        child: StudioDailyFanHeroCard(
-                          songs: songs,
-                          onPlay: () => context
-                              .read<PlayerProvider>()
-                              .playOnlinePlaylist(songs, 0),
-                          onOpen: () => _openSectionDetail(
-                            context,
-                            _dailyMoreKey,
-                            (_) => const DailyRecommendDetailPage(),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              if (topMode != DiscoverTopCardMode.none)
-                _buildPersonalFmSection(),
+    final content = Md3PullToRefresh(
+      onRefresh: _loadAllData,
+      // 冷启动骨架：加载期不再用整页转圈顶替区块，而是每个区块各自渲染
+      // 同构骨架（带倾斜扫光）；请求完成时各自收起骨架，数据到达后淡入替换。
+      // Future.wait 仍用于整页加载标记，但不再让慢区块拖住已完成区块的骨架。
+      child: CustomScrollView(
+        controller: _scrollController,
+        slivers: [
+          if (studio) SliverToBoxAdapter(child: masthead),
+          // 液态玻璃：顶栏浮在内容上（extendBodyBehindAppBar），
+          // CustomScrollView 不会自动消费 padding，这里显式补顶栏高度，
+          // 首屏内容才不会钻到状态栏 / 标题下面。
+          SliverToBoxAdapter(
+            child: SizedBox(height: glassTopContentInset(context)),
+          ),
+          if (expressive) ...[
+            if (showStudio)
               SliverToBoxAdapter(
                 child: Consumer<KugouProvider>(
                   builder: (context, k, _) {
-                    Iterable<Song> candidates() sync* {
-                      yield* k.recommendSongs.skip(3).map((s) => s.toSong());
-                      yield* k.newSongs.map((s) => s.toSong());
-                      yield* k.homeDiscoverSongsAsSongs;
-                    }
-                    final seen = <String>{};
-                    final pool = candidates().where((s) => seen.add(s.id)).take(8).toList();
-                    return Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: StudioSpeedDialGrid(
-                        songs: pool,
-                        onPlay: (i) => context
-                            .read<PlayerProvider>()
-                            .playOnlinePlaylist(pool, i),
-                        onMore: () => _openSectionDetail(
-                          context,
-                          _homeDiscoverMoreKey,
-                          (_) => const HomeDiscoverDetailPage(),
-                        ),
+                    final songs = k.recommendSongs
+                        .map((s) => s.toSong())
+                        .toList();
+                    final daily = StudioDailyFanHeroCard(
+                      songs: songs,
+                      onPlay: () => context
+                          .read<PlayerProvider>()
+                          .playOnlinePlaylist(songs, 0),
+                      onOpen: () => _openSectionDetail(
+                        context,
+                        _dailyMoreKey,
+                        (_) => const DailyRecommendDetailPage(),
                       ),
+                    );
+                    return Padding(
+                      padding: EdgeInsets.fromLTRB(16, 12, 16, wide ? 16 : 4),
+                      child: wide
+                          ? StudioHeroPair(
+                              daily: daily,
+                              station:
+                                  _loadingSections.contains(
+                                    DiscoverSection.personalFm,
+                                  )
+                                  ? const SizedBox.shrink()
+                                  : const PersonalFmSection(embedded: true),
+                            )
+                          : daily,
                     );
                   },
                 ),
               ),
-            ] else if (showStudio)
-              const SliverToBoxAdapter(
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
-                  child: TaoToneNowHeroCard(),
-                ),
-              ),
-            DiscoverSectionsSliver(
-              config: topConfig,
-              onEdit: _showSectionEditor,
-              // 只在「全部拉完仍一首都没有」时整页兜底；加载中（含三轮重试
-              // 间隙）由骨架占位，不让错误态在重试间隙抢显示。
-              status: _error != null && !_isLoading && !_hasAnySectionData
-                  ? _buildError(colorScheme)
-                  : null,
-              sectionBuilder: (section) => switch (section) {
-                DiscoverSection.personalFm => _buildPersonalFmSection(),
-                DiscoverSection.daily => _buildDailySection(colorScheme),
-                DiscoverSection.homeDiscover => _buildHomeDiscoverSection(colorScheme),
-                DiscoverSection.newSongs => _buildNewSongSection(colorScheme),
-                DiscoverSection.newAlbums => _buildNewAlbumSection(),
-              },
-            ),
-            // 液态玻璃：底部让出悬浮 Dock 与悬浮播放器的高度，
-            // 末项滚到底时不会被它们压住。
+            if ((!wide || !showStudio) && topMode != DiscoverTopCardMode.none)
+              _buildPersonalFmSection(),
             SliverToBoxAdapter(
-              child: SizedBox(height: studio ? MediaQuery.paddingOf(context).bottom : glassBottomContentInset(context)),
+              child: Consumer<KugouProvider>(
+                builder: (context, k, _) {
+                  Iterable<Song> candidates() sync* {
+                    yield* k.recommendSongs.skip(3).map((s) => s.toSong());
+                    yield* k.newSongs.map((s) => s.toSong());
+                    yield* k.homeDiscoverSongsAsSongs;
+                  }
+
+                  final seen = <String>{};
+                  final pool = candidates()
+                      .where((s) => seen.add(s.id))
+                      .take(wide ? 9 : 8)
+                      .toList();
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: StudioSpeedDialGrid(
+                      wide: wide,
+                      songs: pool,
+                      onPlay: (i) => context
+                          .read<PlayerProvider>()
+                          .playOnlinePlaylist(pool, i),
+                      onMore: () => _openSectionDetail(
+                        context,
+                        _homeDiscoverMoreKey,
+                        (_) => const HomeDiscoverDetailPage(),
+                      ),
+                    ),
+                  );
+                },
+              ),
             ),
-          ],
-        ),
+          ] else if (showStudio)
+            const SliverToBoxAdapter(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
+                child: TaoToneNowHeroCard(),
+              ),
+            ),
+          DiscoverSectionsSliver(
+            config: topConfig,
+            pairSections: !wide,
+            onEdit: _showSectionEditor,
+            // 只在「全部拉完仍一首都没有」时整页兜底；加载中（含三轮重试
+            // 间隙）由骨架占位，不让错误态在重试间隙抢显示。
+            status: _error != null && !_isLoading && !_hasAnySectionData
+                ? _buildError(colorScheme)
+                : null,
+            sectionBuilder: (section) => switch (section) {
+              DiscoverSection.personalFm => _buildPersonalFmSection(),
+              DiscoverSection.daily => _buildDailySection(colorScheme),
+              DiscoverSection.homeDiscover => _buildHomeDiscoverSection(
+                colorScheme,
+              ),
+              DiscoverSection.newSongs => _buildNewSongSection(
+                colorScheme,
+                wide,
+              ),
+              DiscoverSection.newAlbums => _buildNewAlbumSection(wideWidth),
+            },
+          ),
+          // 液态玻璃：底部让出悬浮 Dock 与悬浮播放器的高度，
+          // 末项滚到底时不会被它们压住。
+          SliverToBoxAdapter(
+            child: SizedBox(
+              height: studio
+                  ? MediaQuery.paddingOf(context).bottom
+                  : glassBottomContentInset(context),
+            ),
+          ),
+        ],
       ),
     );
+    return wide ? content : ContentWidth(child: content);
   }
 
   Future<void> _updateSectionConfig(DiscoverSectionConfig config) async {
@@ -744,7 +784,7 @@ class _DiscoverPageState extends State<DiscoverPage>
   /// （带倾斜扫光），数据到达后整块淡入换成真实内容。
 
   /// 新碟与新歌速递默认并排，复用原来的小封面列表、浏览页和 Hero ID。
-  Widget _buildNewAlbumSection() => Selector<KugouProvider, List<KugouAlbumBrief>>(
+  Widget _buildNewAlbumSection(double wideWidth) => Selector<KugouProvider, List<KugouAlbumBrief>>(
         selector: (_, provider) => provider.topAlbums,
         builder: (context, briefs, _) {
           final albums = briefs.map((brief) => brief.toAlbum()).toList();
@@ -771,6 +811,7 @@ class _DiscoverPageState extends State<DiscoverPage>
                     ? _buildInlineEmpty(context, '暂无新碟')
                     : studioSurfaceEnabled(context)
                     ? StudioAlbumGallery(
+                        columns: wideWidth >= 1100 ? 6 : wideWidth >= 740 ? 5 : 2,
                         albums: albums,
                         onTap: (index) => AdaptiveNav.openDetail(context,
                             (_) => AlbumDetailPage(album: albums[index])),
@@ -1145,12 +1186,12 @@ class _DiscoverPageState extends State<DiscoverPage>
   ///
   /// 只渲染前 4 首：榜单的全量在右侧 `›` 的详情页里靠触底翻页继续取
   /// （[KugouProvider.fetchMoreNewSongs]）。
-  Widget _buildNewSongSection(ColorScheme cs) {
+  Widget _buildNewSongSection(ColorScheme cs, bool wide) {
     return Selector<KugouProvider, List<KugouSongDetail>>(
       selector: (_, kugou) => kugou.newSongs,
       builder: (context, details, _) {
         final all = details.map((e) => e.toSong()).toList();
-        final top = all.take(4).toList();
+        final top = all.take(wide ? 8 : 4).toList();
         return SliverToBoxAdapter(
           child: DiscoverSectionFadeSwap(
             title: '新歌速递',
@@ -1182,6 +1223,35 @@ class _DiscoverPageState extends State<DiscoverPage>
                           final crystalUi =
                               ctx.watch<ThemeProvider?>()?.crystalUiEnabled ??
                               false;
+                          if (wide) {
+                            return Column(
+                              children: [
+                                for (int i = 0; i < top.length; i += 2)
+                                  Row(
+                                    children: [
+                                      for (int j = i; j < i + 2; j++)
+                                        Expanded(
+                                          child: j >= top.length
+                                              ? const SizedBox.shrink()
+                                              : SongListItem(
+                                                  song: top[j],
+                                                  showDuration: false,
+                                                  trailingActions:
+                                                      SongTrailingActions
+                                                          .favoriteOnly,
+                                                  onTap: () => ctx
+                                                      .read<PlayerProvider>()
+                                                      .playOnlinePlaylist(
+                                                        all,
+                                                        j,
+                                                      ),
+                                                ),
+                                        ),
+                                    ],
+                                  ),
+                              ],
+                            );
+                          }
                           return Column(
                             children: [
                               for (var i = 0; i < top.length; i++) ...[
@@ -2034,7 +2104,13 @@ Widget _buildInlineEmpty(BuildContext context, String text) {
 }
 
 class StudioAlbumGallery extends StatelessWidget {
-  const StudioAlbumGallery({super.key, required this.albums, required this.onTap});
+  final int columns;
+  const StudioAlbumGallery({
+    super.key,
+    this.columns = 2,
+    required this.albums,
+    required this.onTap,
+  });
 
   final List<Album> albums;
   final ValueChanged<int> onTap;
@@ -2043,61 +2119,97 @@ class StudioAlbumGallery extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = StudioGlassPalette.of(context);
     final first = firstIndexById([for (final album in albums) album.id]);
-    final count = math.min(4, albums.length);
+    final count = math.min(columns == 2 ? 4 : columns, albums.length);
     final radius = BorderRadius.circular(18);
 
     Widget tile(int index) {
       final album = albums[index];
       final image = SmartArtworkImage(
-        artworkUri: album.artworkUri, size: double.infinity, borderRadius: 18,
+        artworkUri: album.artworkUri,
+        size: double.infinity,
+        borderRadius: 18,
       );
       return InkWell(
         borderRadius: radius,
         onTap: () => onTap(index),
-        child: Column(children: [
-          AspectRatio(
-            aspectRatio: 1,
-            child: Container(
-              decoration: BoxDecoration(borderRadius: radius, boxShadow: p.cardShadows),
-              foregroundDecoration: BoxDecoration(
-                borderRadius: radius, border: Border.all(color: p.border, width: .5),
+        child: Column(
+          children: [
+            AspectRatio(
+              aspectRatio: 1,
+              child: Container(
+                decoration: BoxDecoration(
+                  borderRadius: radius,
+                  boxShadow: p.cardShadows,
+                ),
+                foregroundDecoration: BoxDecoration(
+                  borderRadius: radius,
+                  border: Border.all(color: p.border, width: .5),
+                ),
+                child: first[album.id] == index
+                    ? PlaylistCoverHero(
+                        tag: albumCoverHeroTag(album.id),
+                        radius: radius,
+                        child: image,
+                      )
+                    : image,
               ),
-              child: first[album.id] == index
-                  ? PlaylistCoverHero(
-                      tag: albumCoverHeroTag(album.id), radius: radius, child: image,
-                    )
-                  : image,
             ),
-          ),
-          const SizedBox(height: 8),
-          Row(children: [
-            Expanded(child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            const SizedBox(height: 8),
+            Row(
               children: [
-                Text(album.name, maxLines: 1, overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: p.ink, fontSize: 15, fontWeight: FontWeight.w700)),
-                Text(album.artist, maxLines: 1, overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: p.inkMuted, fontSize: 12)),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        album.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: p.ink,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      Text(
+                        album.artist,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: p.inkMuted, fontSize: 12),
+                      ),
+                    ],
+                  ),
+                ),
+                AlbumFavoriteButton(album: album),
               ],
-            )),
-            AlbumFavoriteButton(album: album),
-          ]),
-        ]),
+            ),
+          ],
+        ),
       );
     }
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
-      child: Column(children: [
-        for (var i = 0; i < count; i += 2) ...[
-          if (i > 0) const SizedBox(height: 18),
-          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Expanded(child: tile(i)),
-            const SizedBox(width: 16),
-            Expanded(child: i + 1 < count ? tile(i + 1) : const SizedBox.shrink()),
-          ]),
+      child: Column(
+        children: [
+          for (var i = 0; i < count; i += columns) ...[
+            if (i > 0) const SizedBox(height: 18),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (int j = 0; j < columns; j++) ...[
+                  if (j > 0) const SizedBox(width: 16),
+                  Expanded(
+                    child: i + j < count
+                        ? tile(i + j)
+                        : const SizedBox.shrink(),
+                  ),
+                ],
+              ],
+            ),
+          ],
         ],
-      ]),
+      ),
     );
   }
 }

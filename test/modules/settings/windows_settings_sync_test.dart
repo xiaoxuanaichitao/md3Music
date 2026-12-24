@@ -79,7 +79,7 @@ void main() {
       'theme_mode': ThemeMode.dark.index,
       'manual_seed_color': 0xFF123456,
       'use_am_style_player': false,
-      'player_page_style': 'vinylStudio',
+      'player_page_style': 'yesPlay',
       'use_dynamic_color': true,
       'use_cover_dynamic_color': true,
       'use_oled_black': true,
@@ -101,7 +101,7 @@ void main() {
     await theme.windowsSettingsReady;
     expect(theme.useBackgroundImage, isTrue);
     expect(theme.backgroundBlur, 9.0);
-    expect(theme.playerPageStyle, PlayerPageStyle.vinylStudio);
+    expect(theme.playerPageStyle, PlayerPageStyle.yesPlay);
     await SettingsRepository().resetAllSettingsToDefaults();
     await theme.reloadWindowsSettings();
     expect(theme.useBackgroundImage, isFalse);
@@ -130,7 +130,11 @@ void main() {
     final paths = PathProviderPlatform.instance;
     PathProviderPlatform.instance = _TestPaths();
     addTearDown(() => PathProviderPlatform.instance = paths);
-    SharedPreferences.setMockInitialValues({'local_music_cached_songs': '[]'});
+    SharedPreferences.setMockInitialValues({
+      'local_music_cached_songs': '[]',
+      // 内容双栏仅用于非桌面外壳，Windows 默认开启桌面外壳。
+      SettingsRepository.desktopModeEnabledPreferenceKey: false,
+    });
     FlutterSecureStorage.setMockInitialValues({});
     kWindowsTwoPaneEnabled.value = false;
     addTearDown(() => kWindowsTwoPaneEnabled.value = false);
@@ -209,9 +213,9 @@ void main() {
     );
     expect(output.onChanged, isNull, reason: 'Windows 未实现的原生选项不能假装设置成功');
     expect(output.value, isFalse);
-    await tester.tap(find.byIcon(Icons.arrow_back));
+    await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    await tester.tap(find.byIcon(Icons.arrow_back));
+    await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     // 模拟另一个 Windows 页面修改实际主题，设置标签页仍然保活。
     await theme.setUseBackgroundImage(true);
@@ -236,7 +240,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(theme.useBackgroundImage, isTrue);
     expect(prefs.getBool('use_background_image'), isTrue);
-    await tester.tap(find.byIcon(Icons.arrow_back));
+    await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(ListTile, '界面背景'));
     await tester.pumpAndSettle();

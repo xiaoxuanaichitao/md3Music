@@ -5,6 +5,8 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../widgets/studio_motion/studio_glass.dart';
+import '../../widgets/studio_motion/studio_yesplay_desktop_chrome.dart';
 import '../../data/repositories/favorite_lists_cache.dart';
 import '../../data/repositories/settings_repository.dart';
 import '../../modules/login/login_page.dart';
@@ -327,7 +329,7 @@ class DesktopShellState extends State<DesktopShell> {
   bool _activeCanGoForward() {
     final tabId = _currentTabId();
     if (tabId == null) return false;
-    if (_kTwoPaneTabs.contains(tabId) &&
+    if (_detailKeys[tabId]?.currentState != null && _kTwoPaneTabs.contains(tabId) &&
         (_detailForwardHistories[tabId]?.canGoForward ?? false)) {
       return true;
     }
@@ -514,6 +516,7 @@ class DesktopShellState extends State<DesktopShell> {
 
     final wallpaperOn = theme.useBackgroundImage;
     final screenWidth = MediaQuery.sizeOf(context).width;
+    final wide = studioWideShell(context);
     final autoCompact = screenWidth < 840;
     final effectiveCollapsed = _sidebarCollapsed || autoCompact;
     final sidebarWidth = effectiveCollapsed
@@ -524,7 +527,7 @@ class DesktopShellState extends State<DesktopShell> {
           );
 
     return Material(
-      color: wallpaperOn ? Colors.transparent : cs.surface,
+      color: wide ? StudioGlassPalette.of(context).canvasBase : wallpaperOn ? Colors.transparent : cs.surface,
       child: SafeArea(
         top: false,
         bottom: false,
@@ -561,43 +564,59 @@ class DesktopShellState extends State<DesktopShell> {
             Expanded(
               child: Row(
                 children: [
-                  AnimatedContainer(
-                    duration: const Duration(milliseconds: 180),
-                    curve: Curves.easeOutCubic,
-                    width: sidebarWidth,
-                    child: _DesktopSidebar(
-                      collapsed: effectiveCollapsed,
-                      wallpaperOn: wallpaperOn,
-                      railDestinations: widget.railDestinations,
+                  if (wide)
+                    StudioYesPlayRail(
+                      destinations: widget.railDestinations,
                       selectedIndex: widget.selectedIndex,
                       onDestinationSelected: _handleSidebarTabTap,
-                      playlists: _sidebarPlaylists,
-                      loadingPlaylists: _loadingPlaylists,
-                      isLoggedIn: loggedIn,
-                      userInfo: kugou?.userInfo,
-                      onRefreshPlaylists: () =>
-                          _loadSidebarPlaylists(fromNetwork: true),
-                      onOpenPlaylist: _openSidebarPlaylist,
-                      onOpenAccount: () => _openAccount(loggedIn),
-                    ),
-                  ),
-                  if (!effectiveCollapsed)
-                    ResizableSplitter(
-                      onDelta: _onSidebarDelta,
-                      onDragEnd: _persistSidebarWidth,
-                      color: wallpaperOn ? Colors.transparent : null,
+                      onSettingsTap: _openSettings,
+                      avatarWidget: _SidebarAccountFooter(
+                        collapsed: true,
+                        isLoggedIn: loggedIn,
+                        userInfo: kugou?.userInfo,
+                        onTap: () => _openAccount(loggedIn),
+                      ),
                     )
-                  else if (!wallpaperOn)
-                    VerticalDivider(
-                      width: 1,
-                      thickness: 1,
-                      color: cs.outlineVariant.withValues(alpha: 0.45),
+                  else ...[
+                    AnimatedContainer(
+                      key: const ValueKey('desktop-sidebar'),
+                      duration: const Duration(milliseconds: 180),
+                      curve: Curves.easeOutCubic,
+                      width: sidebarWidth,
+                      child: _DesktopSidebar(
+                        collapsed: effectiveCollapsed,
+                        wallpaperOn: wallpaperOn,
+                        railDestinations: widget.railDestinations,
+                        selectedIndex: widget.selectedIndex,
+                        onDestinationSelected: _handleSidebarTabTap,
+                        playlists: _sidebarPlaylists,
+                        loadingPlaylists: _loadingPlaylists,
+                        isLoggedIn: loggedIn,
+                        userInfo: kugou?.userInfo,
+                        onRefreshPlaylists: () =>
+                            _loadSidebarPlaylists(fromNetwork: true),
+                        onOpenPlaylist: _openSidebarPlaylist,
+                        onOpenAccount: () => _openAccount(loggedIn),
+                      ),
                     ),
+                    if (!effectiveCollapsed)
+                      ResizableSplitter(
+                        onDelta: _onSidebarDelta,
+                        onDragEnd: _persistSidebarWidth,
+                        color: wallpaperOn ? Colors.transparent : null,
+                      )
+                    else if (!wallpaperOn)
+                      VerticalDivider(
+                        width: 1,
+                        thickness: 1,
+                        color: cs.outlineVariant.withValues(alpha: 0.45),
+                      ),
+                  ],
                   _buildContentRegion(context, wallpaperOn: wallpaperOn),
                 ],
               ),
             ),
-            const NowPlayingBar(),
+            if(!wide) const NowPlayingBar(),
           ],
         ),
       ),
@@ -620,7 +639,9 @@ class DesktopShellState extends State<DesktopShell> {
           );
 
     return Expanded(
-      child: wallpaperOn
+      child: studioWideShell(context)
+          ? StudioYesPlayBody(child: content)
+          : wallpaperOn
           ? content
           : Container(
               decoration: BoxDecoration(
@@ -653,7 +674,8 @@ class DesktopShellState extends State<DesktopShell> {
         ],
         onGenerateRoute: (settings) => MaterialPageRoute(
           settings: settings,
-          builder: (_) => _kTwoPaneTabs.contains(tabId)
+          builder: (context) =>
+              !studioWideShell(context) && _kTwoPaneTabs.contains(tabId)
               ? DesktopTwoPane(
                   master: widget.pageBuilder(tabId),
                   detailKey: _detailKey(tabId),
@@ -732,12 +754,13 @@ class _DesktopTopBar extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final width = MediaQuery.sizeOf(context).width;
+    final wide = studioWideShell(context);
     final compact = width < 760;
 
     return SizedBox(
       height: height,
       child: Material(
-        color: wallpaperOn
+        color: wide ? StudioGlassPalette.of(context).canvasBase : wallpaperOn
             ? cs.surface.withValues(alpha: 0.35)
             : cs.surfaceContainerLow,
         child: Row(
@@ -777,19 +800,20 @@ class _DesktopTopBar extends StatelessWidget {
                 ],
               ),
             ),
-            const SizedBox(width: 6),
-            IconButton(
-              iconSize: 19,
-              visualDensity: VisualDensity.compact,
-              tooltip: sidebarCollapsed ? '展开侧边栏' : '折叠侧边栏',
-              icon: Icon(
-                sidebarCollapsed
-                    ? Icons.menu_rounded
-                    : Icons.menu_open_rounded,
-                color: cs.onSurfaceVariant,
+            if (!wide) const SizedBox(width: 6),
+            if (!wide)
+              IconButton(
+                iconSize: 19,
+                visualDensity: VisualDensity.compact,
+                tooltip: sidebarCollapsed ? '展开侧边栏' : '折叠侧边栏',
+                icon: Icon(
+                  sidebarCollapsed
+                      ? Icons.menu_rounded
+                      : Icons.menu_open_rounded,
+                  color: cs.onSurfaceVariant,
+                ),
+                onPressed: onToggleSidebar,
               ),
-              onPressed: onToggleSidebar,
-            ),
             const SizedBox(width: 4),
             // 浏览器式后退 / 前进导航
             IconButton(
@@ -850,13 +874,14 @@ class _DesktopTopBar extends StatelessWidget {
               icon: Icon(_themeIcon(), color: cs.onSurfaceVariant),
               onPressed: onCycleTheme,
             ),
-            IconButton(
-              iconSize: 18,
-              visualDensity: VisualDensity.compact,
-              tooltip: '设置',
-              icon: Icon(Icons.settings_outlined, color: cs.onSurfaceVariant),
-              onPressed: onOpenSettings,
-            ),
+            if (!wide)
+              IconButton(
+                iconSize: 18,
+                visualDensity: VisualDensity.compact,
+                tooltip: '设置',
+                icon: Icon(Icons.settings_outlined, color: cs.onSurfaceVariant),
+                onPressed: onOpenSettings,
+              ),
             if (isWindowsDesktop) ...[
               Container(
                 width: 1,
@@ -1062,7 +1087,7 @@ class _DesktopSidebar extends StatelessWidget {
 
     return Material(
       color: wallpaperOn
-          ? cs.surface.withValues(alpha: 0.18)
+          ? Colors.transparent
           : cs.surfaceContainerLow,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

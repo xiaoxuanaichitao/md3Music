@@ -54,7 +54,8 @@ Color _onDrawerColor(ColorScheme cs) => cs.onSecondaryContainer;
 /// 档位是 4 个具名预设。起播后同样是无限电台，补货由 [FmRefill] 负责——它不挂在
 /// 本区块上，切走发现页也照样续播。
 class PersonalFmSection extends StatefulWidget {
-  const PersonalFmSection({super.key});
+  const PersonalFmSection({super.key, this.embedded = false});
+  final bool embedded;
 
   @override
   State<PersonalFmSection> createState() => _PersonalFmSectionState();
@@ -368,7 +369,7 @@ class _PersonalFmSectionState extends State<PersonalFmSection> {
           rootNavigator: true,
         ).push(MaterialPageRoute(builder: (_) => const LoginPage()));
         return Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
+          padding: widget.embedded ? EdgeInsets.zero : const EdgeInsets.fromLTRB(16, 8, 16, 14),
           child: StudioStationMeltHeroCard(
             song: null,
             playing: false,
@@ -379,7 +380,7 @@ class _PersonalFmSectionState extends State<PersonalFmSection> {
         );
       }
       return Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
+        padding: widget.embedded ? EdgeInsets.zero : const EdgeInsets.fromLTRB(16, 8, 16, 14),
         child: StudioStationMeltHeroCard(
           song: currentTrack?.toSong(),
           playing: isPlaying,

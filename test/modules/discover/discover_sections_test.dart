@@ -115,7 +115,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
-  test('顶部卡片默认只显示黑胶，四种选择独立保存，未知值回退', () async {
+  test('顶部卡片默认只显示YesPlay，四种选择独立保存，未知值回退', () async {
     Future<ThemeProvider> restore() async {
       final theme = ThemeProvider();
       addTearDown(theme.dispose);
@@ -217,7 +217,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('发现页四种模式即时切换，关闭柔光黑胶后仍能单独显示 FM', (tester) async {
+  testWidgets('发现页四种模式即时切换，关闭柔光剧场后仍能单独显示 FM', (tester) async {
     tester.view.physicalSize = const Size(360, 800);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);

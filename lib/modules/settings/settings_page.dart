@@ -111,7 +111,6 @@ import 'settings_slider_row.dart';
 import 'settings_related.dart';
 import 'settings_related_card.dart';
 import '../player/full_player_route.dart' show openFullPlayer;
-import '../player/widgets/vinyl_turntable.dart';
 import 'settings_navigation.dart';
 import 'settings_two_pane.dart';
 import 'windows_settings_runtime.dart';
@@ -247,7 +246,7 @@ class _SettingsPageState extends State<SettingsPage>
   PlayerPageStyle get _playerPageStyle =>
       context.watch<ThemeProvider>().playerPageStyle;
   bool get _useAmStylePlayer => _playerPageStyle == PlayerPageStyle.appleMusic;
-  bool get _usesAppleLyrics => _playerPageStyle != PlayerPageStyle.md3;
+  bool get _usesAppleLyrics => _useAmStylePlayer;
   bool _useGaussianBlur = false;
   bool _useArtistPhotoBackground = false;
   int _artistPhotoInterval = 15;
@@ -1406,7 +1405,8 @@ class _SettingsPageState extends State<SettingsPage>
     openFullPlayer(context);
   }
 
-  bool _studio = false;
+  StudioGlassPalette? _studioPalette;
+  bool get _studio => _studioPalette != null;
 
   @override
   Widget build(BuildContext context) {
@@ -1423,7 +1423,7 @@ class _SettingsPageState extends State<SettingsPage>
       // ValueListenableBuilder 只重建开关那一行，更新不到顶栏）。
       listenable: kLiquidGlassEnabled,
       builder: (context, _) {
-        _studio = studioSurfaceEnabled(context);
+        _studioPalette = studioSurfaceEnabled(context) ? StudioGlassPalette.of(context) : null;
         return PopScope(
           // 非总览页时拦截系统返回键：逐级回退（三级→二级→总览），而非直接退出设置页
           canPop: level == SettingsLevel.overview,
@@ -2223,7 +2223,7 @@ class _SettingsPageState extends State<SettingsPage>
 
   /// 分类条目（一级 → 二级）
   Widget _glassGroup(List<Widget> rows) {
-    final palette = StudioGlassPalette.of(context);
+    final palette = _studioPalette!;
     return StudioGlassCard(
       borderRadius: BorderRadius.circular(24),
       margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
@@ -2284,7 +2284,7 @@ class _SettingsPageState extends State<SettingsPage>
     required ColorScheme colorScheme,
     required VoidCallback onTap,
   }) {
-    final palette = _studio ? StudioGlassPalette.of(context) : null;
+    final palette = _studioPalette;
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
         minVerticalPadding: AppSpacing.sm,
@@ -3744,7 +3744,7 @@ class _SettingsPageState extends State<SettingsPage>
             ),
           ),
         ),
-        // search: 界面视觉风格 唱片剧场 v8 流光玻璃 v7 原生 MD3 桃音柔光黑胶视觉
+        // search: 界面视觉风格 唱片剧场 v8 流光玻璃 v7 原生 MD3 YesPlay 剧场 播放页
         const ListTile(title: Text('界面视觉风格')),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
@@ -4973,7 +4973,7 @@ class _SettingsPageState extends State<SettingsPage>
         if (kTvBuild)
           AppSwitchTile(
             title: const Text('Apple Music 播放页'),
-            subtitle: const Text('开启切换到 Apple Music，关闭切换到 MD3Music。黑胶唱机可在上方选择。'),
+            subtitle: const Text('开启切换到 Apple Music，关闭切换到 MD3Music。YesPlay 剧场可在上方选择。'),
             value: _useAmStylePlayer,
             onChanged: (v) {
               context.read<ThemeProvider>().setUseAmStylePlayer(v);
@@ -5480,7 +5480,7 @@ class _SettingsPageState extends State<SettingsPage>
                 }
               : null,
         ),
-        // 歌词整体水平位置（AM 与黑胶播放页）。与「男女对唱歌词优化」互斥：
+        // 歌词整体水平位置（AM 播放页）。与「男女对唱歌词优化」互斥：
         // 对唱开启时逐行对齐接管，下拉灰显禁用但保留已选值；关闭后恢复可用。
         // M3E 字段式下拉：初始选中值由 M3EDropdownItem.selected 表达，
         // 每次 build 按当前值重建 items；同值必须早退，避免
@@ -5531,7 +5531,7 @@ class _SettingsPageState extends State<SettingsPage>
           ),
         ),
         // 歌词动态字体颜色：当前行按「(1-比例) 白 + 比例 封面提取色」混色
-        // （AM 与黑胶播放器；比例在「歌词动画」页调节）
+        // （AM 播放器；比例在「歌词动画」页调节）
         // search: 动态颜色 混色
         AppSwitchTile(
           title: const Text('歌词动态颜色'),
@@ -5543,7 +5543,7 @@ class _SettingsPageState extends State<SettingsPage>
                 }
               : null,
         ),
-        // 动态赋色方式：AM 与黑胶播放器且「歌词动态颜色」开启时显示。
+        // 动态赋色方式：AM 播放器且「歌词动态颜色」开启时显示。
         // 「整行赋色」= 当前行统一使用封面混色（历史行为）；「渐变赋色」=
         // 扫光带内用封面原色（不混色）向白过曝、已播侧纯白，唱到之处
         // 封面色过曝成白（光学感）；「背景增透」= 条带取当前行背后实拍
@@ -8539,10 +8539,11 @@ class _SettingsPageState extends State<SettingsPage>
         '模糊封面 + 逐字歌词',
         _SettingsAmStylePreview(colorScheme: colorScheme),
       ),
-      PlayerPageStyle.vinylStudio => (
-        '黑胶唱机',
-        '拟真黑胶 + 动态唱臂',
-        const _SettingsVinylStylePreview(),
+      // search: YesPlay 剧场 播放页
+      PlayerPageStyle.yesPlay => (
+        'YesPlay 剧场',
+        '封面主色沉浸背景、斜倾大封面、巨幕粗体歌词与纯白分段播控',
+        const _SettingsYesPlayStylePreview(),
       ),
     };
     return Semantics(
@@ -8863,43 +8864,37 @@ class _DesktopShortcutPanel extends StatelessWidget {
 // 播放器风格预览组件
 // ─────────────────────────────────────────────────────────────────────
 
-class _SettingsVinylStylePreview extends StatelessWidget {
-  const _SettingsVinylStylePreview();
+class _SettingsYesPlayStylePreview extends StatelessWidget {
+  const _SettingsYesPlayStylePreview();
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [cs.primaryContainer, cs.surface],
-        ),
-      ),
+    return ColoredBox(
+      color: const Color(0xff4a1525),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          VinylTurntable(
-            size: 84,
-            isPlaying: false,
-            accentColor: cs.primary,
-            artwork: ColoredBox(
-              color: cs.surface,
-              child: Icon(Icons.music_note, size: 17, color: cs.primary),
+          Transform.rotate(
+            angle: 0.10472,
+            child: Container(
+              width: 68, height: 68,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(10),
+                gradient: const LinearGradient(
+                  colors: [Color(0xffe18a82), Color(0xff792549)],
+                  begin: Alignment.topLeft, end: Alignment.bottomRight,
+                ),
+                boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 10)],
+              ),
+              child: const Icon(Icons.music_note, color: Colors.white),
             ),
           ),
-          const SizedBox(height: 8),
-          for (final width in [68.0, 46.0])
-            Container(
-              width: width,
-              height: 4,
-              margin: const EdgeInsets.only(bottom: 4),
-              decoration: BoxDecoration(
-                color: width == 68 ? cs.primary : cs.onSurfaceVariant,
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
+          const SizedBox(height: 16),
+          const Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Icon(Icons.skip_previous_rounded, size: 16, color: Colors.white),
+            Icon(Icons.play_circle_fill, color: Colors.white),
+            Icon(Icons.skip_next_rounded, size: 16, color: Colors.white),
+          ]),
         ],
       ),
     );

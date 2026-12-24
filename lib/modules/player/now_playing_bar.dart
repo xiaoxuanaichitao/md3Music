@@ -696,49 +696,6 @@ class _NowPlayingToolsState extends State<_NowPlayingTools> {
     unawaited(volState.apply(widget.player, next, persist: true));
   }
 
-  void _openDesktopQueueDrawer(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    showGeneralDialog<void>(
-      context: context,
-      barrierDismissible: true,
-      barrierLabel: '关闭播放列表',
-      barrierColor: Colors.black.withValues(alpha: 0.35),
-      transitionDuration: const Duration(milliseconds: 220),
-      pageBuilder: (dialogContext, _, __) {
-        return Align(
-          alignment: Alignment.centerRight,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(0, 52, 10, 82),
-            child: Material(
-              color: cs.surfaceContainerHigh,
-              elevation: 12,
-              borderRadius: BorderRadius.circular(18),
-              clipBehavior: Clip.antiAlias,
-              child: SizedBox(
-                width: 390,
-                child: const _DesktopQueueDrawerContent(),
-              ),
-            ),
-          ),
-        );
-      },
-      transitionBuilder: (context, anim, _, child) {
-        final curved = CurvedAnimation(
-          parent: anim,
-          curve: Curves.easeOutCubic,
-          reverseCurve: Curves.easeInCubic,
-        );
-        return SlideTransition(
-          position: Tween<Offset>(
-            begin: const Offset(1.0, 0.0),
-            end: Offset.zero,
-          ).animate(curved),
-          child: FadeTransition(opacity: curved, child: child),
-        );
-      },
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
@@ -836,7 +793,7 @@ class _NowPlayingToolsState extends State<_NowPlayingTools> {
             borderRadius: BorderRadius.circular(10),
             onTap: () {
               AppHaptics.click(HapticCategory.navigation);
-              _openDesktopQueueDrawer(context);
+              openDesktopQueueDrawer(context);
             },
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
@@ -952,4 +909,47 @@ class _DesktopQueueDrawerContentState
       ],
     );
   }
+}
+
+void openDesktopQueueDrawer(BuildContext context) {
+  final cs = Theme.of(context).colorScheme;
+  showGeneralDialog<void>(
+    context: context,
+    barrierDismissible: true,
+    barrierLabel: '关闭播放列表',
+    barrierColor: Colors.black.withValues(alpha: 0.35),
+    transitionDuration: const Duration(milliseconds: 220),
+    pageBuilder: (dialogContext, _, __) {
+      return Align(
+        alignment: Alignment.centerRight,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(0, 52, 10, 82),
+          child: Material(
+            color: cs.surfaceContainerHigh,
+            elevation: 12,
+            borderRadius: BorderRadius.circular(18),
+            clipBehavior: Clip.antiAlias,
+            child: SizedBox(
+              width: 390,
+              child: const _DesktopQueueDrawerContent(),
+            ),
+          ),
+        ),
+      );
+    },
+    transitionBuilder: (context, anim, _, child) {
+      final curved = CurvedAnimation(
+        parent: anim,
+        curve: Curves.easeOutCubic,
+        reverseCurve: Curves.easeInCubic,
+      );
+      return SlideTransition(
+        position: Tween<Offset>(
+          begin: const Offset(1.0, 0.0),
+          end: Offset.zero,
+        ).animate(curved),
+        child: FadeTransition(opacity: curved, child: child),
+      );
+    },
+  );
 }

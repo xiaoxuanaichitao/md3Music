@@ -7,6 +7,7 @@ import 'package:md3music/core/layout/responsive_layout.dart';
 import 'package:md3music/core/layout/responsive_shell.dart';
 import 'package:md3music/providers/tab_config_provider.dart';
 import 'package:md3music/providers/theme_provider.dart';
+import 'native_layout_theme.dart';
 
 /// 底栏优化批次 5b —— `kHideNavBarOnSecondaryPages → hideNavigation →
 /// ResponsiveScaffold` 整链回归（审计报告 §6 测试缺口之一）。
@@ -241,7 +242,7 @@ class _ChainHostState extends State<_ChainHost> {
   @override
   Widget build(BuildContext context) {
     return ChangeNotifierProvider<ThemeProvider>(
-      create: (_) => ThemeProvider(),
+      create: (_) => NativeLayoutTheme(),
       child: MaterialApp(
         home: ResponsiveScaffold(
           destinations: const [

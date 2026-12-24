@@ -8,6 +8,7 @@ import 'package:md3music/core/layout/bottom_chrome_sink.dart';
 import 'package:md3music/core/layout/responsive_layout.dart';
 import 'package:md3music/modules/player/player_panel_frame.dart';
 import 'package:md3music/providers/theme_provider.dart';
+import 'native_layout_theme.dart';
 
 /// 探测宿主：把 body 底部的实际边界与 scope 上报的收起进度同时暴露出来。
 class _Probe extends StatelessWidget {
@@ -49,7 +50,7 @@ void main() {
   }) {
     return MultiProvider(
       providers: [
-        ChangeNotifierProvider<ThemeProvider>(create: (_) => ThemeProvider()),
+        ChangeNotifierProvider<ThemeProvider>(create: (_) => NativeLayoutTheme()),
       ],
       child: MaterialApp(
         home: ResponsiveScaffold(

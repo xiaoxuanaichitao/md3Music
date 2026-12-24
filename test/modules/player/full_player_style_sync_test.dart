@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:md3music/modules/player/full_player.dart';
 import 'package:md3music/modules/player/full_player_am.dart';
 import 'package:md3music/modules/player/full_player_route.dart';
-import 'package:md3music/modules/player/full_player_vinyl.dart';
+import 'package:md3music/modules/player/full_player_yesplay.dart';
 import 'package:md3music/providers/theme_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -30,31 +30,31 @@ void main() {
   test('启动偏好尚未读完时仍以主动选择为准', () async {
     SharedPreferences.setMockInitialValues({'player_page_style': 'md3'});
     final theme = ThemeProvider();
-    await theme.setPlayerPageStyle(PlayerPageStyle.vinylStudio);
+    await theme.setPlayerPageStyle(PlayerPageStyle.yesPlay);
     await theme.amStylePlayerReady;
-    expect(theme.playerPageStyle, PlayerPageStyle.vinylStudio);
+    expect(theme.playerPageStyle, PlayerPageStyle.yesPlay);
     final prefs = await SharedPreferences.getInstance();
-    expect(prefs.getString('player_page_style'), 'vinylStudio');
+    expect(prefs.getString('player_page_style'), 'yesPlay');
     expect(prefs.getBool('use_am_style_player'), isFalse);
   });
 
-  test('黑胶样式双写、重启恢复，新键优先于旧开关', () async {
+  test('YesPlay样式双写、重启恢复，新键优先于旧开关', () async {
     SharedPreferences.setMockInitialValues({'use_am_style_player': false});
     final theme = ThemeProvider();
     await theme.amStylePlayerReady;
-    await theme.setPlayerPageStyle(PlayerPageStyle.vinylStudio);
+    await theme.setPlayerPageStyle(PlayerPageStyle.yesPlay);
     final prefs = await SharedPreferences.getInstance();
-    expect(prefs.getString('player_page_style'), 'vinylStudio');
+    expect(prefs.getString('player_page_style'), 'yesPlay');
     expect(prefs.getBool('use_am_style_player'), isFalse);
     expect(theme.useAmStylePlayer, isFalse);
     final restored = ThemeProvider();
     await restored.amStylePlayerReady;
-    expect(restored.playerPageStyle, PlayerPageStyle.vinylStudio);
+    expect(restored.playerPageStyle, PlayerPageStyle.yesPlay);
 
     await prefs.setBool('use_am_style_player', true);
     final conflict = ThemeProvider();
     await conflict.amStylePlayerReady;
-    expect(conflict.playerPageStyle, PlayerPageStyle.vinylStudio);
+    expect(conflict.playerPageStyle, PlayerPageStyle.yesPlay);
     expect(conflict.useAmStylePlayer, isFalse);
     await conflict.setUseAmStylePlayer(false);
     expect(conflict.playerPageStyle, PlayerPageStyle.md3);
@@ -91,10 +91,10 @@ void main() {
     final consumer = route.builder(context) as Consumer<ThemeProvider>;
     expect(consumer.builder(context, theme, null), isA<AmStyleFullPlayer>());
 
-    await theme.setPlayerPageStyle(PlayerPageStyle.vinylStudio);
-    expect(consumer.builder(context, theme, null), isA<VinylStudioFullPlayer>());
+    await theme.setPlayerPageStyle(PlayerPageStyle.yesPlay);
+    expect(consumer.builder(context, theme, null), isA<YesPlayPlayerPage>());
     final dock = buildStyledFullPlayer(dockMode: true) as Consumer<ThemeProvider>;
-    final page = dock.builder(context, theme, null) as VinylStudioFullPlayer;
+    final page = dock.builder(context, theme, null) as YesPlayPlayerPage;
     expect(page.dockMode, isTrue);
 
     await theme.setUseAmStylePlayer(false);

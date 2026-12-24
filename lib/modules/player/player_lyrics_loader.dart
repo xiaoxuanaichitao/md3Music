@@ -8,7 +8,7 @@ import '../../providers/kugou_provider.dart';
 import '../../providers/song_match_provider.dart';
 import '../../services/kugou_api/kugou_models.dart';
 
-/// AM 与黑胶共用取词顺序。正文首包和补全的翻译、罗马音走同一个回调。
+/// AM 与 YesPlay 共用取词顺序。正文首包和补全的翻译、罗马音走同一个回调。
 Future<void> loadPlayerLyrics(
   BuildContext context,
   Song song, {

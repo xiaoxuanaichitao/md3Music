@@ -12,7 +12,7 @@ import '../core/theme/app_theme.dart';
 import '../core/services/windows_default_font.dart';
 import '../data/repositories/settings_repository.dart';
 
-enum PlayerPageStyle { md3, appleMusic, vinylStudio }
+enum PlayerPageStyle { md3, appleMusic, yesPlay }
 
 enum DiscoverTopCardMode { studioOnly, personalFmOnly, both, none }
 
@@ -561,6 +561,14 @@ class ThemeProvider extends ChangeNotifier {
     // 页面刚挂载就选了新样式时，较早启动的偏好读取不可覆盖这次选择。
     if (revision != _styleRevision) return;
     final stored = prefs.get(_playerPageStyleKey);
+    if (stored == 'vinylStudio') {
+      _playerPageStyle = PlayerPageStyle.yesPlay;
+      notifyListeners();
+      if (revision == _styleRevision) {
+        await prefs.setString(_playerPageStyleKey, PlayerPageStyle.yesPlay.name);
+      }
+      return;
+    }
     _playerPageStyle = PlayerPageStyle.values.firstWhere(
       (style) => style.name == stored,
       orElse: () => prefs.get(_amStylePlayerKey) == false

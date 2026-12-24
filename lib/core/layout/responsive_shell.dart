@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:dpad/dpad.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../widgets/studio_motion/studio_yesplay_desktop_chrome.dart';
 import '../../providers/tab_config_provider.dart';
 import '../build_flags.dart';
 import '../platform_capabilities.dart';
@@ -845,8 +846,9 @@ class ResponsiveShellState extends State<ResponsiveShell> {
         // 拿到初始焦点，进入页面时落点才正常。TV 进内容区的入口是顶栏按下方向键
         // （[focusActiveTabContent]），不依赖根路由的这次抢焦点。
         requestFocus: !(kTvBuild && settings.name == Navigator.defaultRouteName),
-        builder: (_) {
+        builder: (context) {
           final page = widget.pageBuilder(id);
+          if (studioWideShell(context)) return page;
           // tv: 双栏 Master-Detail 保留（聚焦即选中的 tab 语义照常生效）。
           // 此前 TV 一度跳过它——但「黑边/内容加载出错」的真因是
           // ime_collapse 的 build 期元素树污染（已修），双栏无罪。

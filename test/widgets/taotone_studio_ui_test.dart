@@ -67,7 +67,7 @@ void main() {
     }
   });
 
-  test('柔光黑胶默认开启，关闭和再次开启均可跨启动恢复', () async {
+  test('柔光剧场默认开启，关闭和再次开启均可跨启动恢复', () async {
     Future<ThemeProvider> start() async {
       final theme = ThemeProvider();
       addTearDown(theme.dispose);
@@ -288,14 +288,14 @@ void main() {
           expect(border.active, playing);
           expect(border.glowColor, cs.primary);
           expect((border.child as StudioGlassCard).emphasized, isTrue);
-          final cover = find.bySemanticsLabel('打开黑胶播放页');
+          final cover = find.bySemanticsLabel('打开播放页');
           if (song == null) {
             expect(cover, findsNothing);
             expect(find.byIcon(Icons.music_note_rounded), findsOneWidget);
             expect(find.byType(SmartArtworkImage), findsNothing);
-            await tester.tap(find.text('黑胶风格'));
+            await tester.tap(find.text('YesPlay 剧场'));
             await tester.pump();
-            expect(theme.playerPageStyle, PlayerPageStyle.vinylStudio);
+            expect(theme.playerPageStyle, PlayerPageStyle.yesPlay);
           } else {
             expect(cover, findsOneWidget);
             final image = tester.widget<SmartArtworkImage>(find.byType(SmartArtworkImage));
@@ -312,7 +312,7 @@ void main() {
               expect(player.isPlaying, isTrue);
             }
             expect(find.text('正在播放'), findsOneWidget);
-            expect(find.text('进入黑胶播放页'), findsOneWidget);
+            expect(find.text('进入播放页'), findsOneWidget);
           }
           await tester.pump();
           await tester.pump(const Duration(seconds: 5));

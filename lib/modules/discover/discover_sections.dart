@@ -19,7 +19,7 @@ enum DiscoverSection { personalFm, daily, newSongs, newAlbums, homeDiscover }
 
 extension DiscoverTopCardInfo on DiscoverTopCardMode {
   String get label => switch (this) {
-    DiscoverTopCardMode.studioOnly => '黑胶主卡',
+    DiscoverTopCardMode.studioOnly => '剧场主卡',
     DiscoverTopCardMode.personalFmOnly => '私人 FM',
     DiscoverTopCardMode.both => '全部',
     DiscoverTopCardMode.none => '隐藏',
@@ -99,7 +99,7 @@ class DiscoverTopCardPicker extends StatelessWidget {
           : ListTile(
               title: const Text('发现页顶部卡片'),
               subtitle: mode.includesStudio && !studioEnabled
-                  ? const Text('黑胶主卡已随柔光黑胶视觉关闭')
+                  ? const Text('剧场主卡已随柔光剧场视觉关闭')
                   : null,
               trailing: FittedBox(fit: BoxFit.scaleDown, child: pill),
             ),
@@ -217,13 +217,14 @@ class DiscoverSectionConfig {
 class DiscoverSectionsSliver extends StatelessWidget {
   const DiscoverSectionsSliver({
     super.key, required this.config, required this.sectionBuilder,
-    required this.onEdit, this.status,
+    required this.onEdit, this.status, this.pairSections = true,
   });
 
   final DiscoverSectionConfig config;
   final Widget Function(DiscoverSection) sectionBuilder;
   final VoidCallback onEdit;
   final Widget? status;
+  final bool pairSections;
 
   @override
   Widget build(BuildContext context) => SliverLayoutBuilder(
@@ -231,7 +232,7 @@ class DiscoverSectionsSliver extends StatelessWidget {
           // 每块至少 360dp，新碟才能保持两列四行；不能沿用导航栏的 600dp
           // 断点，否则缩放或双栏后每块仅 300dp，新碟会变成一列八行。
           // crossAxisExtent 已是缩放后的局部逻辑宽度，不再按整屏或物理像素判断。
-          final canPair = constraints.crossAxisExtent >=
+          final canPair = pairSections && constraints.crossAxisExtent >=
               (usesLargeScreenContentLayout(context) ? 720 : 600);
           final rows = <Widget>[];
           Widget? pending;

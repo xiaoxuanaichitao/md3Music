@@ -28,6 +28,23 @@ Widget _line(
   ),
 );
 
+class StudioHeroPair extends StatelessWidget {
+  const StudioHeroPair({super.key, required this.daily, required this.station});
+  final Widget daily, station;
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    height: 192,
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(child: daily),
+        const SizedBox(width: 20),
+        Expanded(child: station),
+      ],
+    ),
+  );
+}
+
 class StudioDailyFanHeroCard extends StatelessWidget {
   const StudioDailyFanHeroCard({
     super.key,
@@ -54,7 +71,11 @@ class StudioDailyFanHeroCard extends StatelessWidget {
           height: 148,
           child: LayoutBuilder(
             builder: (_, box) {
-              final scale = math.min(.84, box.maxWidth * .53 / 288);
+              final wide = box.maxHeight >= 192;
+              final scale = math.min(
+                wide ? 1.18 : .84,
+                box.maxWidth * (wide ? .56 : .53) / 288,
+              );
               return Stack(
                 children: [
                   for (int i = 0; i < covers.length; i++)
@@ -63,7 +84,9 @@ class StudioDailyFanHeroCard extends StatelessWidget {
                         final (x, y, angle) = spots[3 - covers.length + i];
                         return Positioned(
                           right: (x - 64) * scale - 10,
-                          top: 70 + (y - 64) * scale,
+                          top:
+                              (wide ? box.maxHeight / 2 : 70) +
+                              (y - 64) * scale,
                           child: Transform.rotate(
                             angle: angle * math.pi / 180,
                             child: Container(
@@ -408,7 +431,9 @@ class _MotionMarkState extends State<_MotionMark>
 }
 
 class StudioSpeedDialGrid extends StatefulWidget {
+  final bool? wide;
   const StudioSpeedDialGrid({
+    this.wide,
     super.key,
     required this.songs,
     required this.onPlay,
@@ -435,88 +460,101 @@ class _StudioSpeedDialGridState extends State<StudioSpeedDialGrid> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     if (widget.songs.isEmpty) return const SizedBox.shrink();
-    return Column(
-      children: [
-        Row(
+    return LayoutBuilder(
+      builder: (context, box) {
+        final wide = widget.wide ?? box.maxWidth >= 740;
+        return Column(
           children: [
-            Expanded(
-              child: _line(
-                '快速重温',
-                21,
-                color: cs.onSurface,
-                weight: FontWeight.w800,
-              ),
+            Row(
+              children: [
+                Expanded(
+                  child: _line(
+                    '快速重温',
+                    21,
+                    color: cs.onSurface,
+                    weight: FontWeight.w800,
+                  ),
+                ),
+                IconButton.filledTonal(
+                  tooltip: '查看更多',
+                  onPressed: widget.onMore,
+                  icon: const Icon(Icons.chevron_right_rounded),
+                ),
+              ],
             ),
-            IconButton.filledTonal(
-              tooltip: '查看更多',
-              onPressed: widget.onMore,
-              icon: const Icon(Icons.chevron_right_rounded),
-            ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        GridView.count(
-          primary: false,
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          padding: EdgeInsets.zero,
-          crossAxisCount: 3,
-          crossAxisSpacing: 8,
-          mainAxisSpacing: 8,
-          children: [
-            for (final (i, song) in widget.songs.take(8).indexed)
-              ClipRRect(
-                borderRadius: BorderRadius.circular(16),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    LayoutBuilder(
-                      builder: (_, box) => _art(song, box.maxWidth),
-                    ),
-                    const DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [Colors.transparent, Colors.black87],
-                          stops: [.42, 1],
+            const SizedBox(height: 6),
+            GridView.count(
+              primary: false,
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              padding: EdgeInsets.zero,
+              crossAxisCount: wide ? 5 : 3,
+              childAspectRatio: wide ? 1.42 : 1,
+              crossAxisSpacing: 8,
+              mainAxisSpacing: 8,
+              children: [
+                for (final (i, song) in widget.songs.take(wide ? 9 : 8).indexed)
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(16),
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        LayoutBuilder(
+                          builder: (_, box) => _art(song, box.maxWidth),
                         ),
-                      ),
+                        const DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [Colors.transparent, Colors.black87],
+                              stops: [.42, 1],
+                            ),
+                          ),
+                        ),
+                        Positioned(
+                          left: 9,
+                          right: 8,
+                          bottom: 9,
+                          child: _line(
+                            song.displayName,
+                            13,
+                            color: Colors.white,
+                            weight: FontWeight.w700,
+                          ),
+                        ),
+                        Material(
+                          type: MaterialType.transparency,
+                          child: InkWell(onTap: () => widget.onPlay(i)),
+                        ),
+                      ],
                     ),
-                    Positioned(
-                      left: 9,
-                      right: 8,
-                      bottom: 9,
-                      child: _line(
-                        song.displayName,
-                        13,
-                        color: Colors.white,
-                        weight: FontWeight.w700,
-                      ),
+                  ),
+                if (wide)
+                  for (
+                    int i = widget.songs.length;
+                    i < (widget.songs.length < 5 ? 4 : 9);
+                    i++
+                  )
+                    const SizedBox.shrink(),
+                Material(
+                  color: cs.primaryContainer,
+                  borderRadius: BorderRadius.circular(16),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: roll,
+                    child: Semantics(
+                      label: '随机播放，骰子 $face 点',
+                      button: true,
+                      child: Center(child: _MotionMark(face: face)),
                     ),
-                    Material(
-                      type: MaterialType.transparency,
-                      child: InkWell(onTap: () => widget.onPlay(i)),
-                    ),
-                  ],
+                  ),
                 ),
-              ),
-            Material(
-              color: cs.primaryContainer,
-              borderRadius: BorderRadius.circular(16),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: roll,
-                child: Semantics(
-                  label: '随机播放，骰子 $face 点',
-                  button: true,
-                  child: Center(child: _MotionMark(face: face)),
-                ),
-              ),
+              ],
             ),
           ],
-        ),
-      ],
+        );
+      },
     );
   }
 }

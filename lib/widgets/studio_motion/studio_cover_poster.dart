@@ -3,6 +3,7 @@ import '../../core/utils/artwork_color_extractor.dart';
 import '../playlist_cover_hero.dart';
 import '../smart_artwork_image.dart';
 import 'studio_expressive_chrome.dart';
+import 'studio_detail_header.dart';
 
 class StudioCoverPoster extends StatefulWidget {
   const StudioCoverPoster({
@@ -16,12 +17,30 @@ class StudioCoverPoster extends StatefulWidget {
     required this.onDownload,
     this.onFavorite,
     this.collected = false,
+    this.onMore,
+    this.kind,
+    this.description,
   });
   final String? artwork;
   final String tag, title, subtitle;
   final VoidCallback onPlay, onShuffle, onDownload;
   final VoidCallback? onFavorite;
   final bool collected;
+  final VoidCallback? onMore;
+  final String? kind, description;
+
+  StudioDetailHeader compactHeader() => StudioDetailHeader(
+    artwork: artwork,
+    tag: tag,
+    title: title,
+    subtitle: subtitle,
+    onPlay: onPlay,
+    onShuffle: onShuffle,
+    onDownload: onDownload,
+    onFavorite: onFavorite,
+    collected: collected,
+  );
+
   @override
   State<StudioCoverPoster> createState() => _StudioCoverPosterState();
 }
@@ -51,9 +70,7 @@ class _StudioCoverPosterState extends State<StudioCoverPoster> {
           topL -= .02;
         }
         final top = tone.withLightness(topL).toColor();
-        final dark = tone
-            .withLightness((topL - .12).clamp(.08, .22))
-            .toColor();
+        final dark = tone.withLightness((topL - .12).clamp(.08, .22)).toColor();
         Widget button(String label, IconData icon, VoidCallback action) =>
             IconButton.filled(
               tooltip: label,
@@ -64,6 +81,129 @@ class _StudioCoverPosterState extends State<StudioCoverPoster> {
               onPressed: action,
               icon: Icon(icon, size: 21),
             );
+        if (widget.kind != null) {
+          return Container(
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(28),
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [top, dark],
+              ),
+            ),
+            child: DefaultTextStyle(
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 13,
+                height: 1.35,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(20),
+                        boxShadow: const [
+                          BoxShadow(
+                            color: Colors.black38,
+                            blurRadius: 24,
+                            offset: Offset(0, 10),
+                          ),
+                        ],
+                      ),
+                      child: PlaylistCoverHero(
+                        tag: widget.tag,
+                        radius: BorderRadius.circular(20),
+                        child: SmartArtworkImage(
+                          size: 260,
+                          borderRadius: 20,
+                          artworkUri: widget.artwork,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 24),
+                  Text(
+                    widget.kind!,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white70,
+                      letterSpacing: 2,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    widget.title,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 28,
+                      fontWeight: FontWeight.w900,
+                      height: 1.15,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    widget.subtitle,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  if (widget.description?.trim().isNotEmpty == true)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: Text(
+                        widget.description!,
+                        maxLines: 4,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Colors.white70),
+                      ),
+                    ),
+                  const SizedBox(height: 24),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Row(
+                      children: [
+                        FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: Colors.white,
+                            foregroundColor: dark,
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                          ),
+                          onPressed: widget.onPlay,
+                          icon: const Icon(Icons.play_arrow_rounded),
+                          label: const Text('播放'),
+                        ),
+                        const SizedBox(width: 4),
+                        button('随机播放', Icons.shuffle_rounded, widget.onShuffle),
+                        button(
+                          '批量下载歌曲',
+                          Icons.download_rounded,
+                          widget.onDownload,
+                        ),
+                        if (widget.onFavorite != null)
+                          button(
+                            widget.collected ? '取消收藏' : '收藏',
+                            widget.collected
+                                ? Icons.favorite
+                                : Icons.favorite_border,
+                            widget.onFavorite!,
+                          ),
+                        if (widget.onMore != null)
+                          button(
+                            '更多',
+                            Icons.more_horiz_rounded,
+                            widget.onMore!,
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
         return Container(
           margin: const EdgeInsets.fromLTRB(16, 8, 16, 14),
           padding: const EdgeInsets.all(16),

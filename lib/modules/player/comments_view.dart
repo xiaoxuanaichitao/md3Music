@@ -140,7 +140,7 @@ class CommentsView extends StatefulWidget {
   /// 评论托盘，托盘里的 [CommentsView] 输入框是常驻的（也是主题色设计）。
   final bool showComposer;
 
-  /// 黑胶播放页把写评论入口移到列表右下角，给顶部筛选栏留出空间。
+  /// YesPlay 播放页把写评论入口移到列表右下角，给顶部筛选栏留出空间。
   final bool floatingComposeButton;
 
   /// [showComposer] 为 false 时，点评论项「回复」的回调（播放器弹出仅含输入框

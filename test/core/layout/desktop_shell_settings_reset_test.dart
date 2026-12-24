@@ -7,6 +7,7 @@ import 'package:md3music/core/layout/desktop_shell.dart';
 import 'package:md3music/data/repositories/settings_repository.dart';
 import 'package:md3music/providers/player_provider.dart';
 import 'package:md3music/providers/theme_provider.dart';
+import 'native_layout_theme.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -26,7 +27,10 @@ void main() {
   testWidgets('Windows 全部还原后保活桌面侧栏回到默认宽度', (tester) async {
     FlutterSecureStorage.setMockInitialValues({});
     SharedPreferences.setMockInitialValues({'desktop_sidebar_width': 330.0});
-    final theme = ThemeProvider();
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 800);
+    addTearDown(tester.view.reset);
+    final theme = NativeLayoutTheme();
     await theme.windowsSettingsReady;
     addTearDown(theme.dispose);
 
@@ -51,21 +55,11 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(
-      find.byWidgetPredicate(
-        (widget) => widget is SizedBox && widget.width == 330.0,
-      ),
-      findsOneWidget,
-    );
+    expect(tester.getSize(find.byKey(const ValueKey('desktop-sidebar'))).width, 330.0);
 
     await SettingsRepository().resetAllSettingsToDefaults();
     await tester.pumpAndSettle();
 
-    expect(
-      find.byWidgetPredicate(
-        (widget) => widget is SizedBox && widget.width == 240.0,
-      ),
-      findsOneWidget,
-    );
+    expect(tester.getSize(find.byKey(const ValueKey('desktop-sidebar'))).width, 236.0);
   }, skip: !Platform.isWindows);
 }
