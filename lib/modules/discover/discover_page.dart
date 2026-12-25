@@ -511,9 +511,14 @@ class _DiscoverPageState extends State<DiscoverPage>
                 ?.onSearchTap !=
             null;
     final now = DateTime.now();
+    final userName = context.select<KugouProvider?, String?>(
+      (k) => k?.isLoggedIn == true
+          ? (k?.userInfo?.nickname ?? k?.userInfo?.username)
+          : null,
+    );
     final actions = <Widget>[
       const DiscoverTopCardPicker(compact: true),
-      if (!dockSearch)
+      if (!dockSearch && !wide)
         _buildActionIcon(
         studio: studio,
         icon: Icons.search,
@@ -540,34 +545,24 @@ class _DiscoverPageState extends State<DiscoverPage>
         ? SafeArea(
             bottom: false,
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 14, 10, 4),
+              padding: EdgeInsets.fromLTRB(16, wide ? 12 : 10, 10, 2),
               child: Row(
                 children: [
                   Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '${now.month}月${now.day}日 星期${"一二三四五六日"[now.weekday - 1]}',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                        FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Text(
-                            taoToneGreetingForHour(now.hour).$1,
-                            style: TextStyle(
-                              fontWeight: FontWeight.w900,
-                              fontSize: wide ? 34 : 29,
-                              height: 1.15,
-                            ),
-                          ),
-                        ),
-                      ],
+                    child: Text(
+                      taoTonePersonalGreeting(now.hour, userName),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: wide ? 24 : 21,
+                        height: 1.2,
+                        letterSpacing: -0.3,
+                        color: colorScheme.onSurface,
+                      ),
                     ),
                   ),
+                  const SizedBox(width: 8),
                   ...actions,
                 ],
               ),
@@ -600,7 +595,7 @@ class _DiscoverPageState extends State<DiscoverPage>
       body: studioPageBody(
         studio,
         _buildDiscoverContent(context, colorScheme, studio, masthead, wide ? width : 0),
-        fade: expressive,
+        fade: expressive && !wide,
       ),
     );
   }
@@ -693,7 +688,7 @@ class _DiscoverPageState extends State<DiscoverPage>
                   final seen = <String>{};
                   final pool = candidates()
                       .where((s) => seen.add(s.id))
-                      .take(wide ? 9 : 8)
+                      .take(wide ? 11 : 8)
                       .toList();
                   return Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 16),

@@ -716,15 +716,17 @@ void main() {
       tester.view.physicalSize = const Size(760, 640);
       await tester.pump();
       final deck = find.byKey(const ValueKey('yesplay-deck'));
-      expect(tester.getCenter(deck).dx, greaterThan(380));
-      await tester.tap(find.text('评论'));
+      final pager = find.byKey(const ValueKey('yesplay-pager'));
+      expect(tester.getCenter(deck).dx, lessThan(380));
+      await tester.tap(find.bySemanticsLabel('评论'));
       await tester.pump();
       await tester.pump();
-      expect(tester.getCenter(find.byType(CommentsView)).dx, lessThan(380));
+      expect(tester.getCenter(find.byType(CommentsView)).dx, greaterThan(380));
       expect(deck, findsOneWidget);
-      await tester.tap(find.text('正在播放'));
+      await tester.tap(find.bySemanticsLabel('正在播放'));
       await tester.pump();
       expect(find.text('第一行'), findsOneWidget);
+      expect(pager, findsOneWidget);
       expect(kugou.requests, hasLength(1));
       expect(tester.takeException(), isNull);
     } finally {
@@ -785,7 +787,7 @@ void main() {
       await tester.tap(find.text('第一行'));
       await finishMotion();
       expect(playerTabIndex.value, 2);
-      await tester.tap(find.text('评论'));
+      await tester.tap(find.bySemanticsLabel('评论'));
       await finishMotion();
       expect(playerTabIndex.value, 3);
       final comments = tester.widget<CommentsView>(find.byType(CommentsView));
@@ -807,7 +809,7 @@ void main() {
         await finishMotion();
       }
 
-      await tester.tap(find.text('队列'));
+      await tester.tap(find.bySemanticsLabel('队列'));
       await finishMotion();
       expect(find.text(song.displayName), findsOneWidget);
       await tester.tap(find.byTooltip('更多操作'));
@@ -817,14 +819,14 @@ void main() {
       }
       Navigator.of(tester.element(find.text('播放速度'))).pop();
       await finishMotion();
-      await tester.tap(find.text('评论'));
+      await tester.tap(find.bySemanticsLabel('评论'));
       await finishMotion();
       player.switchToLocalSong();
       await finishMotion();
       expect(find.byType(CommentsView), findsNothing);
       await player.setCloseLocalMusicComments(false);
       await tester.pump();
-      await tester.tap(find.text('评论'));
+      await tester.tap(find.bySemanticsLabel('评论'));
       await finishMotion();
       expect(
         tester.widget<CommentsView>(find.byType(CommentsView)).songHash,

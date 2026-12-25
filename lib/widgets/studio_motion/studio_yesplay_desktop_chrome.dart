@@ -233,210 +233,239 @@ class _BarState extends State<StudioYesPlayPlayerBar> {
     }) => Tooltip(
       message: tip,
       child: InkWell(
+        focusColor: Colors.transparent,
         onTap: tap,
         child: Stack(
           alignment: Alignment.center,
           fit: StackFit.expand,
           children: [
             Center(
-              child: Icon(
-                icon,
-                size: size,
-                color: color ?? (active ? cs.primary : cs.onSurface),
+              child: Transform.translate(
+                offset: Offset(0, active ? -2 : 0),
+                child: Icon(
+                  icon,
+                  size: size,
+                  color: color ?? (active ? cs.primary : cs.onSurface),
+                ),
               ),
             ),
             if (active)
               Positioned(
-                bottom: 7,
-                child: CircleAvatar(radius: 2, backgroundColor: cs.primary),
+                bottom: 6,
+                child: Container(
+                  width: 4.5,
+                  height: 4.5,
+                  decoration: BoxDecoration(
+                    color: cs.primary,
+                    shape: BoxShape.circle,
+                  ),
+                ),
               ),
           ],
         ),
       ),
     );
-    return SizedBox(
-      height: 88,
-      child: Stack(
+    final sideMargin = MediaQuery.sizeOf(context).width >= 840 ? 16.0 : 8.0;
+    return Material(
+      type: MaterialType.transparency,
+      child: SizedBox(
+        height: 88,
+        child: Stack(
         alignment: Alignment.center,
         children: [
           const StudioBottomFeatherScrim(),
           Positioned(
-            left: 8,
-            right: 8,
+            left: sideMargin,
+            right: sideMargin,
             bottom: 14,
             height: 60,
-            child: LayoutBuilder(
-              builder: (context, box) {
-                final showVolume =
-                    MediaQuery.sizeOf(context).width > 1040 &&
-                    box.maxWidth >= 764;
-                // On a 760dp tablet the rail leaves 672dp inside the margins.
-                // Share the deficit between controls to preserve artwork and progress.
-                final shortage = (710 - box.maxWidth).clamp(0.0, 38.0);
-                final buttonWidth = 48 - shortage / 5;
-                final extra = (box.maxWidth - 710 - (showVolume ? 54 : 0))
-                    .clamp(0.0, 144.0);
-                final track = 210 + extra * 46 / 144;
-                final progress = 190 + extra * 98 / 144;
-                final children = [
-                  island(
-                    track,
-                    InkWell(
-                      onTap: () => openFullPlayer(context),
-                      child: Row(
-                        children: [
-                          const SizedBox(width: 8),
-                          SmartArtworkImage(
-                            artworkUri: song.artworkUri,
-                            fallbackFilePath: song.localPath,
-                            songId: song.id,
-                            size: 44,
-                            borderRadius: 13,
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1180),
+                child: LayoutBuilder(
+                  builder: (context, box) {
+                    final showVolume =
+                        MediaQuery.sizeOf(context).width > 1040 &&
+                        box.maxWidth >= 764;
+                    final shortage = (710 - box.maxWidth).clamp(0.0, 38.0);
+                    final buttonWidth = 48 - shortage / 5;
+                    final transportWidth = 136 - 2 * shortage / 5;
+                    final fixedControls =
+                        transportWidth +
+                        buttonWidth * 3 +
+                        (showVolume ? 48 : 0) +
+                        (showVolume ? 36 : 30);
+                    final availableFlex =
+                        (box.maxWidth - fixedControls).clamp(396.0, 760.0);
+                    final track = (availableFlex * 0.44).clamp(206.0, 320.0);
+                    final progress =
+                        (availableFlex - track).clamp(190.0, 440.0);
+                    final children = [
+                      island(
+                        track,
+                        InkWell(
+                          focusColor: Colors.transparent,
+                          onTap: () => openFullPlayer(context),
+                          child: Row(
+                            children: [
+                              const SizedBox(width: 8),
+                              SmartArtworkImage(
+                                artworkUri: song.artworkUri,
+                                fallbackFilePath: song.localPath,
+                                songId: song.id,
+                                size: 44,
+                                borderRadius: 13,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: MediaQuery.withClampedTextScaling(
+                                  maxScaleFactor: 1.32,
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        song.displayName,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                      Text(
+                                        song.artist,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: cs.onSurfaceVariant,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              SizedBox(
+                                width: 42,
+                                child: button(
+                                  liked ? '取消喜欢' : '喜欢',
+                                  liked
+                                      ? Icons.favorite_rounded
+                                      : Icons.favorite_border_rounded,
+                                  () => favorites?.toggleFavorite(song),
+                                  size: 19,
+                                  color: liked ? Colors.redAccent : null,
+                                ),
+                              ),
+                            ],
                           ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: MediaQuery.withClampedTextScaling(
-                              maxScaleFactor: 1.32,
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    song.title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                  Text(
-                                    song.artist,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: cs.onSurfaceVariant,
-                                    ),
-                                  ),
-                                ],
+                        ),
+                      ),
+                      island(progress, _Progress(player: player)),
+                      island(
+                        buttonWidth,
+                        button(
+                          '随机播放',
+                          Icons.shuffle_rounded,
+                          player.toggleShuffle,
+                          active: player.shuffleEnabled,
+                        ),
+                      ),
+                      island(
+                        136 - 2 * shortage / 5,
+                        Row(
+                          children: [
+                            Expanded(
+                              child: button(
+                                '上一首',
+                                Icons.skip_previous_rounded,
+                                player.previous,
                               ),
                             ),
-                          ),
-                          SizedBox(
-                            width: 42,
-                            child: button(
-                              liked ? '取消喜欢' : '喜欢',
-                              liked
-                                  ? Icons.favorite_rounded
-                                  : Icons.favorite_border_rounded,
-                              () => favorites?.toggleFavorite(song),
-                              size: 19,
-                              color: liked ? Colors.redAccent : null,
+                            Expanded(
+                              child: button(
+                                player.isPlaying ? '暂停' : '播放',
+                                player.isPlaying
+                                    ? Icons.pause_rounded
+                                    : Icons.play_arrow_rounded,
+                                player.isPlaying
+                                    ? player.pause
+                                    : player.resume,
+                                size: 34,
+                              ),
                             ),
+                            Expanded(
+                              child: button(
+                                '下一首',
+                                Icons.skip_next_rounded,
+                                player.next,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      island(
+                        buttonWidth,
+                        button(
+                          '循环模式',
+                          player.loopMode == AppLoopMode.one
+                              ? Icons.repeat_one_rounded
+                              : Icons.repeat_rounded,
+                          player.toggleLoopMode,
+                          active: player.loopMode != AppLoopMode.off,
+                        ),
+                      ),
+                      island(
+                        buttonWidth,
+                        button(
+                          '播放队列',
+                          Icons.queue_music_rounded,
+                          () => openDesktopQueueDrawer(context),
+                        ),
+                      ),
+                      if (showVolume)
+                        island(
+                          48,
+                          button(
+                            muted ? '取消静音' : '静音',
+                            muted
+                                ? Icons.volume_off_rounded
+                                : Icons.volume_up_rounded,
+                            volume.interactive
+                                ? () {
+                                    if (!muted) previousVolume = volume.value;
+                                    volume.apply(
+                                      player,
+                                      muted ? previousVolume : 0,
+                                      persist: true,
+                                    );
+                                  }
+                                : null,
                           ),
+                        ),
+                    ];
+                    return FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (final (i, item) in children.indexed) ...[
+                            if (i > 0) const SizedBox(width: 6),
+                            item,
+                          ],
                         ],
                       ),
-                    ),
-                  ),
-                  island(progress, _Progress(player: player)),
-                  island(
-                    buttonWidth,
-                    button(
-                      '随机播放',
-                      Icons.shuffle_rounded,
-                      player.toggleShuffle,
-                      active: player.shuffleEnabled,
-                    ),
-                  ),
-                  island(
-                    136 - 2 * shortage / 5,
-                    Row(
-                      children: [
-                        Expanded(
-                          child: button(
-                            '上一首',
-                            Icons.skip_previous_rounded,
-                            player.previous,
-                          ),
-                        ),
-                        Expanded(
-                          child: button(
-                            player.isPlaying ? '暂停' : '播放',
-                            player.isPlaying
-                                ? Icons.pause_rounded
-                                : Icons.play_arrow_rounded,
-                            player.isPlaying ? player.pause : player.resume,
-                            size: 34,
-                          ),
-                        ),
-                        Expanded(
-                          child: button(
-                            '下一首',
-                            Icons.skip_next_rounded,
-                            player.next,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  island(
-                    buttonWidth,
-                    button(
-                      '循环模式',
-                      player.loopMode == AppLoopMode.one
-                          ? Icons.repeat_one_rounded
-                          : Icons.repeat_rounded,
-                      player.toggleLoopMode,
-                      active: player.loopMode != AppLoopMode.off,
-                    ),
-                  ),
-                  island(
-                    buttonWidth,
-                    button(
-                      '播放队列',
-                      Icons.queue_music_rounded,
-                      () => openDesktopQueueDrawer(context),
-                    ),
-                  ),
-                  if (showVolume)
-                    island(
-                      48,
-                      button(
-                        muted ? '取消静音' : '静音',
-                        muted
-                            ? Icons.volume_off_rounded
-                            : Icons.volume_up_rounded,
-                        volume.interactive
-                            ? () {
-                                if (!muted) previousVolume = volume.value;
-                                volume.apply(
-                                  player,
-                                  muted ? previousVolume : 0,
-                                  persist: true,
-                                );
-                              }
-                            : null,
-                      ),
-                    ),
-                ];
-                return FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      for (final (i, item) in children.indexed) ...[
-                        if (i > 0) const SizedBox(width: 6),
-                        item,
-                      ],
-                    ],
-                  ),
-                );
-              },
+                    );
+                  },
+                ),
+              ),
             ),
           ),
         ],
       ),
+    ),
     );
   }
 }

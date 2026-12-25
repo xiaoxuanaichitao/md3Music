@@ -1643,6 +1643,12 @@ class _SettingsPageState extends State<SettingsPage>
         const Gap(AppSpacing.xxl),
       ],
     );
+    final defaultCategory = _categories.isNotEmpty ? _categories.first : null;
+    final detailLevel =
+        level == SettingsLevel.overview && defaultCategory != null
+        ? SettingsLevel.category
+        : level;
+    final detailCategory = category ?? defaultCategory;
     return SettingsTwoPaneBody(
       master: glassAppBarFloats()
           ? GlassFloatingHeader(
@@ -1660,14 +1666,18 @@ class _SettingsPageState extends State<SettingsPage>
               ],
             ),
       detail: _transitioned(
-        level == SettingsLevel.overview
+        detailCategory == null
             ? const DetailEmptyState(
                 icon: Icons.tune,
                 text: '从左侧选择分类进行配置',
                 color: Colors.transparent,
               )
             : ListView(
-                key: _sectionListKey(level),
+                key: level == SettingsLevel.overview
+                    ? PageStorageKey<String>(
+                        'settings|category|${detailCategory.title}',
+                      )
+                    : _sectionListKey(level),
                 padding: EdgeInsets.only(
                   top: glassAppBarFloats()
                       ? glassTopContentInset(context)
@@ -1679,10 +1689,12 @@ class _SettingsPageState extends State<SettingsPage>
                       horizontal: AppSpacing.lg,
                     ),
                     minVerticalPadding: AppSpacing.sm,
-                    iconColor: _studio ? colorScheme.primary : colorScheme.onSurfaceVariant,
+                    iconColor: _studio
+                        ? colorScheme.primary
+                        : colorScheme.onSurfaceVariant,
                     child: _buildSectionContent(
-                      level: level,
-                      category: category,
+                      level: detailLevel,
+                      category: detailCategory,
                       colorScheme: colorScheme,
                     ),
                   ),
@@ -1785,9 +1797,14 @@ class _SettingsPageState extends State<SettingsPage>
   void _openSection(String title) =>
       _navigateTo(category: title, subpage: null, forward: true);
 
-  /// 进入三级子页（保留当前分类）
-  void _openSubpage(String title) =>
-      _navigateTo(category: _activeSection, subpage: title, forward: true);
+  /// 进入三级子页（保留当前分类；宽屏默认展开首项时自动补全首项分类名）
+  void _openSubpage(String title) => _navigateTo(
+    category:
+        _activeSection ??
+        (_categories.isNotEmpty ? _categories.first.title : null),
+    subpage: title,
+    forward: true,
+  );
 
   /// 三级子页返回二级页
   void _closeSubpage() =>

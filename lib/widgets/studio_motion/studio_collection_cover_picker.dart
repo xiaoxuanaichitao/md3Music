@@ -39,9 +39,11 @@ Future<void> showCollectionCoverPicker(
   bool busy = false;
   await showModalBottomSheet<void>(
     context: context,
+    useRootNavigator: true,
     showDragHandle: true,
     isScrollControlled: true,
     useSafeArea: true,
+    constraints: const BoxConstraints(maxWidth: 560),
     builder: (sheet) {
       Future<void> save(CollectionCoverOverride value) async {
         if (busy) return;

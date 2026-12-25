@@ -254,20 +254,55 @@ class _UserCenterPageState extends State<UserCenterPage> {
                         (glassAppBarFloats() ? _kAvatarOverhangY : 0),
                   ),
                 ),
-                _buildUserHeader(context, cs, tt, kugou, studio),
-                    if (expressive)
-                      SliverToBoxAdapter(
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                          child: StudioLiveCacheStorage(
-                            service: AudioMicroCacheService.instance,
-                            onOpen: () => AdaptiveNav.openDetail(
-                              context,
-                              (_) => const CachedAudioPage(),
+                if (expressive && MediaQuery.sizeOf(context).width >= 760)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                      child: IntrinsicHeight(
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Expanded(
+                              flex: 11,
+                              child: _buildExpressiveProfileCard(
+                                context,
+                                cs,
+                                tt,
+                                kugou,
+                              ),
                             ),
+                            const SizedBox(width: 14),
+                            Expanded(
+                              flex: 10,
+                              child: StudioLiveCacheStorage(
+                                service: AudioMicroCacheService.instance,
+                                onOpen: () => AdaptiveNav.openDetail(
+                                  context,
+                                  (_) => const CachedAudioPage(),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  )
+                else ...[
+                  _buildUserHeader(context, cs, tt, kugou, studio),
+                  if (expressive)
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                        child: StudioLiveCacheStorage(
+                          service: AudioMicroCacheService.instance,
+                          onOpen: () => AdaptiveNav.openDetail(
+                            context,
+                            (_) => const CachedAudioPage(),
                           ),
                         ),
                       ),
+                    ),
+                ],
                 const SliverToBoxAdapter(child: Gap(AppSpacing.lg)),
                     if (studioExpressiveSurfaceEnabled(context))
                       CollectionCoversBuilder(
@@ -417,6 +452,82 @@ class _UserCenterPageState extends State<UserCenterPage> {
   static const double _kAvatarGutter = 52;
   static const double _kCardPadH = 20;
 
+  Widget _buildExpressiveProfileCard(
+    BuildContext context,
+    ColorScheme cs,
+    TextTheme tt,
+    KugouProvider kugou,
+  ) {
+    final grade = kugou.gradeInfo;
+    return Material(
+      color: cs.primaryContainer,
+      borderRadius: BorderRadius.circular(26),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(26),
+        focusColor: Colors.transparent,
+        onTap: () => _showAccountManager(context, kugou),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(9),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: cs.onPrimaryContainer,
+                  border: Border.all(color: cs.primary, width: 3),
+                ),
+                child: _buildAvatarEntry(
+                  kugou,
+                  cs,
+                  _kAvatarRing,
+                  studio: true,
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      kugou.userInfo?.nickname ?? '用户',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: tt.titleLarge?.copyWith(
+                        color: cs.onPrimaryContainer,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                    Text(
+                      'ID: ${kugou.userid ?? ""}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: cs.onPrimaryContainer),
+                    ),
+                    if (grade != null)
+                      _buildGradeInfo(
+                        context,
+                        cs,
+                        tt,
+                        grade,
+                        kugou,
+                        studio: true,
+                      ),
+                  ],
+                ),
+              ),
+              Icon(
+                Icons.chevron_right_rounded,
+                color: cs.onPrimaryContainer,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildUserHeader(
     BuildContext context,
     ColorScheme cs,
@@ -430,71 +541,7 @@ class _UserCenterPageState extends State<UserCenterPage> {
         return SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-            child: Material(
-              color: cs.primaryContainer,
-              borderRadius: BorderRadius.circular(26),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(26),
-                onTap: () => _showAccountManager(context, kugou),
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(9),
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: cs.onPrimaryContainer,
-                          border: Border.all(color: cs.primary, width: 3),
-                        ),
-                        child: _buildAvatarEntry(
-                          kugou,
-                          cs,
-                          _kAvatarRing,
-                          studio: true,
-                        ),
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              kugou.userInfo?.nickname ?? '用户',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: tt.titleLarge?.copyWith(
-                                color: cs.onPrimaryContainer,
-                                fontWeight: FontWeight.w900,
-                              ),
-                            ),
-                            Text(
-                              'ID: ${kugou.userid ?? ""}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(color: cs.onPrimaryContainer),
-                            ),
-                            if (grade != null)
-                              _buildGradeInfo(
-                                context,
-                                cs,
-                                tt,
-                                grade,
-                                kugou,
-                                studio: true,
-                              ),
-                          ],
-                        ),
-                      ),
-                      Icon(
-                        Icons.chevron_right_rounded,
-                        color: cs.onPrimaryContainer,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
+            child: _buildExpressiveProfileCard(context, cs, tt, kugou),
           ),
         );
       }
@@ -1644,10 +1691,12 @@ class _UserCenterPageState extends State<UserCenterPage> {
     final expressive = studioExpressiveSurfaceEnabled(context);
     final grid = LayoutBuilder(
       builder: (context, constraints) {
-        // 窄屏按三列排齐两行，宽屏沿用原有的均匀间距。额外入口也可换行。
+        // 窄屏按三列排齐两行，宽屏单行排齐所有快捷入口，告别超大空白灰砖。
         final width = constraints.maxWidth;
-        final compact =
-            expressive || width < actions.length * (studio ? 72 : 64);
+        final compact = expressive
+            ? width < 640
+            : width < actions.length * (studio ? 72 : 64);
+        final columns = compact ? 3 : actions.length;
         return Wrap(
           alignment: WrapAlignment.spaceAround,
           runSpacing: studio ? 10 : AppSpacing.lg,
@@ -1655,9 +1704,9 @@ class _UserCenterPageState extends State<UserCenterPage> {
             for (final action in actions)
               if (studio)
                 SizedBox(
-                  width: (width / (compact ? 3 : actions.length)).floorToDouble(),
+                  width: (width / columns).floorToDouble(),
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 3),
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
                     child: action,
                   ),
                 )

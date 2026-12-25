@@ -1126,14 +1126,25 @@ class _FavoritesPageState extends State<FavoritesPage>
   Widget _buildTabStrip(TextTheme textTheme, {bool crystal = false}) {
     final cs = Theme.of(context).colorScheme;
     if (_gallery) {
+      final pill = StudioGlassPillTabs(
+        labels: const ['歌单', '专辑', '歌手'],
+        selectedIndex: _tabController.index,
+        onChanged: (index) => _tabController.animateTo(
+          index,
+          duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : null,
+        ),
+      );
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-        child: StudioGlassPillTabs(
-          labels: const ['歌单', '专辑', '歌手'],
-          selectedIndex: _tabController.index,
-          onChanged: (index) => _tabController.animateTo(index,
-              duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : null),
-        ),
+        child: _wideWidth > 0
+            ? Align(
+                alignment: Alignment.centerLeft,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 380),
+                  child: pill,
+                ),
+              )
+            : pill,
       );
     }
     return GlassTabBar(
@@ -2124,6 +2135,8 @@ class _FavoritesPageState extends State<FavoritesPage>
         return Material(
           type: MaterialType.transparency,
           child: InkWell(
+            borderRadius: BorderRadius.circular(20),
+            focusColor: Colors.transparent,
             onTap: tapAction,
             onLongPress: _isCreated(playlist)
                 ? () => _playlistMenu(playlist, longPressAction!)

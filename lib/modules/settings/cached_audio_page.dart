@@ -157,56 +157,45 @@ class _CachedAudioPageState extends State<CachedAudioPage> {
 
   Widget _summary(BuildContext context, List<CachedAudioEntry> entries) {
     final theme = Theme.of(context);
+    final cs = theme.colorScheme;
     final expressive = studioExpressiveSurfaceEnabled(context);
+    final wide = expressive && MediaQuery.sizeOf(context).width >= 740;
     final used = formatAudioCacheBytes(_service.cachedBytes);
     final limit = formatAudioCacheBytes(_service.maxCacheBytes);
     final ratio = _service.cachedBytes / _service.maxCacheBytes;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (expressive) StudioLiveCacheStorage(service: _service),
-        StudioSpotlightCard(
-          color: expressive
-              ? Colors.transparent
-              : theme.colorScheme.secondaryContainer,
-          child: Padding(
+    final actionsCard = expressive
+        ? Container(
             padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: cs.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(24),
+            ),
             child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Wrap(
-                  alignment: WrapAlignment.spaceBetween,
-                  spacing: 8,
-                  children: [
-                    if (!expressive)
-                      Text(
-                        '已用 $used / $limit',
-                        style: theme.textTheme.titleSmall,
-                      ),
-                    Text('共 ${entries.length} 首'),
-                  ],
-                ),
-                if (!expressive) ...[
-                const SizedBox(height: 12),
-                if (MediaQuery.disableAnimationsOf(context))
-                  LinearProgressIndicator(value: ratio.clamp(0.0, 1.0).toDouble())
-                else
-                  TweenAnimationBuilder<double>(
-                    tween: Tween<double>(end: ratio.clamp(0.0, 1.0).toDouble()),
-                    duration: const Duration(milliseconds: 240),
-                    builder: (_, value, _) => LinearProgressIndicator(value: value),
+                Text(
+                  '共 ${entries.length} 首已缓存',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    color: cs.onSurface,
                   ),
-                ],
-                const SizedBox(height: 12),
-                const Text('已缓存音频直接保存在本机，点击可 0 流量离线秒播'),
-                const SizedBox(height: 16),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  '已缓存音频直接保存在本机，点击可 0 流量离线秒播',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: cs.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 14),
                 Wrap(
-                  spacing: 12,
+                  spacing: 10,
                   runSpacing: 8,
                   children: [
                     FilledButton.icon(
                       onPressed: entries.isEmpty ? null : () => _play(entries, 0),
-                      icon: const Icon(Icons.play_arrow),
+                      icon: const Icon(Icons.play_arrow_rounded),
                       label: const Text('全部播放'),
                     ),
                     OutlinedButton.icon(
@@ -218,8 +207,87 @@ class _CachedAudioPageState extends State<CachedAudioPage> {
                 ),
               ],
             ),
-          ),
-        ),
+          )
+        : StudioSpotlightCard(
+            color: cs.secondaryContainer,
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    spacing: 8,
+                    children: [
+                      Text(
+                        '已用 $used / $limit',
+                        style: theme.textTheme.titleSmall,
+                      ),
+                      Text('共 ${entries.length} 首'),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  if (MediaQuery.disableAnimationsOf(context))
+                    LinearProgressIndicator(
+                      value: ratio.clamp(0.0, 1.0).toDouble(),
+                    )
+                  else
+                    TweenAnimationBuilder<double>(
+                      tween: Tween<double>(
+                        end: ratio.clamp(0.0, 1.0).toDouble(),
+                      ),
+                      duration: const Duration(milliseconds: 240),
+                      builder: (_, value, _) =>
+                          LinearProgressIndicator(value: value),
+                    ),
+                  const SizedBox(height: 12),
+                  const Text('已缓存音频直接保存在本机，点击可 0 流量离线秒播'),
+                  const SizedBox(height: 16),
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 8,
+                    children: [
+                      FilledButton.icon(
+                        onPressed:
+                            entries.isEmpty ? null : () => _play(entries, 0),
+                        icon: const Icon(Icons.play_arrow),
+                        label: const Text('全部播放'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: entries.isEmpty ? null : _clear,
+                        icon: const Icon(Icons.delete_sweep_outlined),
+                        label: const Text('清空全部'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (wide)
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  flex: 11,
+                  child: StudioLiveCacheStorage(service: _service),
+                ),
+                const SizedBox(width: 12),
+                Expanded(flex: 10, child: actionsCard),
+              ],
+            ),
+          )
+        else ...[
+          if (expressive) ...[
+            StudioLiveCacheStorage(service: _service),
+            const SizedBox(height: 10),
+          ],
+          actionsCard,
+        ],
         if (entries.isNotEmpty) ...[
           const SizedBox(height: 12),
           Wrap(
@@ -256,6 +324,7 @@ class _TrackTile extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     return InkWell(
+      focusColor: Colors.transparent,
       onTap: onPlay,
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 12),

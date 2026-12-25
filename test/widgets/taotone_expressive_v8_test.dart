@@ -148,9 +148,19 @@ void main() {
       );
       await tester.pumpAndSettle();
       final deck = find.byKey(const ValueKey('yesplay-deck'));
+      final pager = find.byKey(const ValueKey('yesplay-pager'));
       final progress = find.byKey(const ValueKey('yesplay-progress'));
       expect(deck, findsOneWidget);
-      expect(tester.getSize(progress).height, size.width >= 760 ? 62 : 50);
+      expect(pager, findsOneWidget);
+      // 顶部不再有笨重的「正在播放 | 评论 | 队列」文字胶囊按钮
+      expect(find.text('正在播放'), findsNothing);
+      expect(find.text('评论'), findsNothing);
+      expect(find.text('队列'), findsNothing);
+      // 封面摆正且完全在屏内不被裁切
+      final deckRect = tester.getRect(deck);
+      expect(deckRect.left, greaterThanOrEqualTo(0));
+      expect(deckRect.right, lessThanOrEqualTo(size.width));
+      expect(tester.getSize(progress).height, size.width >= 760 ? 60 : 50);
       expect(tester.binding.transientCallbackCount, 0);
       player.play(true);
       await tester.pumpAndSettle();
@@ -163,16 +173,22 @@ void main() {
         await tester.pumpAndSettle();
         expect(deck, findsOneWidget);
       }
-      await tester.tap(find.text('评论'));
+      // 左滑切换到评论页
+      await tester.fling(pager, const Offset(-320, 0), 1000);
       await tester.pumpAndSettle();
       expect(find.byType(CommentsView), findsOneWidget);
-      await tester.tap(find.text('队列'));
+      // 继续左滑切换到队列页
+      await tester.fling(pager, const Offset(-320, 0), 1000);
       await tester.pumpAndSettle();
       await tester.tap(find.text('第二首'));
       await tester.pump();
       expect(player.selected, 1);
-      await tester.tap(find.text('正在播放'));
+      // 右滑两次回到正在播放歌词页
+      await tester.fling(pager, const Offset(320, 0), 1000);
       await tester.pumpAndSettle();
+      await tester.fling(pager, const Offset(320, 0), 1000);
+      await tester.pumpAndSettle();
+      expect(find.text('Line two'), findsOneWidget);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       await tester.pump();
       await tester.pump();
@@ -387,7 +403,7 @@ void main() {
       final progress = find.byKey(const ValueKey('yesplay-bar-progress'));
       final rect = tester.getRect(progress);
       expect(rect.height, closeTo(60, .01));
-      expect(rect.width, inInclusiveRange(189.99, 288.01));
+      expect(rect.width, inInclusiveRange(189.99, 440.01));
       await tester.tapAt(rect.center);
       await tester.pump();
       expect(player.positionNotifier.value.inSeconds, inInclusiveRange(49, 51));
@@ -406,7 +422,7 @@ void main() {
       expect(tester.binding.hasScheduledFrame, isFalse);
     });
   }
-  testWidgets('Batch C 宽屏双主卡与快速重温五列', (tester) async {
+  testWidgets('Batch C 宽屏双主卡与快速重温六列方图', (tester) async {
     viewport(tester, const Size(1200, 800));
     await tester.pumpWidget(
       MaterialApp(
@@ -439,14 +455,17 @@ void main() {
       of: find.byType(StudioSpeedDialGrid),
       matching: find.byType(SmartArtworkImage),
     );
+    // 6 列正方形：第 6 张（索引 5）仍在第一排，第 7 张（索引 6）换行，且封面为 1:1 正方形
     expect(
-      tester.getTopLeft(covers.at(4)).dy,
+      tester.getTopLeft(covers.at(5)).dy,
       tester.getTopLeft(covers.first).dy,
     );
     expect(
-      tester.getTopLeft(covers.at(5)).dy,
+      tester.getTopLeft(covers.at(6)).dy,
       greaterThan(tester.getTopLeft(covers.first).dy),
     );
+    final coverSize = tester.getSize(covers.first);
+    expect(coverSize.width, closeTo(coverSize.height, 0.5));
     expect(tester.takeException(), isNull);
   });
   testWidgets('Batch C 矮窗口独立滚动歌曲表，海报固定且可访问底部操作', (tester) async {

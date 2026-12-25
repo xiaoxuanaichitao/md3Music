@@ -1330,15 +1330,19 @@ class _PlaylistPageState extends State<PlaylistPage> {
     );
     final useBackgroundImage = theme.useBackgroundImage;
 
+    final wideKind = expressive && !narrow ? (widget.isAlbum ? '专辑' : '歌单') : null;
+    final creator = displayPlaylist.creator?.trim();
+    final trackCount = _songs.isEmpty ? widget.playlist.songCount : _songs.length;
     final poster = StudioCoverPoster(
-      kind: expressive && !narrow ? (widget.isAlbum ? '专辑' : '歌单') : null,
+      kind: wideKind,
       description: displayPlaylist.description,
       onMore: () => _showStudioMore(_canOrder),
       artwork: displayPlaylist.artworkUri,
       tag: playlistCoverHeroTag(displayPlaylist.id),
       title: displayPlaylist.name,
-      subtitle:
-          '${_songs.isEmpty ? widget.playlist.songCount : _songs.length} 首 · ${displayPlaylist.creator ?? "歌单"}',
+      subtitle: creator != null && creator.isNotEmpty
+          ? '$trackCount 首 · $creator'
+          : (wideKind != null ? '$trackCount 首' : '$trackCount 首 · 歌单'),
       onPlay: _playTracks,
       onShuffle: () => _playTracks(shuffle: true),
       onDownload: _downloadTracks,

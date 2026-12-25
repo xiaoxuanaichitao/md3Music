@@ -316,48 +316,79 @@ class _LaunchPadPageState extends State<LaunchPadPage> {
     const gap = SizedBox(height: 12);
     Widget tile(TabItem tab) => _card(tab, hidden, LaunchPadLayout.tile);
     return SliverToBoxAdapter(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          if (fm != null)
-            SizedBox(
-              height: 168,
-              child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Expanded(flex: 11, child: _card(fm, hidden, LaunchPadLayout.feature)),
-                if (side.isNotEmpty) ...[
-                  const SizedBox(width: 12),
-                  Expanded(
-                    flex: 10,
-                    child: Column(children: [
-                      for (final tab in side) ...[
-                        if (tab != side.first) gap,
-                        Expanded(child: tile(tab)),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final cols = constraints.maxWidth >= 960
+              ? 4
+              : constraints.maxWidth >= 680
+              ? 3
+              : 2;
+          return Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (fm != null)
+                  SizedBox(
+                    height: 168,
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(
+                          flex: 11,
+                          child: _card(fm, hidden, LaunchPadLayout.feature),
+                        ),
+                        if (side.isNotEmpty) ...[
+                          const SizedBox(width: 12),
+                          Expanded(
+                            flex: 10,
+                            child: Column(
+                              children: [
+                                for (final tab in side) ...[
+                                  if (tab != side.first) gap,
+                                  Expanded(child: tile(tab)),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ],
                       ],
-                    ]),
+                    ),
+                  ),
+                for (int i = 0; i < tiles.length; i += cols) ...[
+                  if (i > 0 || fm != null) gap,
+                  SizedBox(
+                    height: 76,
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (int j = 0; j < cols; j++) ...[
+                          if (j > 0) const SizedBox(width: 12),
+                          Expanded(
+                            child: i + j < tiles.length
+                                ? tile(tiles[i + j])
+                                : const SizedBox.shrink(),
+                          ),
+                        ],
+                      ],
+                    ),
                   ),
                 ],
-              ]),
-            ),
-          for (int i = 0; i < tiles.length; i += 2) ...[
-            if (i > 0 || fm != null) gap,
-            SizedBox(
-              height: 76,
-              child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Expanded(child: tile(tiles[i])),
-                if (i + 1 < tiles.length) ...[
-                  const SizedBox(width: 12),
-                  Expanded(child: tile(tiles[i + 1])),
+                if (pills.isNotEmpty) ...[
+                  if (tiles.isNotEmpty || fm != null) gap,
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final tab in pills)
+                        _card(tab, hidden, LaunchPadLayout.pill),
+                    ],
+                  ),
                 ],
-              ]),
+              ],
             ),
-          ],
-          if (pills.isNotEmpty) ...[
-            if (tiles.isNotEmpty || fm != null) gap,
-            Wrap(spacing: 8, runSpacing: 8, children: [
-              for (final tab in pills) _card(tab, hidden, LaunchPadLayout.pill),
-            ]),
-          ],
-        ]),
+          );
+        },
       ),
     );
   }

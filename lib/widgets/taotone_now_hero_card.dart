@@ -22,6 +22,18 @@ import 'studio_motion/studio_motion.dart';
   _ => ('深夜星河', '夜色渐浓，耳机里依然灯火温柔'),
 };
 
+String taoTonePersonalGreeting(int hour, [String? username]) {
+  final prefix = switch (hour) {
+    >= 5 && < 11 => '早上好',
+    >= 11 && < 14 => '中午好',
+    >= 14 && < 18 => '下午好',
+    >= 18 && < 23 => '晚上好',
+    _ => '夜深了',
+  };
+  final name = username?.trim();
+  return (name != null && name.isNotEmpty) ? '$prefix，$name' : prefix;
+}
+
 class TaoToneNowHeroCard extends StatefulWidget {
   const TaoToneNowHeroCard({super.key});
 

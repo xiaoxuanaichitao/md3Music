@@ -318,6 +318,19 @@ class SongListItem extends StatelessWidget {
     );
   }
 
+  /// 在平板/桌面表格等外部列表中复用与 [SongListItem] 一致的「更多」操作菜单。
+  static void showSongMoreMenu(
+    BuildContext context,
+    Song song, {
+    bool forceFavorited = false,
+  }) {
+    SongListItem(
+      song: song,
+      forceFavorited: forceFavorited,
+      onMoreTap: () {},
+    )._showMoreMenu(context);
+  }
+
   void _showMoreMenu(BuildContext context) {
     // 「下一首播放」的菜单内收缩控制器：每次打开菜单新建一次。
     final shrinkController = SongMenuHeaderShrinkController();

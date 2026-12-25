@@ -36,18 +36,41 @@ import 'sleep_timer_sheet.dart';
 import 'song_info_page.dart';
 import 'speed_picker_sheet.dart';
 
-const _wine = Color(0xff4a1525);
+const _wine = Color(0xff3e1824);
 const _ink = Color(0xff111317);
+
 ThemeData _nightTheme(BuildContext context) {
   final family = Theme.of(context).textTheme.bodyMedium?.fontFamily;
   final base = ThemeData.dark();
   return base.copyWith(
     scaffoldBackgroundColor: Colors.transparent,
-    textTheme: family == null ? base.textTheme : base.textTheme.apply(fontFamily: family),
+    textTheme: family == null
+        ? base.textTheme
+        : base.textTheme.apply(fontFamily: family),
   );
 }
+
 Color _white(double opacity) => Colors.white.withValues(alpha: opacity);
 Color _black(double opacity) => Colors.black.withValues(alpha: opacity);
+
+BoxDecoration _atmosphereDecoration(Color base) {
+  final hsl = HSLColor.fromColor(base);
+  final glow = hsl
+      .withLightness((hsl.lightness + 0.06).clamp(0.10, 0.36))
+      .withSaturation((hsl.saturation + 0.05).clamp(0.30, 0.78))
+      .toColor();
+  final deep = hsl
+      .withLightness((hsl.lightness - 0.07).clamp(0.05, 0.20))
+      .toColor();
+  return BoxDecoration(
+    gradient: LinearGradient(
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+      colors: [glow, base, deep],
+      stops: const [0.0, 0.52, 1.0],
+    ),
+  );
+}
 
 class YesPlayPlayerPage extends StatefulWidget {
   const YesPlayPlayerPage({super.key, this.dockMode = false});
@@ -63,6 +86,9 @@ class _YesPlayPlayerPageState extends State<YesPlayPlayerPage>
   late final _batcher = LyricFlightBatcher(isHostMounted: () => mounted);
   late int _tab = !widget.dockMode && playerTabIndex.value == 3 ? 1 : 0;
   late bool _expanded = !widget.dockMode && playerTabIndex.value == 2;
+  late PageController _pageController;
+  bool _hasComments = true;
+  bool? _lastWide;
   bool _foreground =
       WidgetsBinding.instance.lifecycleState == null ||
       WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
@@ -77,6 +103,7 @@ class _YesPlayPlayerPageState extends State<YesPlayPlayerPage>
   @override
   void initState() {
     super.initState();
+    _pageController = PageController(initialPage: _tab == 1 ? 1 : 0);
     WidgetsBinding.instance.addObserver(this);
   }
 
@@ -114,6 +141,7 @@ class _YesPlayPlayerPageState extends State<YesPlayPlayerPage>
     WidgetsBinding.instance.removeObserver(this);
     if (_active) unregisterPlayerLyricsCommand(_openLyrics);
     _batcher.dispose();
+    _pageController.dispose();
     final bus = PlayerCoverMorphBus.instance;
     if (identical(bus.coverSuppressOwner, this)) {
       bus
@@ -123,20 +151,70 @@ class _YesPlayPlayerPageState extends State<YesPlayPlayerPage>
     super.dispose();
   }
 
+  List<int> _tabOrder(bool comments) =>
+      comments ? const [0, 1, 2] : const [0, 2];
+
+  int _pageIndexForTab(int tab, bool comments) {
+    final order = _tabOrder(comments);
+    final idx = order.indexOf(tab);
+    return idx < 0 ? 0 : idx;
+  }
+
   void _openLyrics() => _select(0, expanded: true);
 
-  void _select(int tab, {bool? expanded}) {
-    setState(() {
-      _tab = tab;
-      _expanded = expanded ?? _expanded;
-    });
+  void _syncExternalTab(int tab, bool expanded) {
     if (!widget.dockMode && _active) {
       playerTabIndex.value = tab == 1
           ? 3
-          : tab == 0 && _expanded
+          : tab == 0 && expanded
           ? 2
           : 1;
     }
+  }
+
+  void _select(int tab, {bool? expanded, bool animatePage = true}) {
+    final nextExpanded = expanded ?? _expanded;
+    setState(() {
+      _tab = tab;
+      _expanded = nextExpanded;
+    });
+    _syncExternalTab(tab, nextExpanded);
+    if (animatePage && _pageController.hasClients) {
+      final target = _pageIndexForTab(tab, _hasComments);
+      final current = _pageController.page?.round();
+      if (current != target) {
+        if (MediaQuery.disableAnimationsOf(context)) {
+          _pageController.jumpToPage(target);
+        } else {
+          _pageController.animateToPage(
+            target,
+            duration: const Duration(milliseconds: 280),
+            curve: Curves.easeOutCubic,
+          );
+        }
+      }
+    }
+  }
+
+  void _onCoverHorizontalDragEnd(DragEndDetails details) {
+    final velocity = details.primaryVelocity ?? 0;
+    if (velocity.abs() < 260) return;
+    final order = _tabOrder(_hasComments);
+    final idx = order.indexOf(_tab);
+    if (idx < 0) return;
+    final nextIdx = velocity < 0 ? idx + 1 : idx - 1;
+    if (nextIdx >= 0 && nextIdx < order.length) {
+      _select(order[nextIdx]);
+    }
+  }
+
+  void _onPageChanged(int pageIndex, bool comments) {
+    final order = _tabOrder(comments);
+    if (pageIndex < 0 || pageIndex >= order.length) return;
+    final tab = order[pageIndex];
+    if (tab == _tab) return;
+    setState(() => _tab = tab);
+    _syncExternalTab(tab, _expanded);
   }
 
   Future<void> _extract(String uri) async {
@@ -149,9 +227,9 @@ class _YesPlayPlayerPageState extends State<YesPlayPlayerPage>
     final hsl = HSLColor.fromColor(color);
     var tone = hsl
         .withAlpha(1)
-        .withSaturation(hsl.saturation.clamp(.42, .78))
-        .withLightness(hsl.lightness.clamp(.18, .32));
-    while (tone.toColor().computeLuminance() > .14) {
+        .withSaturation(hsl.saturation.clamp(.36, .72))
+        .withLightness(hsl.lightness.clamp(.16, .28));
+    while (tone.toColor().computeLuminance() > .12) {
       tone = tone.withLightness(tone.lightness - .01);
     }
     setState(() => _color = tone.toColor());
@@ -272,6 +350,7 @@ class _YesPlayPlayerPageState extends State<YesPlayPlayerPage>
         s != null && p.showsCommentsFor(s),
       );
     });
+    _hasComments = comments;
     if (_active && track != _track) {
       _track = track;
       final generation = ++_generation;
@@ -290,19 +369,19 @@ class _YesPlayPlayerPageState extends State<YesPlayPlayerPage>
     if (!comments && _tab == 1) {
       _tab = 0;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _tab == 0) _select(0);
+        if (!mounted) return;
+        _syncExternalTab(0, _expanded);
+        if (_pageController.hasClients) _pageController.jumpToPage(0);
       });
     }
+    final tickersActive =
+        _foreground && _active && TickerMode.valuesOf(context).enabled;
     final motion =
-        _foreground &&
-        playing &&
-        _active &&
-        !MediaQuery.disableAnimationsOf(context) &&
-        TickerMode.valuesOf(context).enabled;
+        tickersActive && !MediaQuery.disableAnimationsOf(context);
     return Theme(
       data: _nightTheme(context),
       child: TickerMode(
-        enabled: motion,
+        enabled: tickersActive,
         child: Stack(
           fit: StackFit.expand,
           children: [
@@ -311,7 +390,7 @@ class _YesPlayPlayerPageState extends State<YesPlayPlayerPage>
               duration: motion
                   ? const Duration(milliseconds: 850)
                   : Duration.zero,
-              color: _color,
+              decoration: _atmosphereDecoration(_color),
             ),
             Material(
               type: MaterialType.transparency,
@@ -320,7 +399,9 @@ class _YesPlayPlayerPageState extends State<YesPlayPlayerPage>
                   builder: (context, box) {
                     final wide = box.maxWidth >= 760;
                     final full = !wide && _tab == 0 && _expanded;
-                    final inset = wide ? 40.0 : 12.0;
+                    final hPad = wide
+                        ? (box.maxWidth >= 1000 ? 44.0 : 28.0)
+                        : 14.0;
                     final windows =
                         isWindowsDesktop &&
                         !widget.dockMode &&
@@ -344,28 +425,48 @@ class _YesPlayPlayerPageState extends State<YesPlayPlayerPage>
                             : () => _endDrag(),
                         child: Column(
                           children: [
-                            _tabs(box.maxHeight, wide, windows, comments),
+                            if (windows)
+                              _windowsBar()
+                            else
+                              SizedBox(height: wide ? 10 : 4),
                             Expanded(
                               child: song == null
                                   ? const Center(child: Text('暂无播放歌曲'))
-                                  : _stage(context, player, song, wide, motion),
+                                  : _stage(
+                                      context,
+                                      player,
+                                      song,
+                                      wide,
+                                      motion,
+                                      comments,
+                                      hPad,
+                                    ),
                             ),
                             Padding(
                               padding: EdgeInsets.fromLTRB(
-                                inset,
+                                hPad,
                                 8,
-                                inset,
+                                hPad,
                                 box.maxHeight < 500
                                     ? 6
                                     : wide
-                                    ? 32
-                                    : 16,
+                                    ? 22
+                                    : 14,
                               ),
-                              child: _Controls(
-                                song: song,
-                                playing: playing,
-                                collapse: widget.dockMode ? null : _collapse,
-                                width: box.maxWidth,
+                              child: Center(
+                                child: ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                    maxWidth: 1180,
+                                  ),
+                                  child: _Controls(
+                                    song: song,
+                                    playing: playing,
+                                    collapse: widget.dockMode
+                                        ? null
+                                        : _collapse,
+                                    width: box.maxWidth,
+                                  ),
+                                ),
                               ),
                             ),
                           ],
@@ -382,82 +483,86 @@ class _YesPlayPlayerPageState extends State<YesPlayPlayerPage>
     );
   }
 
-  Widget _tabs(double height, bool wide, bool windows, bool comments) =>
-      SizedBox(
-        height: height < 500
-            ? 44
-            : wide
-            ? 84
-            : 66,
-        width: double.infinity,
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            if (windows)
-              Positioned.fill(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onPanStart: (_) => WindowsWindowControls.startDrag(),
-                  onDoubleTap: WindowsWindowControls.toggleMaximize,
-                ),
+  Widget _windowsBar() => SizedBox(
+    height: 40,
+    width: double.infinity,
+    child: Stack(
+      children: [
+        Positioned.fill(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onPanStart: (_) => WindowsWindowControls.startDrag(),
+            onDoubleTap: WindowsWindowControls.toggleMaximize,
+          ),
+        ),
+        const Positioned(
+          right: 0,
+          top: 0,
+          bottom: 0,
+          child: Row(
+            children: [
+              WindowsFullscreenCaptionButton(
+                height: 40,
+                foreground: Colors.white,
               ),
-            FittedBox(
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  for (final (i, name) in ['正在播放', '评论', '队列'].indexed)
-                    if (i != 1 || comments)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                        child: Semantics(
-                          selected: _tab == i,
-                          button: true,
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(32),
-                            onTap: () => _select(i),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 20,
-                                vertical: 10,
-                              ),
-                              decoration: BoxDecoration(
-                                color: _tab == i ? Colors.white : _black(.22),
-                                borderRadius: BorderRadius.circular(32),
-                              ),
-                              child: Text(
-                                name,
-                                style: TextStyle(
-                                  color: _tab == i ? _ink : _white(.82),
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                ],
+              WindowsCaptionButtonRow(
+                keyPrefix: 'player_window',
+                height: 40,
+                foreground: Colors.white,
+              ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+
+  Widget _pagerDots(bool comments, {required bool alignStart}) {
+    final tabs = [
+      (0, '正在播放'),
+      if (comments) (1, '评论'),
+      (2, '队列'),
+    ];
+    return SizedBox(
+      height: 22,
+      child: Row(
+        key: const ValueKey('yesplay-pager-dots'),
+        mainAxisAlignment: alignStart
+            ? MainAxisAlignment.start
+            : MainAxisAlignment.center,
+        children: [
+          for (final (tabId, label) in tabs)
+            Semantics(
+              label: label,
+              selected: _tab == tabId,
+              button: true,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => _select(tabId),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 5,
+                    vertical: 6,
+                  ),
+                  child: AnimatedContainer(
+                    duration: MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 220),
+                    curve: Curves.easeOutCubic,
+                    width: _tab == tabId ? 20 : 6,
+                    height: 5,
+                    decoration: BoxDecoration(
+                      color: _tab == tabId ? Colors.white : _white(.32),
+                      borderRadius: BorderRadius.circular(3),
+                    ),
+                  ),
+                ),
               ),
             ),
-            if (windows)
-              const Positioned(
-                right: 0,
-                child: Row(
-                  children: [
-                    WindowsFullscreenCaptionButton(
-                      height: 48,
-                      foreground: Colors.white,
-                    ),
-                    WindowsCaptionButtonRow(
-                      keyPrefix: 'player_window',
-                      height: 48,
-                      foreground: Colors.white,
-                    ),
-                  ],
-                ),
-              ),
-          ],
-        ),
-      );
+        ],
+      ),
+    );
+  }
 
   Widget _stage(
     BuildContext context,
@@ -465,215 +570,274 @@ class _YesPlayPlayerPageState extends State<YesPlayPlayerPage>
     Song song,
     bool wide,
     bool motion,
+    bool comments,
+    double hPad,
   ) {
-    Widget pane;
-    if (_tab == 1) {
-      pane = CommentsView(
-        key: ValueKey((song.id, song.albumAudioId)),
-        songHash: song.id,
-        song: song,
-        albumAudioId: song.albumAudioId,
-        artworkUri: song.artworkUri,
-        isAmStyle: true,
-        showComposer: false,
-        floatingComposeButton: true,
-        onReplyComment: (target) =>
-            showCommentComposeSheet(context, song: song, target: target),
-      );
-    } else if (_tab == 2) {
-      pane = const _Queue();
-    } else {
-      final preview = !wide && !_expanded;
-      final lyrics = _Lyrics(
-        player: player,
-        lines: _lines,
-        motion: motion,
-        preview: preview,
-        loading: _loading,
-        expand: _openLyrics,
-      );
-      pane = wide
-          ? lyrics
-          : LayoutBuilder(
-              builder: (context, b) {
-                final side = math.min(
-                  math.min(b.maxWidth * .64, 248.0),
-                  b.maxHeight * .45,
-                );
-                return Column(
-                  children: [
-                    if (b.maxHeight >= 155)
-                      if (preview && b.maxHeight >= 300) ...[
-                        SizedBox(
-                          height: side * 1.18,
-                          child: Center(
-                            child: _deck(song, side, false, motion),
+    if (_lastWide != wide) {
+      _lastWide = wide;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_pageController.hasClients) return;
+        final target = _pageIndexForTab(_tab, _hasComments);
+        if (_pageController.page?.round() != target) {
+          _pageController.jumpToPage(target);
+        }
+      });
+    }
+    final preview = !wide && !_expanded;
+    final lyrics = _Lyrics(
+      player: player,
+      lines: _lines,
+      motion: motion,
+      preview: preview,
+      wide: wide,
+      loading: _loading,
+      expand: _openLyrics,
+    );
+    final commentsPane = CommentsView(
+      key: ValueKey((song.id, song.albumAudioId)),
+      songHash: song.id,
+      song: song,
+      albumAudioId: song.albumAudioId,
+      artworkUri: song.artworkUri,
+      isAmStyle: true,
+      showComposer: false,
+      floatingComposeButton: true,
+      onReplyComment: (target) =>
+          showCommentComposeSheet(context, song: song, target: target),
+    );
+    const queuePane = _Queue();
+
+    if (!wide) {
+      final nowPlayingPane = LayoutBuilder(
+        builder: (context, b) {
+          final side = math
+              .min(math.min(b.maxWidth * .72, 276.0), b.maxHeight * .44)
+              .clamp(120.0, 276.0)
+              .toDouble();
+          return Column(
+            children: [
+              if (b.maxHeight >= 150)
+                if (preview && b.maxHeight >= 290) ...[
+                  const SizedBox(height: 6),
+                  Center(child: _deck(song, side, false, motion)),
+                  const SizedBox(height: 14),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    child: _trackMeta(song, centered: true),
+                  ),
+                  const SizedBox(height: 6),
+                ] else
+                  GestureDetector(
+                    key: const ValueKey('yesplay-mini'),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => _select(0, expanded: false),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: 6,
+                      ),
+                      child: Row(
+                        children: [
+                          SizedBox.square(
+                            dimension: 42,
+                            child: _art(song, 10),
                           ),
-                        ),
-                        _heading(song, false),
-                      ] else
-                        GestureDetector(
-                          key: const ValueKey('yesplay-mini'),
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () => _select(0, expanded: false),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 20,
-                              vertical: 6,
-                            ),
-                            child: Row(
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
                               children: [
-                                SizedBox.square(
-                                  dimension: 42,
-                                  child: _art(song, 8),
+                                _label(
+                                  song.displayName,
+                                  16,
+                                  1,
+                                  FontWeight.w800,
                                 ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: _label(
-                                    song.displayName,
-                                    18,
-                                    1,
-                                    FontWeight.w900,
-                                  ),
-                                ),
-                                const Icon(
-                                  Icons.expand_more,
-                                  color: Colors.white,
-                                ),
+                                _label(song.artist, 12, .72, FontWeight.w500),
                               ],
                             ),
                           ),
-                        ),
+                          const Icon(Icons.expand_more, color: Colors.white),
+                        ],
+                      ),
+                    ),
+                  ),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 22),
+                  child: lyrics,
+                ),
+              ),
+            ],
+          );
+        },
+      );
+      return Column(
+        children: [
+          _pagerDots(comments, alignStart: false),
+          const SizedBox(height: 4),
+          Expanded(
+            child: PageView(
+              key: const ValueKey('yesplay-pager'),
+              controller: _pageController,
+              onPageChanged: (idx) => _onPageChanged(idx, comments),
+              children: [
+                nowPlayingPane,
+                if (comments) commentsPane,
+                queuePane,
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+
+    // Wide (Tablet / Desktop): Authentic YesPlayMusic golden layout.
+    // Left column: straight full album artwork + tightly paired track title/artist.
+    // Right column: full-height swipeable PageView (Lyrics <-> Comments <-> Queue).
+    return Column(
+      children: [
+        _pagerDots(comments, alignStart: false),
+        const SizedBox(height: 6),
+        Expanded(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 1180),
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: hPad),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
                     Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 22),
-                        child: lyrics,
+                      flex: 42,
+                      child: LayoutBuilder(
+                        builder: (context, b) {
+                          final showMeta = b.maxHeight >= 250;
+                          final metaReserve = showMeta ? 84.0 : 12.0;
+                          final side = math
+                              .min(
+                                b.maxWidth,
+                                math.max(110.0, b.maxHeight - metaReserve),
+                              )
+                              .clamp(110.0, 410.0)
+                              .toDouble();
+                          return GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onHorizontalDragEnd: _onCoverHorizontalDragEnd,
+                            child: Center(
+                              child: SizedBox(
+                                width: side,
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    _deck(song, side, true, motion),
+                                    if (showMeta) ...[
+                                      const SizedBox(height: 18),
+                                      _trackMeta(song, centered: false),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                    SizedBox(width: hPad >= 40 ? 48 : 30),
+                    Expanded(
+                      flex: 58,
+                      child: PageView(
+                        key: const ValueKey('yesplay-pager'),
+                        controller: _pageController,
+                        onPageChanged: (idx) => _onPageChanged(idx, comments),
+                        children: [
+                          lyrics,
+                          if (comments) commentsPane,
+                          queuePane,
+                        ],
                       ),
                     ),
                   ],
-                );
-              },
-            );
-    }
-    final content = KeyedSubtree(
-      key: ValueKey((_tab, !wide && _expanded)),
-      child: pane,
-    );
-    final view = AnimatedSwitcher(
-      duration: motion ? const Duration(milliseconds: 260) : Duration.zero,
-      transitionBuilder: (child, animation) => FadeTransition(
-        opacity: motion ? animation : const AlwaysStoppedAnimation(1.0),
-        child: child,
-      ),
-      layoutBuilder: (current, outgoing) => Stack(
-        fit: StackFit.expand,
-        children: [
-          if (motion)
-            for (final previous in outgoing) IgnorePointer(child: previous),
-          ?current,
-        ],
-      ),
-      child: content,
-    );
-    if (!wide) return view;
-    return Row(
-      children: [
-        Expanded(
-          flex: 56,
-          child: Padding(
-            padding: const EdgeInsets.only(left: 40, right: 24),
-            child: LayoutBuilder(
-              builder: (context, b) => Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (b.maxHeight > 275) _heading(song, true),
-                  Expanded(child: view),
-                ],
+                ),
               ),
             ),
-          ),
-        ),
-        Expanded(
-          flex: 44,
-          child: LayoutBuilder(
-            builder: (context, b) {
-              const tilt = math.pi / 30, bleed = 40 / 580;
-              final side = math.min(
-                b.maxHeight * .83,
-                b.maxWidth /
-                    (.5 - bleed + .5 * (math.cos(tilt) + math.sin(tilt))),
-              );
-              return Align(
-                alignment: Alignment.centerRight,
-                child: Transform.translate(
-                  offset: Offset(side * bleed, 0),
-                  child: _deck(song, side, true, motion),
-                ),
-              );
-            },
           ),
         ),
       ],
     );
   }
 
-  Widget _heading(Song song, bool wide) => Column(
-    crossAxisAlignment: wide
-        ? CrossAxisAlignment.start
-        : CrossAxisAlignment.center,
-    children: [
-      if (wide) ...[
-        const SizedBox(height: 14),
-        _label(
-          song.album.isEmpty
-              ? song.isOnline
-                    ? '酷狗音乐'
-                    : '本地音乐'
-              : song.album,
-          14,
-          .65,
-          FontWeight.w600,
+  Widget _trackMeta(Song song, {required bool centered}) {
+    final title = song.displayName.trim();
+    final album = song.album.trim();
+    final showAlbum =
+        album.isNotEmpty && album.toLowerCase() != title.toLowerCase();
+    final subtitle = showAlbum ? '${song.artist} · $album' : song.artist;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment:
+          centered ? CrossAxisAlignment.center : CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          textAlign: centered ? TextAlign.center : TextAlign.start,
+          style: const TextStyle(
+            fontSize: 22,
+            height: 1.2,
+            color: Colors.white,
+            fontWeight: FontWeight.w800,
+            letterSpacing: -0.2,
+          ),
         ),
         const SizedBox(height: 5),
-      ],
-      _label(song.displayName, 24, 1, FontWeight.w900),
-      _label(song.artist, 16, .75, FontWeight.w600),
-      if (wide)
-        Container(
-          width: 28,
-          height: 2,
-          color: _white(.35),
-          margin: const EdgeInsets.symmetric(vertical: 16),
+        Text(
+          subtitle,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          textAlign: centered ? TextAlign.center : TextAlign.start,
+          style: TextStyle(
+            fontSize: 14,
+            height: 1.25,
+            color: _white(.72),
+            fontWeight: FontWeight.w500,
+          ),
         ),
-    ],
-  );
+      ],
+    );
+  }
 
   Widget _deck(Song song, double side, bool wide, bool motion) {
-    final cover = Transform.rotate(
+    final radius = wide ? 20.0 : 18.0;
+    final cover = Container(
       key: ValueKey((song.id, song.artworkUri)),
-      angle: (wide ? 6 : 4) * math.pi / 180,
-      child: Container(
-        width: side,
-        height: side,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(24),
-          boxShadow: [
-            BoxShadow(
-              color: _black(.48),
-              blurRadius: 48,
-              offset: const Offset(0, 20),
-            ),
-          ],
-        ),
-        child: _art(song, 24),
+      width: side,
+      height: side,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(radius),
+        boxShadow: [
+          BoxShadow(
+            color: _black(.38),
+            blurRadius: 36,
+            offset: const Offset(0, 14),
+          ),
+        ],
       ),
+      foregroundDecoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(radius),
+        border: Border.all(color: _white(.14), width: 0.5),
+      ),
+      child: _art(song, radius),
     );
     return SizedBox.square(
       key: const ValueKey('yesplay-deck'),
       dimension: side,
       child: motion
           ? AnimatedSwitcher(
-              duration: const Duration(milliseconds: 480),
+              duration: const Duration(milliseconds: 420),
               switchInCurve: Curves.easeOutCubic,
               transitionBuilder: _slide,
               child: cover,
@@ -685,11 +849,8 @@ class _YesPlayPlayerPageState extends State<YesPlayPlayerPage>
   static Widget _slide(Widget child, Animation<double> animation) =>
       FadeTransition(
         opacity: animation,
-        child: SlideTransition(
-          position: Tween(
-            begin: const Offset(.18, 0),
-            end: Offset.zero,
-          ).animate(animation),
+        child: ScaleTransition(
+          scale: Tween(begin: .96, end: 1.0).animate(animation),
           child: child,
         ),
       );
@@ -701,7 +862,7 @@ Widget _art(Song song, double radius) => ClipRRect(
     artworkUri: song.artworkUri,
     fallbackFilePath: song.localPath,
     isFill: true,
-    backgroundColor: const Color(0xff652337),
+    backgroundColor: const Color(0xff522536),
     iconColor: Colors.white70,
   ),
 );
@@ -727,32 +888,52 @@ class _Queue extends StatelessWidget {
     if (list.isEmpty) return const Center(child: Text('队列为空'));
     return ListView.builder(
       itemCount: list.length,
-      padding: const EdgeInsets.symmetric(horizontal: 10),
+      padding: const EdgeInsets.fromLTRB(4, 4, 4, 16),
       itemBuilder: (context, i) {
         final s = list[i];
+        final isCurrent = i == p.currentIndex;
         return Material(
-          color: i == p.currentIndex ? _white(.14) : Colors.transparent,
-          shape: const StadiumBorder(),
+          color: isCurrent ? _white(.15) : Colors.transparent,
+          borderRadius: BorderRadius.circular(14),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
+            focusColor: Colors.transparent,
+            hoverColor: _white(.06),
             onTap: () => p.playSongAt(i),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
               child: Row(
                 children: [
-                  SizedBox(width: 34, child: Text('${i + 1}')),
+                  SizedBox(
+                    width: 30,
+                    child: Text(
+                      '${i + 1}',
+                      style: TextStyle(
+                        color: _white(isCurrent ? 1 : .58),
+                        fontWeight: isCurrent ? FontWeight.w800 : FontWeight.w500,
+                      ),
+                    ),
+                  ),
                   SizedBox.square(dimension: 42, child: _art(s, 9)),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        _label(s.displayName, 16, 1, FontWeight.w800),
-                        _label(s.artist, 13, .65, FontWeight.w500),
+                        _label(s.displayName, 15, 1, FontWeight.w700),
+                        _label(s.artist, 12.5, .66, FontWeight.w500),
                       ],
                     ),
                   ),
-                  Text(_time(s.duration)),
+                  const SizedBox(width: 8),
+                  Text(
+                    _time(s.duration),
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: _white(.64),
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -769,12 +950,13 @@ class _Lyrics extends StatefulWidget {
     required this.lines,
     required this.motion,
     required this.preview,
+    required this.wide,
     required this.loading,
     required this.expand,
   });
   final PlayerProvider player;
   final List<LyricLine> lines;
-  final bool motion, preview, loading;
+  final bool motion, preview, wide, loading;
   final VoidCallback expand;
   @override
   State<_Lyrics> createState() => _LyricsState();
@@ -853,9 +1035,9 @@ class _LyricsState extends State<_Lyrics> {
       if (target != null) {
         _scroll.position.ensureVisible(
           target,
-          alignment: widget.preview ? 0.5 : 0.3,
+          alignment: widget.preview ? 0.45 : 0.35,
           duration: widget.motion
-              ? const Duration(milliseconds: 520)
+              ? const Duration(milliseconds: 500)
               : Duration.zero,
           curve: Curves.easeOutCubic,
         );
@@ -897,7 +1079,7 @@ class _LyricsState extends State<_Lyrics> {
           ? Center(
               child: Text(
                 widget.loading ? '正在加载歌词…' : '暂无歌词',
-                style: TextStyle(color: _white(.65)),
+                style: TextStyle(fontSize: 16, color: _white(.65)),
               ),
             )
           : ShaderMask(
@@ -911,7 +1093,7 @@ class _LyricsState extends State<_Lyrics> {
                   Colors.white,
                   Colors.transparent,
                 ],
-                stops: [0, .08, .86, 1],
+                stops: [0, .06, .88, 1],
               ).createShader,
               child: LayoutBuilder(
                 builder: (context, b) {
@@ -919,11 +1101,23 @@ class _LyricsState extends State<_Lyrics> {
                     _size = b.biggest;
                     _follow();
                   }
+                  final activeSize = preview
+                      ? 22.0
+                      : widget.wide
+                      ? (b.maxWidth > 520 ? 33.0 : 30.0)
+                      : 26.0;
+                  final idleSize = preview
+                      ? 15.5
+                      : widget.wide
+                      ? 21.0
+                      : 18.0;
                   return NotificationListener<ScrollNotification>(
                     onNotification: _browse,
                     child: SingleChildScrollView(
                       controller: _scroll,
-                      padding: EdgeInsets.symmetric(vertical: b.maxHeight * .7),
+                      padding: EdgeInsets.symmetric(
+                        vertical: b.maxHeight * (preview ? .42 : .30),
+                      ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -943,7 +1137,7 @@ class _LyricsState extends State<_Lyrics> {
                               },
                               child: Padding(
                                 padding: EdgeInsets.symmetric(
-                                  vertical: preview ? 8 : 13,
+                                  vertical: preview ? 7 : 10,
                                 ),
                                 child: Column(
                                   crossAxisAlignment: preview
@@ -956,31 +1150,32 @@ class _LyricsState extends State<_Lyrics> {
                                           ? TextAlign.center
                                           : TextAlign.start,
                                       style: TextStyle(
-                                        height: 1.25,
+                                        height: 1.32,
+                                        letterSpacing: 0.2,
                                         fontSize: i == _index
-                                            ? (preview
-                                                  ? 26
-                                                  : b.maxWidth > 500
-                                                  ? 36
-                                                  : 32)
-                                            : 19,
+                                            ? activeSize
+                                            : idleSize,
                                         fontWeight: i == _index
-                                            ? FontWeight.w900
-                                            : FontWeight.w700,
-                                        color: _white(i == _index ? 1 : .38),
+                                            ? FontWeight.w800
+                                            : FontWeight.w600,
+                                        color: _white(i == _index ? 1 : .42),
                                       ),
                                     ),
                                     if (line.translation?.isNotEmpty == true)
-                                      Text(
-                                        line.translation!,
-                                        textAlign: preview
-                                            ? TextAlign.center
-                                            : TextAlign.start,
-                                        style: TextStyle(
-                                          fontSize: 16,
-                                          fontWeight: FontWeight.w600,
-                                          color: _white(
-                                            i == _index ? 0.82 : 0.38,
+                                      Padding(
+                                        padding: const EdgeInsets.only(top: 4),
+                                        child: Text(
+                                          line.translation!,
+                                          textAlign: preview
+                                              ? TextAlign.center
+                                              : TextAlign.start,
+                                          style: TextStyle(
+                                            height: 1.35,
+                                            fontSize: preview ? 13.5 : 15,
+                                            fontWeight: FontWeight.w500,
+                                            color: _white(
+                                              i == _index ? 0.80 : 0.34,
+                                            ),
                                           ),
                                         ),
                                       ),
@@ -1056,12 +1251,12 @@ class _ProgressState extends State<_YesPlayProgressBlock> {
                           ? 0.0
                           : (pos.inMilliseconds / end).clamp(0.0, 1.0);
                       Widget times(Color color) => Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
                         child: DefaultTextStyle.merge(
                           style: TextStyle(
                             color: color,
-                            fontSize: 16,
-                            fontWeight: FontWeight.w900,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
                             fontFeatures: const [FontFeature.tabularFigures()],
                           ),
                           child: Row(
@@ -1155,9 +1350,9 @@ class _Controls extends StatelessWidget {
                   false);
     final single = width >= 600;
     final h = width >= 760
-        ? 62.0
+        ? 60.0
         : single
-        ? 56.0
+        ? 54.0
         : 50.0;
     final progress = _YesPlayProgressBlock(key: ValueKey(s?.id), height: h);
     return LayoutBuilder(
@@ -1180,8 +1375,8 @@ class _Controls extends StatelessWidget {
             color: main
                 ? Colors.transparent
                 : active
-                ? _white(.3)
-                : _black(.24),
+                ? _white(.28)
+                : _black(.22),
             borderRadius: BorderRadius.circular(20),
             clipBehavior: Clip.antiAlias,
             child: IconButton(
@@ -1283,6 +1478,7 @@ class _Controls extends StatelessWidget {
   Future<void> _more(BuildContext context, PlayerProvider p, Song song) async {
     final action = await showModalBottomSheet<VoidCallback>(
       context: context,
+      useRootNavigator: true,
       backgroundColor: const Color(0xff1c1b20),
       isScrollControlled: true,
       builder: (sheet) {
@@ -1340,6 +1536,7 @@ class _Controls extends StatelessWidget {
                   '投屏 / DLNA',
                   () => showModalBottomSheet<void>(
                     context: context,
+                    useRootNavigator: true,
                     isScrollControlled: true,
                     builder: (_) => const DlnaCastSheet(),
                   ),

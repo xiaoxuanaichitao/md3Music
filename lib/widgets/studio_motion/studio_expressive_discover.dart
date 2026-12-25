@@ -192,7 +192,17 @@ class StudioStationMeltHeroCard extends StatelessWidget {
           children: [
             const ColoredBox(color: base),
             if (song != null)
-              LayoutBuilder(builder: (_, c) => _art(song!, c.maxWidth)),
+              LayoutBuilder(
+                builder: (_, c) => FittedBox(
+                  fit: BoxFit.cover,
+                  alignment: const Alignment(0, -0.25),
+                  clipBehavior: Clip.hardEdge,
+                  child: SizedBox.square(
+                    dimension: c.maxWidth,
+                    child: _art(song!, c.maxWidth),
+                  ),
+                ),
+              ),
             const DecoratedBox(
               decoration: BoxDecoration(
                 gradient: LinearGradient(
@@ -488,12 +498,12 @@ class _StudioSpeedDialGridState extends State<StudioSpeedDialGrid> {
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
               padding: EdgeInsets.zero,
-              crossAxisCount: wide ? 5 : 3,
-              childAspectRatio: wide ? 1.42 : 1,
-              crossAxisSpacing: 8,
-              mainAxisSpacing: 8,
+              crossAxisCount: wide ? 6 : 3,
+              childAspectRatio: 1,
+              crossAxisSpacing: wide ? 10 : 8,
+              mainAxisSpacing: wide ? 10 : 8,
               children: [
-                for (final (i, song) in widget.songs.take(wide ? 9 : 8).indexed)
+                for (final (i, song) in widget.songs.take(wide ? 11 : 8).indexed)
                   ClipRRect(
                     borderRadius: BorderRadius.circular(16),
                     child: Stack(
@@ -508,7 +518,7 @@ class _StudioSpeedDialGridState extends State<StudioSpeedDialGrid> {
                               begin: Alignment.topCenter,
                               end: Alignment.bottomCenter,
                               colors: [Colors.transparent, Colors.black87],
-                              stops: [.42, 1],
+                              stops: [.46, 1],
                             ),
                           ),
                         ),
@@ -525,7 +535,10 @@ class _StudioSpeedDialGridState extends State<StudioSpeedDialGrid> {
                         ),
                         Material(
                           type: MaterialType.transparency,
-                          child: InkWell(onTap: () => widget.onPlay(i)),
+                          child: InkWell(
+                            focusColor: Colors.transparent,
+                            onTap: () => widget.onPlay(i),
+                          ),
                         ),
                       ],
                     ),
@@ -533,7 +546,7 @@ class _StudioSpeedDialGridState extends State<StudioSpeedDialGrid> {
                 if (wide)
                   for (
                     int i = widget.songs.length;
-                    i < (widget.songs.length < 5 ? 4 : 9);
+                    i < (widget.songs.length < 6 ? 5 : 11);
                     i++
                   )
                     const SizedBox.shrink(),

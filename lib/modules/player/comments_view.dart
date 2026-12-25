@@ -872,14 +872,23 @@ class _CommentsViewState extends State<CommentsView> {
                     _buildBody(),
                     Positioned(
                       right: 16,
-                      bottom: 8,
+                      bottom: 10,
                       child: FilledButton.icon(
                         onPressed: () => widget.onReplyComment?.call(null),
-                        style: FilledButton.styleFrom(
-                          foregroundColor: Theme.of(context).colorScheme.primary,
-                          backgroundColor: Theme.of(context).colorScheme.surface,
-                          side: BorderSide(color: Theme.of(context).dividerColor),
-                        ),
+                        style: widget.isAmStyle
+                            ? FilledButton.styleFrom(
+                                foregroundColor: Colors.white,
+                                backgroundColor: Colors.white.withValues(alpha: 0.16),
+                                elevation: 0,
+                                side: BorderSide(
+                                  color: Colors.white.withValues(alpha: 0.24),
+                                ),
+                              )
+                            : FilledButton.styleFrom(
+                                foregroundColor: Theme.of(context).colorScheme.primary,
+                                backgroundColor: Theme.of(context).colorScheme.surface,
+                                side: BorderSide(color: Theme.of(context).dividerColor),
+                              ),
                         icon: const Icon(Icons.edit_outlined, size: 17),
                         label: const Text('写评论'),
                       ),
