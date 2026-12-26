@@ -23,6 +23,8 @@ import '../../widgets/apple_lyrics/models/lyric_line.dart';
 import '../../widgets/apple_lyrics/parsers/lyric_parser_chain.dart';
 import '../../widgets/apple_lyrics/utils/lyric_credit_filter.dart';
 import '../../widgets/player_artwork_image.dart';
+import '../../widgets/yesplay_lyric_preferences.dart';
+import '../../widgets/yesplay_lyric_preferences_panel.dart';
 import 'audio_quality_dialog.dart';
 import 'comment_compose_sheet.dart';
 import 'comments_view.dart';
@@ -56,20 +58,127 @@ Color _black(double opacity) => Colors.black.withValues(alpha: opacity);
 BoxDecoration _atmosphereDecoration(Color base) {
   final hsl = HSLColor.fromColor(base);
   final glow = hsl
-      .withLightness((hsl.lightness + 0.06).clamp(0.10, 0.36))
-      .withSaturation((hsl.saturation + 0.05).clamp(0.30, 0.78))
+      .withHue((hsl.hue - 8) % 360)
+      .withLightness((hsl.lightness + 0.07).clamp(0.11, 0.34))
+      .withSaturation((hsl.saturation + 0.06).clamp(0.32, 0.78))
       .toColor();
   final deep = hsl
-      .withLightness((hsl.lightness - 0.07).clamp(0.05, 0.20))
+      .withHue((hsl.hue + 10) % 360)
+      .withLightness((hsl.lightness - 0.08).clamp(0.04, 0.16))
+      .withSaturation((hsl.saturation - 0.06).clamp(0.18, 0.56))
       .toColor();
   return BoxDecoration(
     gradient: LinearGradient(
       begin: Alignment.topLeft,
       end: Alignment.bottomRight,
       colors: [glow, base, deep],
-      stops: const [0.0, 0.52, 1.0],
+      stops: const [0.0, 0.48, 1.0],
     ),
   );
+}
+
+Color _coverAmbientGlow(Color base) {
+  final hsl = HSLColor.fromColor(base);
+  return hsl
+      .withLightness((hsl.lightness + 0.16).clamp(0.22, 0.46))
+      .withSaturation((hsl.saturation + 0.08).clamp(0.36, 0.82))
+      .toColor()
+      .withValues(alpha: 0.34);
+}
+
+class _YesPlayAtmosphere extends StatelessWidget {
+  const _YesPlayAtmosphere({
+    required this.color,
+    required this.motion,
+  });
+
+  final Color color;
+  final bool motion;
+
+  @override
+  Widget build(BuildContext context) {
+    final wide = MediaQuery.sizeOf(context).width >= 760;
+    final duration = motion
+        ? const Duration(milliseconds: 850)
+        : Duration.zero;
+    final hsl = HSLColor.fromColor(color);
+    final primaryGlow = hsl
+        .withLightness((hsl.lightness + 0.14).clamp(0.18, 0.40))
+        .withSaturation((hsl.saturation + 0.08).clamp(0.36, 0.80))
+        .toColor();
+    final secondaryGlow = hsl
+        .withHue((hsl.hue + 24) % 360)
+        .withLightness((hsl.lightness + 0.08).clamp(0.12, 0.30))
+        .withSaturation((hsl.saturation + 0.04).clamp(0.28, 0.72))
+        .toColor();
+
+    return RepaintBoundary(
+      child: IgnorePointer(
+        child: Stack(
+          key: ValueKey(motion),
+          fit: StackFit.expand,
+          children: [
+            AnimatedContainer(
+              duration: duration,
+              curve: Curves.easeOutCubic,
+              decoration: _atmosphereDecoration(color),
+            ),
+            AnimatedContainer(
+              duration: duration,
+              curve: Curves.easeOutCubic,
+              decoration: BoxDecoration(
+                gradient: RadialGradient(
+                  center: wide
+                      ? const Alignment(-0.56, -0.18)
+                      : const Alignment(0.0, -0.44),
+                  radius: wide ? 0.92 : 0.96,
+                  colors: [
+                    primaryGlow.withValues(alpha: 0.34),
+                    primaryGlow.withValues(alpha: 0.12),
+                    primaryGlow.withValues(alpha: 0.0),
+                  ],
+                  stops: const [0.0, 0.46, 1.0],
+                ),
+              ),
+            ),
+            AnimatedContainer(
+              duration: duration,
+              curve: Curves.easeOutCubic,
+              decoration: BoxDecoration(
+                gradient: RadialGradient(
+                  center: wide
+                      ? const Alignment(0.76, 0.62)
+                      : const Alignment(0.55, 0.72),
+                  radius: wide ? 0.88 : 0.80,
+                  colors: [
+                    secondaryGlow.withValues(alpha: 0.22),
+                    secondaryGlow.withValues(alpha: 0.0),
+                  ],
+                  stops: const [0.0, 1.0],
+                ),
+              ),
+            ),
+            // 边缘柔和暗角与底部控栏衬底，保证歌词高对比可读性
+            DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    _black(0.14),
+                    Colors.transparent,
+                    Colors.transparent,
+                    _black(0.30),
+                  ],
+                  stops: const [0.0, 0.18, 0.72, 1.0],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class YesPlayPlayerPage extends StatefulWidget {
@@ -385,13 +494,7 @@ class _YesPlayPlayerPageState extends State<YesPlayPlayerPage>
         child: Stack(
           fit: StackFit.expand,
           children: [
-            AnimatedContainer(
-              key: ValueKey(motion),
-              duration: motion
-                  ? const Duration(milliseconds: 850)
-                  : Duration.zero,
-              decoration: _atmosphereDecoration(_color),
-            ),
+            _YesPlayAtmosphere(color: _color, motion: motion),
             Material(
               type: MaterialType.transparency,
               child: SafeArea(
@@ -400,7 +503,7 @@ class _YesPlayPlayerPageState extends State<YesPlayPlayerPage>
                     final wide = box.maxWidth >= 760;
                     final full = !wide && _tab == 0 && _expanded;
                     final hPad = wide
-                        ? (box.maxWidth >= 1000 ? 44.0 : 28.0)
+                        ? (box.maxWidth >= 1000 ? 32.0 : 22.0)
                         : 14.0;
                     final windows =
                         isWindowsDesktop &&
@@ -428,7 +531,7 @@ class _YesPlayPlayerPageState extends State<YesPlayPlayerPage>
                             if (windows)
                               _windowsBar()
                             else
-                              SizedBox(height: wide ? 10 : 4),
+                              SizedBox(height: wide ? 8 : 4),
                             Expanded(
                               child: song == null
                                   ? const Center(child: Text('暂无播放歌曲'))
@@ -440,6 +543,7 @@ class _YesPlayPlayerPageState extends State<YesPlayPlayerPage>
                                       motion,
                                       comments,
                                       hPad,
+                                      box.maxWidth,
                                     ),
                             ),
                             Padding(
@@ -450,13 +554,13 @@ class _YesPlayPlayerPageState extends State<YesPlayPlayerPage>
                                 box.maxHeight < 500
                                     ? 6
                                     : wide
-                                    ? 22
-                                    : 14,
+                                    ? 18
+                                    : 12,
                               ),
                               child: Center(
                                 child: ConstrainedBox(
                                   constraints: const BoxConstraints(
-                                    maxWidth: 1180,
+                                    maxWidth: 1680,
                                   ),
                                   child: _Controls(
                                     song: song,
@@ -517,52 +621,119 @@ class _YesPlayPlayerPageState extends State<YesPlayPlayerPage>
     ),
   );
 
-  Widget _pagerDots(bool comments, {required bool alignStart}) {
+  Widget _pagerDots(bool comments, {required bool wide}) {
     final tabs = [
-      (0, '正在播放'),
-      if (comments) (1, '评论'),
-      (2, '队列'),
+      (0, '正在播放', '歌词', Icons.lyrics_rounded),
+      if (comments) (1, '评论', '评论', Icons.mode_comment_rounded),
+      (2, '队列', '队列', Icons.queue_music_rounded),
     ];
-    return SizedBox(
-      height: 22,
-      child: Row(
-        key: const ValueKey('yesplay-pager-dots'),
-        mainAxisAlignment: alignStart
-            ? MainAxisAlignment.start
-            : MainAxisAlignment.center,
-        children: [
-          for (final (tabId, label) in tabs)
-            Semantics(
-              label: label,
-              selected: _tab == tabId,
-              button: true,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => _select(tabId),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 5,
-                    vertical: 6,
-                  ),
-                  child: AnimatedContainer(
-                    duration: MediaQuery.disableAnimationsOf(context)
-                        ? Duration.zero
-                        : const Duration(milliseconds: 220),
-                    curve: Curves.easeOutCubic,
-                    width: _tab == tabId ? 20 : 6,
-                    height: 5,
-                    decoration: BoxDecoration(
-                      color: _tab == tabId ? Colors.white : _white(.32),
-                      borderRadius: BorderRadius.circular(3),
-                    ),
-                  ),
+    final disableAnim = MediaQuery.disableAnimationsOf(context);
+    final clampedScale = MediaQuery.textScalerOf(context)
+        .scale(1.0)
+        .clamp(1.0, 1.2);
+    return MediaQuery(
+      data: MediaQuery.of(context).copyWith(
+        textScaler: TextScaler.linear(clampedScale),
+      ),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: _black(.24),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: _white(.14), width: 0.75),
+          boxShadow: [
+            BoxShadow(
+              color: _black(.18),
+              blurRadius: 12,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(3),
+          child: Row(
+            key: const ValueKey('yesplay-pager-dots'),
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final (idx, tab) in tabs.indexed) ...[
+                if (idx > 0) const SizedBox(width: 2),
+                _StageTabPill(
+                  semanticsLabel: tab.$2,
+                  title: tab.$3,
+                  icon: tab.$4,
+                  showIcon: wide,
+                  selected: _tab == tab.$1,
+                  disableAnimations: disableAnim,
+                  onTap: () => _select(tab.$1),
                 ),
-              ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _stageHeader(
+    BuildContext context,
+    bool comments,
+    double hPad,
+    bool wide,
+  ) {
+    final bar = SizedBox(
+      height: wide ? 36 : 34,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          _pagerDots(comments, wide: wide),
+          if (_tab == 0)
+            Align(
+              alignment: Alignment.centerRight,
+              child: _lyricSettingsQuickButton(context),
             ),
         ],
       ),
     );
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: hPad),
+      child: wide
+          ? Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1680),
+                child: bar,
+              ),
+            )
+          : bar,
+    );
   }
+
+  Widget _lyricSettingsQuickButton(BuildContext context) => SizedBox(
+    width: 38,
+    height: 32,
+    child: Material(
+      key: const ValueKey('yesplay-lyric-settings-btn'),
+      color: _black(.24),
+      shape: StadiumBorder(
+        side: BorderSide(color: _white(.15), width: 0.75),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: IconButton(
+        tooltip: '歌词显示设置',
+        padding: EdgeInsets.zero,
+        hoverColor: _white(.10),
+        highlightColor: _white(.08),
+        splashColor: _white(.16),
+        constraints: const BoxConstraints.tightFor(width: 38, height: 32),
+        visualDensity: VisualDensity.compact,
+        onPressed: () =>
+            showYesPlayLyricPreferencesSheet(context, darkSurface: true),
+        icon: const Icon(
+          Icons.text_fields_rounded,
+          size: 17,
+          color: Colors.white,
+        ),
+      ),
+    ),
+  );
 
   Widget _stage(
     BuildContext context,
@@ -572,6 +743,7 @@ class _YesPlayPlayerPageState extends State<YesPlayPlayerPage>
     bool motion,
     bool comments,
     double hPad,
+    double viewportWidth,
   ) {
     if (_lastWide != wide) {
       _lastWide = wide;
@@ -593,79 +765,131 @@ class _YesPlayPlayerPageState extends State<YesPlayPlayerPage>
       loading: _loading,
       expand: _openLyrics,
     );
-    final commentsPane = CommentsView(
-      key: ValueKey((song.id, song.albumAudioId)),
-      songHash: song.id,
-      song: song,
-      albumAudioId: song.albumAudioId,
-      artworkUri: song.artworkUri,
-      isAmStyle: true,
-      showComposer: false,
-      floatingComposeButton: true,
-      onReplyComment: (target) =>
-          showCommentComposeSheet(context, song: song, target: target),
+    final commentsPane = _StagePaneSurface(
+      wide: wide,
+      hPad: hPad,
+      child: Padding(
+        padding: EdgeInsets.only(top: wide ? 4 : 2),
+        child: CommentsView(
+          key: ValueKey((song.id, song.albumAudioId)),
+          songHash: song.id,
+          song: song,
+          albumAudioId: song.albumAudioId,
+          artworkUri: song.artworkUri,
+          isAmStyle: true,
+          showComposer: false,
+          floatingComposeButton: true,
+          onReplyComment: (target) =>
+              showCommentComposeSheet(context, song: song, target: target),
+        ),
+      ),
     );
-    const queuePane = _Queue();
+    final queuePane = _StagePaneSurface(
+      wide: wide,
+      hPad: hPad,
+      child: _Queue(wide: wide),
+    );
 
     if (!wide) {
       final nowPlayingPane = LayoutBuilder(
         builder: (context, b) {
+          final textScale = MediaQuery.textScalerOf(context)
+              .scale(1.0)
+              .clamp(1.0, 2.0);
           final side = math
-              .min(math.min(b.maxWidth * .72, 276.0), b.maxHeight * .44)
-              .clamp(120.0, 276.0)
+              .min(
+                math.min(b.maxWidth * .62, 232.0),
+                math.max(96.0, b.maxHeight * .34 - (textScale - 1.0) * 28.0),
+              )
+              .clamp(96.0, 232.0)
               .toDouble();
           return Column(
             children: [
               if (b.maxHeight >= 150)
                 if (preview && b.maxHeight >= 290) ...[
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 2),
                   Center(child: _deck(song, side, false, motion)),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 10),
                   Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 24),
-                    child: _trackMeta(song, centered: true),
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    child: _trackMeta(
+                      song,
+                      centered: true,
+                      titleSize: 20,
+                      subtitleSize: 13.5,
+                    ),
                   ),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 4),
                 ] else
-                  GestureDetector(
-                    key: const ValueKey('yesplay-mini'),
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () => _select(0, expanded: false),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 20,
-                        vertical: 6,
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(hPad, 4, hPad, 2),
+                    child: Material(
+                      key: const ValueKey('yesplay-mini'),
+                      color: _black(.20),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        side: BorderSide(color: _white(.11), width: 0.75),
                       ),
-                      child: Row(
-                        children: [
-                          SizedBox.square(
-                            dimension: 42,
-                            child: _art(song, 10),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: () => _select(0, expanded: false),
+                        hoverColor: _white(.06),
+                        splashColor: _white(.10),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 7,
                           ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                _label(
-                                  song.displayName,
-                                  16,
-                                  1,
-                                  FontWeight.w800,
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 40,
+                                height: 40,
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(9),
+                                  border: Border.all(
+                                    color: _white(.14),
+                                    width: 0.5,
+                                  ),
                                 ),
-                                _label(song.artist, 12, .72, FontWeight.w500),
-                              ],
-                            ),
+                                child: _art(song, 9),
+                              ),
+                              const SizedBox(width: 11),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    _label(
+                                      song.displayName,
+                                      15.5,
+                                      1,
+                                      FontWeight.w800,
+                                    ),
+                                    const SizedBox(height: 1),
+                                    _label(
+                                      song.artist,
+                                      12,
+                                      .72,
+                                      FontWeight.w500,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Icon(
+                                Icons.expand_more_rounded,
+                                color: _white(.82),
+                              ),
+                            ],
                           ),
-                          const Icon(Icons.expand_more, color: Colors.white),
-                        ],
+                        ),
                       ),
                     ),
                   ),
               Expanded(
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 22),
+                  padding: const EdgeInsets.symmetric(horizontal: 18),
                   child: lyrics,
                 ),
               ),
@@ -675,8 +899,8 @@ class _YesPlayPlayerPageState extends State<YesPlayPlayerPage>
       );
       return Column(
         children: [
-          _pagerDots(comments, alignStart: false),
-          const SizedBox(height: 4),
+          _stageHeader(context, comments, hPad, false),
+          const SizedBox(height: 2),
           Expanded(
             child: PageView(
               key: const ValueKey('yesplay-pager'),
@@ -693,34 +917,55 @@ class _YesPlayPlayerPageState extends State<YesPlayPlayerPage>
       );
     }
 
-    // Wide (Tablet / Desktop): Authentic YesPlayMusic golden layout.
+    // Wide (Tablet / Desktop): Spacious YesPlayMusic golden layout.
     // Left column: straight full album artwork + tightly paired track title/artist.
     // Right column: full-height swipeable PageView (Lyrics <-> Comments <-> Queue).
+    final ultraWide = viewportWidth >= 1360;
+    final leftFlex = ultraWide ? 36 : 38;
+    final rightFlex = 100 - leftFlex;
+    final columnGap = ultraWide
+        ? 36.0
+        : viewportWidth >= 1000
+        ? 32.0
+        : 28.0;
     return Column(
       children: [
-        _pagerDots(comments, alignStart: false),
-        const SizedBox(height: 6),
+        _stageHeader(context, comments, hPad, true),
+        const SizedBox(height: 4),
         Expanded(
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 1180),
-              child: Padding(
-                padding: EdgeInsets.symmetric(horizontal: hPad),
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: hPad),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1680),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Expanded(
-                      flex: 42,
+                      flex: leftFlex,
                       child: LayoutBuilder(
                         builder: (context, b) {
-                          final showMeta = b.maxHeight >= 250;
-                          final metaReserve = showMeta ? 84.0 : 12.0;
+                          final showMeta = b.maxHeight >= 240;
+                          final textScale = MediaQuery.textScalerOf(context)
+                              .scale(1.0)
+                              .clamp(1.0, 2.0);
+                          final titleSize = b.maxWidth >= 380 ? 26.0 : 24.0;
+                          final subtitleSize = 15.0;
+                          final metaReserve = showMeta
+                              ? (18.0 +
+                                    (titleSize * 1.22 +
+                                            6.0 +
+                                            subtitleSize * 1.28) *
+                                        textScale +
+                                    8.0)
+                              : 12.0;
+                          final availableHeight = math.max(
+                            0.0,
+                            b.maxHeight - metaReserve,
+                          );
                           final side = math
-                              .min(
-                                b.maxWidth,
-                                math.max(110.0, b.maxHeight - metaReserve),
-                              )
-                              .clamp(110.0, 410.0)
+                              .min(b.maxWidth * 0.94, availableHeight)
+                              .clamp(0.0, 500.0)
                               .toDouble();
                           return GestureDetector(
                             behavior: HitTestBehavior.opaque,
@@ -735,7 +980,12 @@ class _YesPlayPlayerPageState extends State<YesPlayPlayerPage>
                                     _deck(song, side, true, motion),
                                     if (showMeta) ...[
                                       const SizedBox(height: 18),
-                                      _trackMeta(song, centered: false),
+                                      _trackMeta(
+                                        song,
+                                        centered: false,
+                                        titleSize: titleSize,
+                                        subtitleSize: subtitleSize,
+                                      ),
                                     ],
                                   ],
                                 ),
@@ -745,9 +995,9 @@ class _YesPlayPlayerPageState extends State<YesPlayPlayerPage>
                         },
                       ),
                     ),
-                    SizedBox(width: hPad >= 40 ? 48 : 30),
+                    SizedBox(width: columnGap),
                     Expanded(
-                      flex: 58,
+                      flex: rightFlex,
                       child: PageView(
                         key: const ValueKey('yesplay-pager'),
                         controller: _pageController,
@@ -769,12 +1019,17 @@ class _YesPlayPlayerPageState extends State<YesPlayPlayerPage>
     );
   }
 
-  Widget _trackMeta(Song song, {required bool centered}) {
+  Widget _trackMeta(
+    Song song, {
+    required bool centered,
+    double titleSize = 22,
+    double subtitleSize = 14,
+  }) {
     final title = song.displayName.trim();
     final album = song.album.trim();
     final showAlbum =
         album.isNotEmpty && album.toLowerCase() != title.toLowerCase();
-    final subtitle = showAlbum ? '${song.artist} · $album' : song.artist;
+    final align = centered ? TextAlign.center : TextAlign.start;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment:
@@ -784,34 +1039,77 @@ class _YesPlayPlayerPageState extends State<YesPlayPlayerPage>
           title,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          textAlign: centered ? TextAlign.center : TextAlign.start,
-          style: const TextStyle(
-            fontSize: 22,
+          textAlign: align,
+          style: TextStyle(
+            fontSize: titleSize,
             height: 1.2,
             color: Colors.white,
             fontWeight: FontWeight.w800,
-            letterSpacing: -0.2,
+            letterSpacing: centered ? -0.2 : -0.35,
+            shadows: [
+              Shadow(
+                color: _black(.24),
+                blurRadius: 10,
+                offset: const Offset(0, 2),
+              ),
+            ],
           ),
         ),
-        const SizedBox(height: 5),
-        Text(
-          subtitle,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          textAlign: centered ? TextAlign.center : TextAlign.start,
-          style: TextStyle(
-            fontSize: 14,
-            height: 1.25,
-            color: _white(.72),
-            fontWeight: FontWeight.w500,
+        const SizedBox(height: 6),
+        if (showAlbum)
+          Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(
+                  text: song.artist,
+                  style: TextStyle(
+                    color: _white(.82),
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                TextSpan(
+                  text: '  ·  ',
+                  style: TextStyle(
+                    color: _white(.40),
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+                TextSpan(
+                  text: album,
+                  style: TextStyle(
+                    color: _white(.60),
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ],
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: align,
+            style: TextStyle(
+              fontSize: subtitleSize,
+              height: 1.25,
+            ),
+          )
+        else
+          Text(
+            song.artist,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: align,
+            style: TextStyle(
+              fontSize: subtitleSize,
+              height: 1.25,
+              color: _white(.78),
+              fontWeight: FontWeight.w600,
+            ),
           ),
-        ),
       ],
     );
   }
 
   Widget _deck(Song song, double side, bool wide, bool motion) {
-    final radius = wide ? 20.0 : 18.0;
+    final radius = wide ? 22.0 : 18.0;
     final cover = Container(
       key: ValueKey((song.id, song.artworkUri)),
       width: side,
@@ -820,15 +1118,34 @@ class _YesPlayPlayerPageState extends State<YesPlayPlayerPage>
         borderRadius: BorderRadius.circular(radius),
         boxShadow: [
           BoxShadow(
-            color: _black(.38),
-            blurRadius: 36,
-            offset: const Offset(0, 14),
+            color: _black(.44),
+            blurRadius: wide ? 44 : 32,
+            spreadRadius: -4,
+            offset: Offset(0, wide ? 20 : 14),
           ),
+          BoxShadow(
+            color: _black(.22),
+            blurRadius: 14,
+            offset: const Offset(0, 5),
+          ),
+          if (wide)
+            BoxShadow(
+              color: _coverAmbientGlow(_color),
+              blurRadius: 56,
+              spreadRadius: -8,
+              offset: const Offset(0, 10),
+            ),
         ],
       ),
       foregroundDecoration: BoxDecoration(
         borderRadius: BorderRadius.circular(radius),
-        border: Border.all(color: _white(.14), width: 0.5),
+        border: Border.all(color: _white(.18), width: 0.75),
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [_white(.10), Colors.transparent],
+          stops: const [0.0, 0.24],
+        ),
       ),
       child: _art(song, radius),
     );
@@ -879,65 +1196,388 @@ Widget _label(String text, double size, double alpha, FontWeight weight) =>
       ),
     );
 
+class _StageTabPill extends StatefulWidget {
+  const _StageTabPill({
+    required this.semanticsLabel,
+    required this.title,
+    required this.icon,
+    required this.showIcon,
+    required this.selected,
+    required this.disableAnimations,
+    required this.onTap,
+  });
+
+  final String semanticsLabel;
+  final String title;
+  final IconData icon;
+  final bool showIcon;
+  final bool selected;
+  final bool disableAnimations;
+  final VoidCallback onTap;
+
+  @override
+  State<_StageTabPill> createState() => _StageTabPillState();
+}
+
+class _StageTabPillState extends State<_StageTabPill> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final selected = widget.selected;
+    final fg = selected ? Colors.white : _white(_hovered ? .90 : .66);
+    return Semantics(
+      label: widget.semanticsLabel,
+      selected: selected,
+      button: true,
+      excludeSemantics: true,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) {
+          if (!_hovered) setState(() => _hovered = true);
+        },
+        onExit: (_) {
+          if (_hovered) setState(() => _hovered = false);
+        },
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: widget.disableAnimations
+                ? Duration.zero
+                : const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            height: widget.showIcon ? 28 : 26,
+            padding: EdgeInsets.symmetric(
+              horizontal: widget.showIcon ? 13 : 11,
+            ),
+            decoration: BoxDecoration(
+              color: selected
+                  ? _white(.22)
+                  : _hovered
+                  ? _white(.09)
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(999),
+              border: selected
+                  ? Border.all(color: _white(.22), width: 0.75)
+                  : null,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (widget.showIcon) ...[
+                  Icon(widget.icon, size: 13.5, color: fg),
+                  const SizedBox(width: 5),
+                ],
+                Text(
+                  widget.title,
+                  style: TextStyle(
+                    fontSize: widget.showIcon ? 12.5 : 12.0,
+                    height: 1.0,
+                    color: fg,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    letterSpacing: 0.1,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _StagePaneSurface extends StatelessWidget {
+  const _StagePaneSurface({
+    required this.wide,
+    required this.hPad,
+    required this.child,
+  });
+
+  final bool wide;
+  final double hPad;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final radius = wide ? 22.0 : 18.0;
+    return Container(
+      margin: wide
+          ? const EdgeInsets.only(top: 6, bottom: 4)
+          : EdgeInsets.fromLTRB(hPad, 4, hPad, 2),
+      decoration: BoxDecoration(
+        color: _black(.18),
+        borderRadius: BorderRadius.circular(radius),
+        border: Border.all(color: _white(.10), width: 0.75),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: child,
+    );
+  }
+}
+
 class _Queue extends StatelessWidget {
-  const _Queue();
+  const _Queue({required this.wide});
+
+  final bool wide;
+
   @override
   Widget build(BuildContext context) {
     final p = context.watch<PlayerProvider>();
     final list = p.playlist;
-    if (list.isEmpty) return const Center(child: Text('队列为空'));
-    return ListView.builder(
-      itemCount: list.length,
-      padding: const EdgeInsets.fromLTRB(4, 4, 4, 16),
-      itemBuilder: (context, i) {
-        final s = list[i];
-        final isCurrent = i == p.currentIndex;
-        return Material(
-          color: isCurrent ? _white(.15) : Colors.transparent,
-          borderRadius: BorderRadius.circular(14),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            focusColor: Colors.transparent,
-            hoverColor: _white(.06),
-            onTap: () => p.playSongAt(i),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+    if (list.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.queue_music_rounded,
+              size: 40,
+              color: _white(.34),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              '队列为空',
+              style: TextStyle(
+                fontSize: 15,
+                color: _white(.62),
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final currentIdx = p.currentIndex.clamp(0, list.length - 1);
+    final isPlaying = p.isPlaying;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final showAlbumCol = wide && constraints.maxWidth >= 560;
+        final hInset = wide ? 16.0 : 12.0;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: EdgeInsets.fromLTRB(hInset, wide ? 14 : 11, hInset, 10),
               child: Row(
                 children: [
-                  SizedBox(
-                    width: 30,
+                  Icon(
+                    Icons.queue_music_rounded,
+                    size: 17,
+                    color: _white(.84),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
                     child: Text(
-                      '${i + 1}',
+                      '播放队列 · ${list.length} 首',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        color: _white(isCurrent ? 1 : .58),
-                        fontWeight: isCurrent ? FontWeight.w800 : FontWeight.w500,
+                        fontSize: wide ? 14.5 : 13.5,
+                        color: _white(.92),
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.1,
                       ),
                     ),
                   ),
-                  SizedBox.square(dimension: 42, child: _art(s, 9)),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _label(s.displayName, 15, 1, FontWeight.w700),
-                        _label(s.artist, 12.5, .66, FontWeight.w500),
-                      ],
-                    ),
-                  ),
                   const SizedBox(width: 8),
-                  Text(
-                    _time(s.duration),
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: _white(.64),
-                      fontFeatures: const [FontFeature.tabularFigures()],
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: _white(.10),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: _white(.12), width: 0.5),
+                    ),
+                    child: Text(
+                      '${currentIdx + 1} / ${list.length}',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: _white(.78),
+                        fontWeight: FontWeight.w600,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
                     ),
                   ),
                 ],
               ),
             ),
-          ),
+            Container(height: 0.75, color: _white(.08)),
+            Expanded(
+              child: ListView.separated(
+                itemCount: list.length,
+                padding: EdgeInsets.fromLTRB(
+                  wide ? 10 : 8,
+                  8,
+                  wide ? 10 : 8,
+                  20,
+                ),
+                separatorBuilder: (context, index) => const SizedBox(height: 3),
+                itemBuilder: (context, i) {
+                  final s = list[i];
+                  final isCurrent = i == p.currentIndex;
+                  final album = s.album.trim();
+                  return DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: isCurrent ? _white(.14) : Colors.transparent,
+                      borderRadius: BorderRadius.circular(14),
+                      border: isCurrent
+                          ? Border.all(color: _white(.20), width: 0.75)
+                          : null,
+                    ),
+                    child: Material(
+                      color: Colors.transparent,
+                      borderRadius: BorderRadius.circular(14),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        focusColor: Colors.transparent,
+                        hoverColor: _white(.07),
+                        splashColor: _white(.12),
+                        highlightColor: _white(.06),
+                        onTap: () => p.playSongAt(i),
+                        child: Padding(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: wide ? 12 : 10,
+                            vertical: wide ? 10 : 8.5,
+                          ),
+                          child: Row(
+                            children: [
+                              SizedBox(
+                                width: wide ? 32 : 28,
+                                child: Center(
+                                  child: isCurrent
+                                      ? Icon(
+                                          isPlaying
+                                              ? Icons.graphic_eq_rounded
+                                              : Icons.play_arrow_rounded,
+                                          size: 18,
+                                          color: Colors.white,
+                                        )
+                                      : Text(
+                                          '${i + 1}',
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            color: _white(.48),
+                                            fontWeight: FontWeight.w500,
+                                            fontFeatures: const [
+                                              FontFeature.tabularFigures(),
+                                            ],
+                                          ),
+                                        ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Container(
+                                width: wide ? 46 : 42,
+                                height: wide ? 46 : 42,
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(
+                                    wide ? 10 : 9,
+                                  ),
+                                  border: Border.all(
+                                    color: _white(isCurrent ? .22 : .10),
+                                    width: 0.5,
+                                  ),
+                                ),
+                                child: _art(s, wide ? 10 : 9),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                flex: showAlbumCol ? 6 : 1,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Flexible(
+                                          child: _label(
+                                            s.displayName,
+                                            wide ? 15 : 14.5,
+                                            isCurrent ? 1.0 : .94,
+                                            isCurrent
+                                                ? FontWeight.w800
+                                                : FontWeight.w600,
+                                          ),
+                                        ),
+                                        if (isCurrent && wide) ...[
+                                          const SizedBox(width: 8),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 6,
+                                              vertical: 1.5,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: _white(.18),
+                                              borderRadius:
+                                                  BorderRadius.circular(999),
+                                            ),
+                                            child: Text(
+                                              isPlaying ? '播放中' : '当前',
+                                              style: const TextStyle(
+                                                fontSize: 10.5,
+                                                color: Colors.white,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                    const SizedBox(height: 2),
+                                    _label(
+                                      s.artist,
+                                      12.5,
+                                      isCurrent ? .78 : .60,
+                                      FontWeight.w500,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              if (showAlbumCol) ...[
+                                const SizedBox(width: 16),
+                                Expanded(
+                                  flex: 4,
+                                  child: Text(
+                                    album,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      color: _white(isCurrent ? .64 : .46),
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                              const SizedBox(width: 12),
+                              Text(
+                                _time(s.duration),
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: _white(isCurrent ? .86 : .58),
+                                  fontWeight: isCurrent
+                                      ? FontWeight.w600
+                                      : FontWeight.w500,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
         );
       },
     );
@@ -969,6 +1609,7 @@ class _LyricsState extends State<_Lyrics> {
   int _index = -1;
   bool _browsing = false;
   Size? _size;
+  Object? _lastPrefsSignature;
 
   @override
   void initState() {
@@ -1028,15 +1669,15 @@ class _LyricsState extends State<_Lyrics> {
     _follow();
   }
 
-  void _follow() {
+  void _follow({bool instant = false}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _browsing || !_scroll.hasClients) return;
       final target = _focus.currentContext?.findRenderObject();
       if (target != null) {
         _scroll.position.ensureVisible(
           target,
-          alignment: widget.preview ? 0.45 : 0.35,
-          duration: widget.motion
+          alignment: widget.preview ? 0.24 : 0.28,
+          duration: (widget.motion && !instant)
               ? const Duration(milliseconds: 500)
               : Duration.zero,
           curve: Curves.easeOutCubic,
@@ -1069,9 +1710,126 @@ class _LyricsState extends State<_Lyrics> {
     return false;
   }
 
+  String? _auxiliaryText(
+    LyricLine line,
+    YesPlayLyricPreferences prefs, {
+    required bool hasTranslation,
+    required bool hasRoma,
+  }) {
+    if (!prefs.showAuxiliary) return null;
+    final effectiveMode =
+        prefs.displayMode == YesPlayLyricDisplayMode.translation
+        ? (hasTranslation
+              ? YesPlayLyricDisplayMode.translation
+              : YesPlayLyricDisplayMode.roma)
+        : (hasRoma
+              ? YesPlayLyricDisplayMode.roma
+              : YesPlayLyricDisplayMode.translation);
+    final raw = effectiveMode == YesPlayLyricDisplayMode.translation
+        ? line.translation
+        : line.roma;
+    final trimmed = raw?.trim();
+    return (trimmed != null && trimmed.isNotEmpty) ? trimmed : null;
+  }
+
+  Widget _buildLyricRow({
+    required int index,
+    required LyricLine line,
+    required YesPlayLyricPreferences prefs,
+    required bool preview,
+    required bool hasTranslation,
+    required bool hasRoma,
+    required double activeSize,
+    required double idleSize,
+    required double activeAuxSize,
+    required double idleAuxSize,
+    required double itemVerticalPad,
+    required double auxTopGap,
+    required CrossAxisAlignment crossAlign,
+    required TextAlign textAlign,
+    required TextStyle baseStyle,
+    required Duration animDuration,
+  }) {
+    final isActive = index == _index;
+    final auxText = _auxiliaryText(
+      line,
+      prefs,
+      hasTranslation: hasTranslation,
+      hasRoma: hasRoma,
+    );
+    final mainStyle = baseStyle.copyWith(
+      height: prefs.lineSpacing,
+      letterSpacing: isActive ? -0.3 : 0.0,
+      fontSize: isActive ? activeSize : idleSize,
+      fontWeight: isActive ? prefs.fontWeight : prefs.inactiveFontWeight,
+      color: _white(isActive ? 1.0 : 0.42),
+    );
+    final auxStyle = baseStyle.copyWith(
+      height: prefs.lineSpacing,
+      fontSize: isActive ? activeAuxSize : idleAuxSize,
+      fontWeight: isActive ? FontWeight.w600 : FontWeight.w500,
+      color: _white(isActive ? 0.82 : 0.34),
+    );
+    return GestureDetector(
+      key: isActive ? _focus : null,
+      behavior: HitTestBehavior.opaque,
+      onTap: () {
+        _browsing = false;
+        _resume?.cancel();
+        widget.player.seek(
+          lyricSeekPosition(
+            Duration(milliseconds: line.startTime),
+            offsetMs: _offsetMs,
+          ),
+          forceNotify: true,
+        );
+        if (preview) widget.expand();
+      },
+      child: Padding(
+        padding: EdgeInsets.symmetric(vertical: itemVerticalPad),
+        child: Column(
+          crossAxisAlignment: crossAlign,
+          children: [
+            AnimatedDefaultTextStyle(
+              duration: animDuration,
+              curve: Curves.easeOutCubic,
+              style: mainStyle,
+              textAlign: textAlign,
+              child: Builder(
+                builder: (context) => Text(
+                  line.text,
+                  textAlign: textAlign,
+                  style: DefaultTextStyle.of(context).style,
+                ),
+              ),
+            ),
+            if (auxText != null)
+              Padding(
+                padding: EdgeInsets.only(top: auxTopGap),
+                child: AnimatedDefaultTextStyle(
+                  duration: animDuration,
+                  curve: Curves.easeOutCubic,
+                  style: auxStyle,
+                  textAlign: textAlign,
+                  child: Builder(
+                    builder: (context) => Text(
+                      auxText,
+                      textAlign: textAlign,
+                      style: DefaultTextStyle.of(context).style,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final preview = widget.preview;
+    final prefs = YesPlayLyricPreferences.instance;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: preview ? widget.expand : null,
@@ -1082,113 +1840,126 @@ class _LyricsState extends State<_Lyrics> {
                 style: TextStyle(fontSize: 16, color: _white(.65)),
               ),
             )
-          : ShaderMask(
-              blendMode: BlendMode.dstIn,
-              shaderCallback: const LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  Colors.transparent,
-                  Colors.white,
-                  Colors.white,
-                  Colors.transparent,
-                ],
-                stops: [0, .06, .88, 1],
-              ).createShader,
-              child: LayoutBuilder(
-                builder: (context, b) {
-                  if (_size != b.biggest) {
-                    _size = b.biggest;
-                    _follow();
-                  }
-                  final activeSize = preview
-                      ? 22.0
-                      : widget.wide
-                      ? (b.maxWidth > 520 ? 33.0 : 30.0)
-                      : 26.0;
-                  final idleSize = preview
-                      ? 15.5
-                      : widget.wide
-                      ? 21.0
-                      : 18.0;
-                  return NotificationListener<ScrollNotification>(
-                    onNotification: _browse,
-                    child: SingleChildScrollView(
-                      controller: _scroll,
-                      padding: EdgeInsets.symmetric(
-                        vertical: b.maxHeight * (preview ? .42 : .30),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          for (final (i, line) in widget.lines.indexed)
-                            GestureDetector(
-                              key: i == _index ? _focus : null,
-                              behavior: HitTestBehavior.opaque,
-                              onTap: () {
-                                widget.player.seek(
-                                  lyricSeekPosition(
-                                    Duration(milliseconds: line.startTime),
-                                    offsetMs: _offsetMs,
-                                  ),
-                                  forceNotify: true,
-                                );
-                                if (preview) widget.expand();
-                              },
-                              child: Padding(
-                                padding: EdgeInsets.symmetric(
-                                  vertical: preview ? 7 : 10,
+          : AnimatedBuilder(
+              animation: prefs,
+              builder: (context, _) {
+                final prefsSignature = (
+                  prefs.fontSize,
+                  prefs.lineSpacing,
+                  prefs.fontWeight,
+                  prefs.alignment,
+                  prefs.showAuxiliary,
+                  prefs.displayMode,
+                );
+                final prefsChanged =
+                    _lastPrefsSignature != null &&
+                    _lastPrefsSignature != prefsSignature;
+                _lastPrefsSignature = prefsSignature;
+                if (prefsChanged) {
+                  _follow(instant: true);
+                }
+                final animDuration = (!widget.motion || prefsChanged)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 240);
+
+                final activeSize = prefs.activeFontSizeFor(
+                  wide: widget.wide,
+                  preview: preview,
+                );
+                final idleSize = prefs.idleFontSizeFor(
+                  wide: widget.wide,
+                  preview: preview,
+                );
+                final activeAuxSize = prefs.auxiliaryFontSizeFor(
+                  wide: widget.wide,
+                  preview: preview,
+                  isActive: true,
+                );
+                final idleAuxSize = prefs.auxiliaryFontSizeFor(
+                  wide: widget.wide,
+                  preview: preview,
+                  isActive: false,
+                );
+                final alignCenter =
+                    prefs.alignment == YesPlayLyricAlignment.center;
+                final crossAlign = alignCenter
+                    ? CrossAxisAlignment.center
+                    : CrossAxisAlignment.start;
+                final textAlign =
+                    alignCenter ? TextAlign.center : TextAlign.start;
+                final itemVerticalPad = preview
+                    ? (activeSize * 0.18 + (prefs.lineSpacing - 1.0) * 4.0)
+                          .clamp(5.0, 14.0)
+                    : (activeSize * 0.22 + (prefs.lineSpacing - 1.0) * 6.0)
+                          .clamp(7.0, 22.0);
+                final auxTopGap = (activeSize * 0.12).clamp(3.0, 8.0);
+                final hasTranslation = widget.lines.any(
+                  (l) => l.translation?.trim().isNotEmpty == true,
+                );
+                final hasRoma = widget.lines.any(
+                  (l) => l.roma?.trim().isNotEmpty == true,
+                );
+                final baseStyle = DefaultTextStyle.of(context).style;
+
+                return ShaderMask(
+                  blendMode: BlendMode.dstIn,
+                  shaderCallback: const LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Colors.transparent,
+                      Colors.white,
+                      Colors.white,
+                      Colors.transparent,
+                    ],
+                    stops: [0.0, 0.05, 0.90, 1.0],
+                  ).createShader,
+                  child: LayoutBuilder(
+                    builder: (context, b) {
+                      if (_size != b.biggest) {
+                        _size = b.biggest;
+                        _follow();
+                      }
+                      final topPad = b.maxHeight * (preview ? 0.14 : 0.18);
+                      final bottomPad = b.maxHeight * (preview ? 0.22 : 0.28);
+                      return NotificationListener<ScrollNotification>(
+                        onNotification: _browse,
+                        child: SingleChildScrollView(
+                          controller: _scroll,
+                          padding: EdgeInsets.only(
+                            top: topPad,
+                            bottom: bottomPad,
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              for (final (i, line) in widget.lines.indexed)
+                                _buildLyricRow(
+                                  index: i,
+                                  line: line,
+                                  prefs: prefs,
+                                  preview: preview,
+                                  hasTranslation: hasTranslation,
+                                  hasRoma: hasRoma,
+                                  activeSize: activeSize,
+                                  idleSize: idleSize,
+                                  activeAuxSize: activeAuxSize,
+                                  idleAuxSize: idleAuxSize,
+                                  itemVerticalPad: itemVerticalPad,
+                                  auxTopGap: auxTopGap,
+                                  crossAlign: crossAlign,
+                                  textAlign: textAlign,
+                                  baseStyle: baseStyle,
+                                  animDuration: animDuration,
                                 ),
-                                child: Column(
-                                  crossAxisAlignment: preview
-                                      ? CrossAxisAlignment.center
-                                      : CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      line.text,
-                                      textAlign: preview
-                                          ? TextAlign.center
-                                          : TextAlign.start,
-                                      style: TextStyle(
-                                        height: 1.32,
-                                        letterSpacing: 0.2,
-                                        fontSize: i == _index
-                                            ? activeSize
-                                            : idleSize,
-                                        fontWeight: i == _index
-                                            ? FontWeight.w800
-                                            : FontWeight.w600,
-                                        color: _white(i == _index ? 1 : .42),
-                                      ),
-                                    ),
-                                    if (line.translation?.isNotEmpty == true)
-                                      Padding(
-                                        padding: const EdgeInsets.only(top: 4),
-                                        child: Text(
-                                          line.translation!,
-                                          textAlign: preview
-                                              ? TextAlign.center
-                                              : TextAlign.start,
-                                          style: TextStyle(
-                                            height: 1.35,
-                                            fontSize: preview ? 13.5 : 15,
-                                            fontWeight: FontWeight.w500,
-                                            color: _white(
-                                              i == _index ? 0.80 : 0.34,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  );
-                },
-              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                );
+              },
             ),
     );
   }
@@ -1206,6 +1977,8 @@ class _YesPlayProgressBlock extends StatefulWidget {
 
 class _ProgressState extends State<_YesPlayProgressBlock> {
   Duration? _drag;
+  bool _hovered = false;
+
   @override
   Widget build(BuildContext context) {
     final p = context.read<PlayerProvider>();
@@ -1214,6 +1987,7 @@ class _ProgressState extends State<_YesPlayProgressBlock> {
           p.duration ?? p.currentSong?.duration ?? Duration.zero,
     );
     final end = total.inMilliseconds;
+    final radius = widget.height >= 54 ? 20.0 : 18.0;
     return RepaintBoundary(
       child: SizedBox(
         height: widget.height,
@@ -1226,23 +2000,45 @@ class _ProgressState extends State<_YesPlayProgressBlock> {
               if (end > 0) p.seek(d, forceNotify: true);
             }
 
-            return GestureDetector(
-              key: const ValueKey('yesplay-progress'),
-              behavior: HitTestBehavior.opaque,
-              onTapUp: (d) => seek(at(d.localPosition.dx)),
-              onHorizontalDragStart: (d) =>
-                  setState(() => _drag = at(d.localPosition.dx)),
-              onHorizontalDragUpdate: (d) =>
-                  setState(() => _drag = at(d.localPosition.dx)),
-              onHorizontalDragCancel: () => setState(() => _drag = null),
-              onHorizontalDragEnd: (_) {
-                if (_drag != null) seek(_drag!);
-                setState(() => _drag = null);
+            final activeBorderAlpha = _drag != null
+                ? 0.34
+                : _hovered
+                ? 0.22
+                : 0.14;
+            return MouseRegion(
+              cursor: SystemMouseCursors.click,
+              onEnter: (_) {
+                if (!_hovered) setState(() => _hovered = true);
               },
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(20),
-                child: ColoredBox(
-                  color: _black(.24),
+              onExit: (_) {
+                if (_hovered) setState(() => _hovered = false);
+              },
+              child: GestureDetector(
+                key: const ValueKey('yesplay-progress'),
+                behavior: HitTestBehavior.opaque,
+                onTapUp: (d) => seek(at(d.localPosition.dx)),
+                onHorizontalDragStart: (d) =>
+                    setState(() => _drag = at(d.localPosition.dx)),
+                onHorizontalDragUpdate: (d) =>
+                    setState(() => _drag = at(d.localPosition.dx)),
+                onHorizontalDragCancel: () => setState(() => _drag = null),
+                onHorizontalDragEnd: (_) {
+                  if (_drag != null) seek(_drag!);
+                  setState(() => _drag = null);
+                },
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: _black(_hovered || _drag != null ? .30 : .25),
+                    borderRadius: BorderRadius.circular(radius),
+                  ),
+                  foregroundDecoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(radius),
+                    border: Border.all(
+                      color: _white(activeBorderAlpha),
+                      width: 0.75,
+                    ),
+                  ),
+                  clipBehavior: Clip.antiAlias,
                   child: ValueListenableBuilder<Duration>(
                     valueListenable: p.positionNotifier,
                     builder: (context, value, _) {
@@ -1251,7 +2047,7 @@ class _ProgressState extends State<_YesPlayProgressBlock> {
                           ? 0.0
                           : (pos.inMilliseconds / end).clamp(0.0, 1.0);
                       Widget times(Color color) => Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        padding: const EdgeInsets.symmetric(horizontal: 15),
                         child: DefaultTextStyle.merge(
                           style: TextStyle(
                             color: color,
@@ -1278,15 +2074,30 @@ class _ProgressState extends State<_YesPlayProgressBlock> {
                         children: [
                           ClipRect(
                             clipper: _ProgressClip(fraction, false),
-                            child: times(Colors.white),
+                            child: times(_white(.92)),
                           ),
                           ExcludeSemantics(
                             child: ClipRect(
                               clipper: _ProgressClip(fraction, true),
-                              child: ColoredBox(
-                                color: Colors.white,
-                                child: times(const Color(0xff0b0b0d)),
+                              child: const DecoratedBox(
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topCenter,
+                                    end: Alignment.bottomCenter,
+                                    colors: [
+                                      Color(0xFFFFFFFF),
+                                      Color(0xFFF0F2F6),
+                                    ],
+                                  ),
+                                ),
+                                child: SizedBox.expand(),
                               ),
+                            ),
+                          ),
+                          ExcludeSemantics(
+                            child: ClipRect(
+                              clipper: _ProgressClip(fraction, true),
+                              child: times(const Color(0xff0b0b0d)),
                             ),
                           ),
                         ],
@@ -1361,6 +2172,7 @@ class _Controls extends StatelessWidget {
         final side = single
             ? (width >= 760 ? 54.0 : 44.0)
             : math.min(50.0, (b.maxWidth - gap * 5) / 8.35);
+        final radius = h >= 54 ? 20.0 : 18.0;
         Widget icon(
           String label,
           IconData icon,
@@ -1368,33 +2180,53 @@ class _Controls extends StatelessWidget {
           bool main = false,
           bool active = false,
           bool heart = false,
-        }) => SizedBox(
-          width: main ? side * 1.1 : side,
-          height: h,
-          child: Material(
-            color: main
-                ? Colors.transparent
-                : active
-                ? _white(.28)
-                : _black(.22),
-            borderRadius: BorderRadius.circular(20),
-            clipBehavior: Clip.antiAlias,
-            child: IconButton(
-              tooltip: label,
-              padding: EdgeInsets.zero,
-              onPressed: tap,
-              icon: Icon(
-                icon,
-                size: math.min(side * .72, main ? 32 : 24),
-                color: main
-                    ? _ink
-                    : heart
-                    ? Colors.redAccent
-                    : Colors.white,
+        }) {
+          final bgColor = main
+              ? Colors.transparent
+              : heart
+              ? Colors.redAccent.withValues(alpha: 0.18)
+              : active
+              ? _white(.22)
+              : _black(.25);
+          final borderColor = heart
+              ? Colors.redAccent.withValues(alpha: 0.34)
+              : active
+              ? _white(.28)
+              : _white(.12);
+          return SizedBox(
+            width: main ? side * 1.1 : side,
+            height: h,
+            child: Material(
+              color: bgColor,
+              shape: main
+                  ? RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(radius),
+                    )
+                  : RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(radius),
+                      side: BorderSide(color: borderColor, width: 0.75),
+                    ),
+              clipBehavior: Clip.antiAlias,
+              child: IconButton(
+                tooltip: label,
+                padding: EdgeInsets.zero,
+                hoverColor: main ? _black(.07) : _white(.10),
+                highlightColor: main ? _black(.10) : _white(.08),
+                splashColor: main ? _black(.12) : _white(.16),
+                onPressed: tap,
+                icon: Icon(
+                  icon,
+                  size: math.min(side * .72, main ? 32 : 24),
+                  color: main
+                      ? _ink
+                      : heart
+                      ? Colors.redAccent
+                      : Colors.white,
+                ),
               ),
             ),
-          ),
-        );
+          );
+        }
         final row = Row(
           mainAxisAlignment: MainAxisAlignment.center,
           spacing: gap,
@@ -1408,26 +2240,39 @@ class _Controls extends StatelessWidget {
               p.toggleShuffle,
               active: shuffle,
             ),
-            Material(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(20),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  icon(
-                    '上一首',
-                    Icons.skip_previous_rounded,
-                    p.previous,
-                    main: true,
+            DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(radius),
+                boxShadow: [
+                  BoxShadow(
+                    color: _black(.24),
+                    blurRadius: 18,
+                    offset: const Offset(0, 6),
                   ),
-                  icon(
-                    playing ? '暂停' : '播放',
-                    playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                    playing ? p.pause : p.resume,
-                    main: true,
-                  ),
-                  icon('下一首', Icons.skip_next_rounded, p.next, main: true),
                 ],
+              ),
+              child: Material(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(radius),
+                clipBehavior: Clip.antiAlias,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    icon(
+                      '上一首',
+                      Icons.skip_previous_rounded,
+                      p.previous,
+                      main: true,
+                    ),
+                    icon(
+                      playing ? '暂停' : '播放',
+                      playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                      playing ? p.pause : p.resume,
+                      main: true,
+                    ),
+                    icon('下一首', Icons.skip_next_rounded, p.next, main: true),
+                  ],
+                ),
               ),
             ),
             icon(
@@ -1492,6 +2337,14 @@ class _Controls extends StatelessWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                item(
+                  Icons.text_fields_rounded,
+                  '歌词显示设置',
+                  () => showYesPlayLyricPreferencesSheet(
+                    context,
+                    darkSurface: true,
+                  ),
+                ),
                 if (SongDownloadService.isDownloadable(song))
                   item(
                     Icons.download_rounded,

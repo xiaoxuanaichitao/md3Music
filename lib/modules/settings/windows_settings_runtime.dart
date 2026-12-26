@@ -21,6 +21,7 @@ import '../../services/depth_cover_service.dart';
 import '../player/mini_player.dart';
 import '../../widgets/apple_lyrics/layout/lyric_preferences.dart';
 import '../../widgets/md3_lyric_preferences.dart';
+import '../../widgets/yesplay_lyric_preferences.dart';
 import '../../widgets/player_seek_bar.dart';
 import '../../widgets/player_top_bar_actions.dart';
 import '../../widgets/player_top_bar_tab_dots.dart';
@@ -71,6 +72,7 @@ class WindowsSettingsRuntime {
       if (commentDisplay != null) commentDisplay!.settingsReady,
       LyricPreferences.instance.load(),
       Md3LyricPreferences.instance.load(),
+      YesPlayLyricPreferences.instance.load(),
     ]);
     library?.prepareWindowsSettingsReset();
     cloudUpload?.prepareWindowsSettingsReset();
@@ -83,6 +85,7 @@ class WindowsSettingsRuntime {
     await shortcuts?.resetToDefault();
     await LyricPreferences.instance.reset();
     await Md3LyricPreferences.instance.reset();
+    await YesPlayLyricPreferences.instance.reset();
     await player?.reloadWindowsSettings();
     await mcp?.reloadWindowsSettings();
     await gridColumns?.reloadWindowsSettings();

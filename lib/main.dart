@@ -42,6 +42,7 @@ import 'services/kugou_server.dart';
 import 'utils/landscape_immersive.dart';
 import 'widgets/apple_lyrics/layout/lyric_preferences.dart';
 import 'widgets/md3_lyric_preferences.dart';
+import 'widgets/yesplay_lyric_preferences.dart';
 
 /// 顶级 Navigator 的 GlobalKey，预留供后续扩展使用。
 final GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
@@ -195,6 +196,8 @@ Future<(bool, bool, bool, ThemeMode?)> runBootstrap() async {
     LyricPreferences.instance.load(),
     // 加载 MD3 风格播放页的独立歌词偏好（与 Apple Music 风格完全分离）
     Md3LyricPreferences.instance.load(),
+    // 加载 YesPlay 剧场播放页的独立歌词偏好（与 AM / MD3 完全分离）
+    YesPlayLyricPreferences.instance.load(),
     // 恢复震动反馈总开关与类别开关：全站震动点都在 AppHaptics 内闸门，
     // 首帧前就位才不会让刚进来的用户感到开关状态失真。
     AppHaptics.load().catchError((_) {}),

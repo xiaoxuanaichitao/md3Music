@@ -1558,25 +1558,41 @@ class _ResponsiveScaffoldState extends State<ResponsiveScaffold>
     final page = type == ScreenType.expanded
         ? widget.expandedBody ?? widget.mediumBody ?? widget.body
         : widget.mediumBody ?? widget.body;
+    final leftCutoutInset = MediaQuery.paddingOf(context).left;
     return Scaffold(
       key: _scaffoldKey,
       appBar: widget.appBar,
       backgroundColor: StudioGlassPalette.of(context).canvasBase,
-      body: SafeArea(
-        top: false,
-        child: Row(
-          children: [
-            SafeArea(
-              bottom: false,
-              child: StudioYesPlayRail(
-                destinations: widget.railDestinations,
-                selectedIndex: widget.selectedIndex,
-                onDestinationSelected: widget.onDestinationSelected,
-              ),
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (leftCutoutInset > 0)
+            Positioned(
+              left: 0,
+              top: 0,
+              bottom: 0,
+              width: leftCutoutInset,
+              child: ColoredBox(color: studioYesPlayRailSurface(context)),
             ),
-            Expanded(child: StudioYesPlayBody(child: page)),
-          ],
-        ),
+          SafeArea(
+            top: false,
+            child: Row(
+              children: [
+                SafeArea(
+                  bottom: false,
+                  child: StudioYesPlayRail(
+                    destinations: widget.railDestinations,
+                    selectedIndex: widget.selectedIndex,
+                    onDestinationSelected: _handleDestinationSelected,
+                  ),
+                ),
+                Expanded(
+                  child: StudioYesPlayBody(child: ClipRect(child: page)),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

@@ -152,10 +152,12 @@ void main() {
       final progress = find.byKey(const ValueKey('yesplay-progress'));
       expect(deck, findsOneWidget);
       expect(pager, findsOneWidget);
-      // 顶部不再有笨重的「正在播放 | 评论 | 队列」文字胶囊按钮
+      // 顶部升级为紧凑玻璃三标签切换器（歌词 / 评论 / 队列），不展示冗长「正在播放」文案
+      expect(find.byKey(const ValueKey('yesplay-pager-dots')), findsOneWidget);
       expect(find.text('正在播放'), findsNothing);
-      expect(find.text('评论'), findsNothing);
-      expect(find.text('队列'), findsNothing);
+      expect(find.text('歌词'), findsOneWidget);
+      expect(find.text('评论'), findsOneWidget);
+      expect(find.text('队列'), findsOneWidget);
       // 封面摆正且完全在屏内不被裁切
       final deckRect = tester.getRect(deck);
       expect(deckRect.left, greaterThanOrEqualTo(0));
@@ -403,7 +405,10 @@ void main() {
       final progress = find.byKey(const ValueKey('yesplay-bar-progress'));
       final rect = tester.getRect(progress);
       expect(rect.height, closeTo(60, .01));
-      expect(rect.width, inInclusiveRange(189.99, 440.01));
+      expect(rect.width, inInclusiveRange(189.99, 680.01));
+      if (width >= 1440) {
+        expect(rect.width, greaterThan(440.0));
+      }
       await tester.tapAt(rect.center);
       await tester.pump();
       expect(player.positionNotifier.value.inSeconds, inInclusiveRange(49, 51));

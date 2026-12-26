@@ -121,6 +121,7 @@ const List<({String label, String category, String subpage, String aliases})>
   (label: '已播歌词透明度', category: '播放页样式', subpage: '', aliases: '已播 歌词 透明度 不透明度 亮态 alpha 亮度'),
   (label: '未播歌词透明度', category: '播放页样式', subpage: '', aliases: '未播 歌词 透明度 不透明度 暗态 alpha 暗度'),
   (label: '歌词动画', category: '播放页样式', subpage: '', aliases: '歌词 动画 当前行 上浮 非当前行 缩放 位置 错峰 步长 衰减 预设 导入 导出 json 剪贴板'),
+  (label: 'YesPlay 歌词显示设置', category: '播放页样式', subpage: '', aliases: 'YesPlay 歌词 显示 字号 行间距 字重 对齐 翻译 罗马音 剧场 播放页'),
   (label: 'ColorOS Bridge 兼容字段', category: '歌词', subpage: '歌词推送', aliases: ''),
   (label: '翻译歌词', category: '歌词', subpage: '歌词推送', aliases: '翻译'),
   (label: '罗马音歌词', category: '歌词', subpage: '歌词推送', aliases: '罗马音 拼音'),

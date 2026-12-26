@@ -640,7 +640,7 @@ class DesktopShellState extends State<DesktopShell> {
 
     return Expanded(
       child: studioWideShell(context)
-          ? StudioYesPlayBody(child: content)
+          ? StudioYesPlayBody(child: ClipRect(child: content))
           : wallpaperOn
           ? content
           : Container(
@@ -759,11 +759,24 @@ class _DesktopTopBar extends StatelessWidget {
 
     return SizedBox(
       height: height,
-      child: Material(
-        color: wide ? StudioGlassPalette.of(context).canvasBase : wallpaperOn
-            ? cs.surface.withValues(alpha: 0.35)
-            : cs.surfaceContainerLow,
-        child: Row(
+      child: DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: wide
+            ? BoxDecoration(
+                border: Border(
+                  bottom: BorderSide(
+                    color: studioYesPlayChromeHairline(context),
+                  ),
+                ),
+              )
+            : const BoxDecoration(),
+        child: Material(
+          color: wide
+              ? studioYesPlayRailSurface(context)
+              : wallpaperOn
+              ? cs.surface.withValues(alpha: 0.35)
+              : cs.surfaceContainerLow,
+          child: Row(
           children: [
             // 左侧：品牌标识 + 侧栏折叠开关（同时支持拖动窗口）
             const SizedBox(width: 12),
@@ -845,7 +858,11 @@ class _DesktopTopBar extends StatelessWidget {
             ConstrainedBox(
               constraints: BoxConstraints(
                 minWidth: compact ? 150 : 220,
-                maxWidth: compact ? 220 : 320,
+                maxWidth: compact
+                    ? 220
+                    : wide && width >= 1440
+                    ? 380
+                    : 320,
               ),
               child: _DesktopSearchBox(
                 controller: searchController,
@@ -902,6 +919,7 @@ class _DesktopTopBar extends StatelessWidget {
               const SizedBox(width: 8),
           ],
         ),
+      ),
       ),
     );
   }

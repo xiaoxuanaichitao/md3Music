@@ -91,6 +91,8 @@ import '../../widgets/apple_lyrics/layout/lyric_aux_scope.dart';
 import '../../widgets/apple_lyrics/layout/lyric_preferences.dart';
 import '../../widgets/apple_lyrics/utils/lyric_credit_filter.dart';
 import '../../widgets/md3_lyric_preferences.dart';
+import '../../widgets/yesplay_lyric_preferences.dart';
+import '../../widgets/yesplay_lyric_preferences_panel.dart';
 import 'lyric_animation_settings_page.dart';
 import '../../widgets/seed_color_picker.dart';
 import '../../widgets/settings_preview/shell_layout_preview.dart';
@@ -5041,6 +5043,30 @@ class _SettingsPageState extends State<SettingsPage>
               builder: (_) => const LyricAnimationSettingsPage(),
             ),
           ),
+        ),
+        _buildGroupLabel('YesPlay 歌词显示', colorScheme),
+        // search: YesPlay 歌词 显示 字号 行间距 字重 对齐 翻译 罗马音 剧场 播放页
+        AnimatedBuilder(
+          animation: YesPlayLyricPreferences.instance,
+          builder: (context, _) {
+            final prefs = YesPlayLyricPreferences.instance;
+            final alignLabel =
+                prefs.alignment == YesPlayLyricAlignment.left ? '置左' : '居中';
+            final auxLabel = prefs.showAuxiliary
+                ? (prefs.displayMode == YesPlayLyricDisplayMode.translation
+                    ? '显示翻译'
+                    : '显示罗马音')
+                : '隐藏副行';
+            return ListTile(
+              leading: const Icon(Icons.text_fields_rounded),
+              title: const Text('YesPlay 歌词显示设置'),
+              subtitle: Text(
+                '${prefs.fontSize.round()} px · 行距 ${prefs.lineSpacing.toStringAsFixed(2)}× · $alignLabel · $auxLabel',
+              ),
+              trailing: const Icon(Icons.tune_rounded, size: 20),
+              onTap: () => showYesPlayLyricPreferencesSheet(context),
+            );
+          },
         ),
       ],
     );
