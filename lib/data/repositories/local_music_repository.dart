@@ -498,14 +498,22 @@ class LocalMusicRepository {
           final name = data['displayName'] as String? ?? '';
           final storageKey = (data['storageKey'] as String? ?? '').toLowerCase();
           // MediaStore 与 SAF 可能把同一文件各收一次（主卷/外部卷命名不同），
-          // 除 documentId 外再按规范化真实路径兜一次，避免歌曲与文件夹重复。
+          // 重叠的 SAF 目录树也会为同一文件返回不同的 tree URI；
+          // 除原始 URI 外，同步登记非空 storageKey 与规范化路径避免重复录入。
+          final normalizedUri = uri == null ? '' : _normalizeComparablePath(uri);
           if (uri == null || uri.isEmpty ||
               isAndroidUnsupportedAudioFile(name) ||
               _isExcluded(folder, excluded) ||
               (storageKey.isNotEmpty && seenStorageKeys.contains(storageKey)) ||
-              seenPaths.contains(_normalizeComparablePath(uri)) ||
+              (normalizedUri.isNotEmpty && seenPaths.contains(normalizedUri)) ||
               !seenPaths.add(uri)) {
             continue;
+          }
+          if (storageKey.isNotEmpty) {
+            seenStorageKeys.add(storageKey);
+          }
+          if (normalizedUri.isNotEmpty) {
+            seenPaths.add(normalizedUri);
           }
           // issue #251：SAF 读到的标签可能为空，此时按目录名推断专辑/艺术家，
           // 而不是让整库都落进「未知专辑」。

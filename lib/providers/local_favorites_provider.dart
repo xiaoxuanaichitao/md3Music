@@ -27,18 +27,18 @@ class LocalFavoritesProvider extends ChangeNotifier {
 
   Future<void> toggleFavorite(String songId) async {
     if (_localFavoriteIds.contains(songId)) {
-      _localFavoriteIds.remove(songId);
       await _repository.removeFavorite(songId);
+      _localFavoriteIds.remove(songId);
     } else {
-      _localFavoriteIds.add(songId);
       await _repository.addFavorite(songId);
+      _localFavoriteIds.add(songId);
     }
     notifyListeners();
   }
 
   Future<void> clearAll() async {
-    _localFavoriteIds.clear();
     await _repository.clearLocalFavorites();
+    _localFavoriteIds.clear();
     notifyListeners();
   }
 }

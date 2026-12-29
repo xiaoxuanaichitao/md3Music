@@ -82,6 +82,7 @@ import '../../providers/remote_control_provider.dart';
 import '../../providers/shortcut_config_provider.dart';
 import '../../providers/theme_provider.dart';
 import '../../services/kugou_server.dart';
+import '../../core/services/app_cache_cleaner.dart';
 import '../../services/depth_cover_service.dart';
 import '../../core/services/depth_cover_feature.dart';
 import '../../utils/landscape_immersive.dart';
@@ -8510,29 +8511,38 @@ class _SettingsPageState extends State<SettingsPage>
   }
 
   Future<void> _doClearCache() async {
+    var hadPartialError = false;
     try {
       // 1. 清图片缓存
-      await DefaultCacheManager().emptyCache();
-      // 2. 清 app 临时目录（Android 系统设置里的"清除缓存"也指这个）
+      try {
+        await DefaultCacheManager().emptyCache();
+      } catch (e) {
+        debugPrint('Clear image cache error: $e');
+        hadPartialError = true;
+      }
+      // 2. 清 3D 封面深度缓存（若存在）
+      try {
+        await DepthCoverService.instance.cache.clearCache();
+      } catch (e) {
+        debugPrint('Clear depth cover cache error: $e');
+        hadPartialError = true;
+      }
+      // 3. 安全清理临时目录：Windows/桌面端仅删除应用自有白名单子项，绝不误删共享 %TEMP%
       try {
         final dir = await getTemporaryDirectory();
-        if (dir.existsSync()) {
-          for (final entity in dir.listSync()) {
-            try {
-              if (entity is Directory) {
-                entity.deleteSync(recursive: true);
-              } else {
-                entity.deleteSync();
-              }
-            } catch (_) {}
-          }
+        final result = clearScopedTempDirectory(dir);
+        if (result.hasFailures) {
+          hadPartialError = true;
         }
-      } catch (_) {}
-      // 3. 清 KugouProvider 内存
+      } catch (e) {
+        debugPrint('Clear temp cache error: $e');
+        hadPartialError = true;
+      }
+      // 4. 清 KugouProvider 内存
       if (mounted) {
         context.read<KugouProvider>().clearMemoryCache();
       }
-      // 4. 重置发现页日期标志
+      // 5. 重置发现页日期标志
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove('discover_last_date');
       _settingsRepository.setCacheSize(0);
@@ -8544,7 +8554,10 @@ class _SettingsPageState extends State<SettingsPage>
       return;
     }
     if (mounted) {
-      showToast('已清除缓存', long: true);
+      showToast(
+        hadPartialError ? '部分缓存清理失败，请稍后重试' : '已清除缓存',
+        long: true,
+      );
     }
   }
 

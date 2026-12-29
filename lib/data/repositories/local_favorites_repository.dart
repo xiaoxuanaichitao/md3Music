@@ -6,22 +6,18 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// 完整 Song 对象不从这里读，渲染时由 `LibraryProvider.allSongs` 提供。
 class LocalFavoritesRepository {
   static const String _key = 'local_favorite_songs';
-  static const int _maxCount = 500;
 
   Future<void> addFavorite(String songId) async {
     final prefs = await SharedPreferences.getInstance();
-    final ids = await getFavoriteIds();
+    final ids = List<String>.from(await getFavoriteIds());
     if (ids.contains(songId)) return;
     ids.insert(0, songId);
-    if (ids.length > _maxCount) {
-      ids.removeRange(_maxCount, ids.length);
-    }
     await prefs.setStringList(_key, ids);
   }
 
   Future<void> removeFavorite(String songId) async {
     final prefs = await SharedPreferences.getInstance();
-    final ids = await getFavoriteIds();
+    final ids = List<String>.from(await getFavoriteIds());
     ids.remove(songId);
     await prefs.setStringList(_key, ids);
   }

@@ -25,7 +25,10 @@ google-services.json
 *.idsig
 /天乐-Windows电脑版/
 /天乐-Windows电脑版.zip
+/桃音-Windows电脑版/
+/桃音-Windows电脑版.zip
 /TianLe-*.zip
+/TaoTone-*.zip
 /md3music-*.zip
 
 # Android / Gradle

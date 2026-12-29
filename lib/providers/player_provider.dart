@@ -6403,7 +6403,10 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       }
       if (_playlist.length == 1) {
         await _seekInternally(Duration.zero);
+        if (!_isPlaybackRequestCurrent(playbackRequest)) return;
         if (autoPlay) await _audioService?.playCommand();
+        if (!_isPlaybackRequestCurrent(playbackRequest)) return;
+        _completionReadyRequest = playbackRequest;
         return;
       }
     }
@@ -6508,6 +6511,10 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       if (prevIndex == startIndex) {
         if (_loopMode == AppLoopMode.all) break;
         await _seekInternally(Duration.zero);
+        if (!_isPlaybackRequestCurrent(playbackRequest)) return;
+        if (autoPlay) await _audioService?.playCommand();
+        if (!_isPlaybackRequestCurrent(playbackRequest)) return;
+        _completionReadyRequest = playbackRequest;
         return;
       }
 
@@ -6662,6 +6669,9 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       if (!_playlist.any((s) => s.id == song.id)) {
         newSongs.add(song);
         _playlist.add(song);
+        if (!_originalPlaylist.any((s) => s.id == song.id)) {
+          _originalPlaylist.add(song);
+        }
       }
     }
     if (newSongs.isNotEmpty) {
@@ -6682,10 +6692,12 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
             .map((song) => _createAudioSource(song))
             .toList();
         await _audioService.addAllAudioSources(sources);
-        // 回写真实路径到 _playlist
+        // 回写真实路径到 _playlist 与 _originalPlaylist
         for (final song in resolvedSongs) {
           final idx = _playlist.indexWhere((s) => s.id == song.id);
           if (idx >= 0) _playlist[idx] = song;
+          final origIdx = _originalPlaylist.indexWhere((s) => s.id == song.id);
+          if (origIdx >= 0) _originalPlaylist[origIdx] = song;
         }
         notifyListeners();
       }
@@ -6859,31 +6871,59 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     if (_audioService == null) {
       // 无 audio_service（初始化未完成），仅更新 Dart 端状态
     } else if (_playlist.isEmpty) {
-      // 列表清空：停止播放
+      // 列表清空：停止播放并取消旧在途切歌请求
+      _invalidatePlaybackRequest(
+        source: _PlaybackRequestCancellationSource.userStop,
+      );
       await _audioService!.stop();
       _updateNotification();
     } else if (wasCurrent) {
-      // 删除的是当前播放歌曲：先解析新当前歌曲的 URL，再重建队列播放
-      if (_currentSong != null &&
-          _currentSong!.isOnline &&
-          _currentSong!.url == null) {
+      // 删除的是当前播放歌曲：签发新请求并绑定队列版本与目标曲目，
+      // 防止异步解析返回时覆盖用户中途点播的新歌。
+      final expectedRevision = _queueRevision;
+      final targetSong = _currentSong;
+      final targetSongId = targetSong?.id;
+      final playbackRequest = _issuePlaybackRequest();
+      bool isStillValid() =>
+          !_isDisposed &&
+          _isPlaybackRequestCurrent(playbackRequest) &&
+          _queueRevision == expectedRevision &&
+          _currentIndex >= 0 &&
+          _currentIndex < _playlist.length &&
+          _currentSong?.id == targetSongId;
+
+      if (targetSong != null &&
+          targetSong.isOnline &&
+          targetSong.url == null) {
         try {
           final result = await KugouApiClient().getSongUrlWithFallback(
-            _currentSong!.id,
+            targetSong.id,
             quality: _audioQuality.value,
-            albumId: _currentSong!.albumId,
-            albumAudioId: _currentSong!.albumAudioId,
+            albumId: targetSong.albumId,
+            albumAudioId: targetSong.albumAudioId,
           );
+          if (!isStillValid()) return;
           if (result != null && result.url.isNotEmpty) {
             _actualPlayingQuality = result.quality;
-            final resolvedSong = _currentSong!.copyWith(url: result.url);
+            final resolvedSong = targetSong.copyWith(url: result.url);
             _currentSong = resolvedSong;
             _playlist[_currentIndex] = resolvedSong;
+            final origIdx = _originalPlaylist.indexWhere(
+              (s) => s.id == resolvedSong.id,
+            );
+            if (origIdx >= 0) _originalPlaylist[origIdx] = resolvedSong;
           }
-        } catch (_) {}
+        } catch (_) {
+          if (!isStillValid()) return;
+        }
       }
+      if (!isStillValid()) return;
+
       // 重建前先批量解析本地 content://，避免 just_audio 加载失败
-      final resolvedPlaylist = await _resolveLocalPathsForBatch(_playlist);
+      final resolvedPlaylist = await _resolveLocalPathsForBatch(
+        List<Song>.from(_playlist),
+      );
+      if (!isStillValid()) return;
       for (
         int i = 0;
         i < resolvedPlaylist.length && i < _playlist.length;
@@ -6900,13 +6940,17 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
           sources,
           startIndex: _currentIndex >= 0 ? _currentIndex : 0,
         ),
-        request: _diagnosticPlaybackRequest,
+        request: playbackRequest,
         song: _currentSong,
         entry: 'queue_rebuild',
       );
+      if (!isStillValid()) return;
       if (loaded) {
-        await _audioService!.seek(Duration.zero);
+        await _seekInternally(Duration.zero);
+        if (!isStillValid()) return;
         await _audioService!.playCommand();
+        if (!isStillValid()) return;
+        _completionReadyRequest = playbackRequest;
       }
     }
     // else: 删除非当前歌曲，不动 audio_service，避免打断当前播放
@@ -6942,12 +6986,29 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     final song = _playlist.removeAt(oldIndex);
     _playlist.insert(newIndex, song);
 
-    // 同步 _originalPlaylist：按相同偏移量调整
-    final origOld = _originalPlaylist.indexWhere((s) => s.id == song.id);
-    if (origOld != -1) {
-      _originalPlaylist.removeAt(origOld);
-      final origNew = origOld.clamp(0, _originalPlaylist.length);
-      _originalPlaylist.insert(origNew, song);
+    // 同步 _originalPlaylist：非随机态直接按用户调整后的次序同步；
+    // 随机态则相对新邻居位置移动，避免开关随机后回退旧顺序。
+    if (!_shuffleEnabled) {
+      _originalPlaylist = List<Song>.from(_playlist);
+    } else {
+      final origOld = _originalPlaylist.indexWhere((s) => s.id == song.id);
+      if (origOld != -1) {
+        _originalPlaylist.removeAt(origOld);
+        int origNew = newIndex.clamp(0, _originalPlaylist.length);
+        if (newIndex > 0) {
+          final prevId = _playlist[newIndex - 1].id;
+          final prevOrig = _originalPlaylist.indexWhere((s) => s.id == prevId);
+          if (prevOrig != -1) origNew = prevOrig + 1;
+        } else if (newIndex + 1 < _playlist.length) {
+          final nextId = _playlist[newIndex + 1].id;
+          final nextOrig = _originalPlaylist.indexWhere((s) => s.id == nextId);
+          if (nextOrig != -1) origNew = nextOrig;
+        }
+        _originalPlaylist.insert(
+          origNew.clamp(0, _originalPlaylist.length),
+          song,
+        );
+      }
     }
 
     // 2. 维护当前播放索引
