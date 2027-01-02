@@ -240,8 +240,8 @@ class _ChannelCard extends StatelessWidget {
     final cover = channel.coverUrl != null
         ? CachedNetworkImage(
             imageUrl: channel.coverUrl!,
+            // 只给宽度，解码时按原图比例缩放，避免同时指定宽高被拉伸。
             memCacheWidth: 540,
-            memCacheHeight: 540,
             fit: BoxFit.cover,
             errorWidget: (_, _, _) => ColoredBox(
               color: Colors.transparent,

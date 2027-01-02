@@ -81,6 +81,14 @@ String formatSongFullCopyText(Song song) {
   return buffer.toString();
 }
 
+/// 歌曲署名中的单条歌手记录（id + 展示名）。
+class SongArtistCredit {
+  const SongArtistCredit({required this.id, required this.name});
+
+  final String id;
+  final String name;
+}
+
 class Song {
   final String id;
   final String title;
@@ -132,6 +140,8 @@ class Song {
   final SongRemoteType remoteType;
   /// 所属远程存储配置 id（RemoteStorageConfig.id），用于播放时取鉴权头/按需下载。
   final String? remoteSourceId;
+  /// 歌曲署名歌手列表（可选，部分在线接口返回）。
+  final List<SongArtistCredit> artistCredits;
 
   const Song({
     required this.id,
@@ -161,7 +171,11 @@ class Song {
     this.loudnessPeakDb,
     this.remoteType = SongRemoteType.none,
     this.remoteSourceId,
+    this.artistCredits = const <SongArtistCredit>[],
   });
+
+  /// 是否支持写入云端歌单 / 内容黑名单等官方曲库操作（云盘 hash 非官方曲库 hash）。
+  bool get supportsLibraryWrite => !isCloud;
 
   String get displayDuration {
     final minutes = duration.inMinutes.remainder(60).toString().padLeft(2, '0');

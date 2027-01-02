@@ -66,6 +66,8 @@ import 'audio_quality_dialog.dart';
 import 'accompany_toggle.dart';
 import 'mv_player_page.dart';
 import 'sleep_timer_sheet.dart';
+import 'play_mode_picker_sheet.dart';
+import 'player_blacklist_section.dart';
 import 'speed_picker_sheet.dart';
 import 'song_info_page.dart';
 import '../../providers/favorites_provider.dart';
@@ -4520,6 +4522,7 @@ class _FullPlayerState extends State<FullPlayer>
               icon: _playModeIcon(
                 playerProvider.shuffleEnabled,
                 playerProvider.loopMode,
+                heartbeatEnabled: playerProvider.heartbeatEnabled,
               ),
               color: _isDefaultPlayMode(playerProvider)
                   ? colorScheme.onSurfaceVariant
@@ -4528,6 +4531,11 @@ class _FullPlayerState extends State<FullPlayer>
                 AppHaptics.tick(HapticCategory.transport);
                 playerProvider.cyclePlayMode();
               },
+              onLongPress: () => showPlayModePickerSheet(
+                context: context,
+                currentMode: playerProvider.currentPlayMode,
+                onSelected: playerProvider.selectPlayMode,
+              ),
             ),
           ),
         ),
@@ -4629,8 +4637,13 @@ class _FullPlayerState extends State<FullPlayer>
     );
   }
 
-  /// 合并后的播放模式图标：随机优先，其次看循环模式。
-  IconData _playModeIcon(bool shuffleEnabled, AppLoopMode loopMode) {
+  /// 合并后的播放模式图标：心动优先，其次随机，再看循环模式。
+  IconData _playModeIcon(
+    bool shuffleEnabled,
+    AppLoopMode loopMode, {
+    bool heartbeatEnabled = false,
+  }) {
+    if (heartbeatEnabled) return Icons.favorite;
     if (shuffleEnabled) return Icons.shuffle;
     switch (loopMode) {
       case AppLoopMode.off:
@@ -4645,8 +4658,9 @@ class _FullPlayerState extends State<FullPlayer>
     }
   }
 
-  /// 默认模式（不循环、不随机）时按钮不着色，避免常态就有一处高亮。
+  /// 默认模式（不循环、不随机、非心动）时按钮不着色，避免常态就有一处高亮。
   bool _isDefaultPlayMode(PlayerProvider playerProvider) =>
+      !playerProvider.heartbeatEnabled &&
       !playerProvider.shuffleEnabled &&
       playerProvider.loopMode == AppLoopMode.off;
 
@@ -5293,6 +5307,11 @@ class _FullPlayerState extends State<FullPlayer>
                                 },
                               );
                             },
+                          ),
+                          PlayerBlacklistSection(
+                            song: song,
+                            hostContext: rootContext,
+                            onCloseMenu: () => Navigator.pop(sheetContext),
                           ),
                           // 车机面板没有「播放与输出」入口（~20% 宽的窄容器塞不下），
                           // 投屏只能留这一格；触屏形态一律走顶栏音质格打开的面板。

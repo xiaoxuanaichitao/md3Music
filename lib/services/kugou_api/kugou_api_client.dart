@@ -949,6 +949,42 @@ class KugouApiClient {
     }
   }
 
+  /// 按 `album_audio_id` 拉 `/krm/audio` 的 `authors.base` 权威歌手列表，
+  /// 用于缺失 `artistCredits` 的旧缓存 / 本地匹配等场景精确解析歌手 id。
+  Future<List<SongArtistCredit>> getKrmAudioAuthorCredits(
+    String albumAudioId,
+  ) async {
+    if (albumAudioId.isEmpty) return const <SongArtistCredit>[];
+    final json = await _get(
+      KugouEndpoints.krmAudio,
+      queryParameters: {
+        'album_audio_id': albumAudioId,
+        'fields': 'base,authors.base',
+      },
+    );
+    try {
+      final data = json?['data'];
+      if (data is! List) return const <SongArtistCredit>[];
+      for (final entry in data) {
+        if (entry is! Map) continue;
+        final authors = entry['authors'];
+        if (authors is! List) continue;
+        final credits = <SongArtistCredit>[];
+        for (final author in authors) {
+          if (author is! Map) continue;
+          final base = author['base'];
+          final map = base is Map ? base : author;
+          final id = (map['author_id'] ?? '').toString().trim();
+          final name = (map['author_name'] ?? '').toString().trim();
+          if (id.isEmpty && name.isEmpty) continue;
+          credits.add(SongArtistCredit(id: id, name: name));
+        }
+        if (credits.isNotEmpty) return credits;
+      }
+    } catch (_) {}
+    return const <SongArtistCredit>[];
+  }
+
   Future<List<KugouArtistBrief>?> searchArtists(
     String keywords, {
     int page = 1,

@@ -118,6 +118,7 @@ jobs:
           test/core/services/local_artwork_cache_test.dart
           test/core/services/app_cache_cleaner_test.dart
           test/services/v821_stability_regression_test.dart
+          test/services/v830_upstream_sync_test.dart
           test/widgets/yesplay_lyric_preferences_test.dart
           test/widgets/yesplay_player_refactor_test.dart
 

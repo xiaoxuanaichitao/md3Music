@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import '../../modules/player/full_player_route.dart';
 import '../../modules/player/now_playing_bar.dart' show openDesktopQueueDrawer;
+import '../../modules/player/play_mode_picker_sheet.dart';
 import '../../modules/player/player_volume_state.dart';
 import '../../providers/car_mode_provider.dart';
 import '../../providers/favorites_provider.dart';
@@ -275,6 +276,7 @@ class _BarState extends State<StudioYesPlayPlayerBar> {
         p.isPlaying,
         p.shuffleEnabled,
         p.loopMode,
+        p.heartbeatEnabled,
         PlayerVolumeState.of(p),
       ),
     );
@@ -343,6 +345,7 @@ class _BarState extends State<StudioYesPlayPlayerBar> {
       String tip,
       IconData icon,
       VoidCallback? tap, {
+      VoidCallback? onLongPress,
       bool active = false,
       double size = 22,
       Color? color,
@@ -352,6 +355,8 @@ class _BarState extends State<StudioYesPlayPlayerBar> {
         focusColor: Colors.transparent,
         hoverColor: cs.onSurface.withValues(alpha: dark ? .08 : .05),
         onTap: tap,
+        onLongPress: onLongPress,
+        onSecondaryTap: onLongPress,
         child: Stack(
           alignment: Alignment.center,
           fit: StackFit.expand,
@@ -593,12 +598,23 @@ class _BarState extends State<StudioYesPlayPlayerBar> {
                         island(
                           buttonWidth,
                           button(
-                            '循环模式',
-                            player.loopMode == AppLoopMode.one
+                            player.heartbeatEnabled ? '心动模式' : '循环模式',
+                            player.heartbeatEnabled
+                                ? Icons.favorite_rounded
+                                : player.loopMode == AppLoopMode.one
                                 ? Icons.repeat_one_rounded
                                 : Icons.repeat_rounded,
-                            player.toggleLoopMode,
-                            active: player.loopMode != AppLoopMode.off,
+                            player.heartbeatEnabled
+                                ? () => player.setHeartbeat(false)
+                                : player.toggleLoopMode,
+                            onLongPress: () => showPlayModePickerSheet(
+                              context: context,
+                              currentMode: player.currentPlayMode,
+                              onSelected: player.selectPlayMode,
+                            ),
+                            active:
+                                player.heartbeatEnabled ||
+                                player.loopMode != AppLoopMode.off,
                           ),
                         ),
                         island(

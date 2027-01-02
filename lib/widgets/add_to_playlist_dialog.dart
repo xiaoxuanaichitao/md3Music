@@ -1,7 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:m3e_core/m3e_core.dart';
 
+import '../core/services/playlist_track_add_retry_service.dart';
 import '../core/utils/app_toast.dart';
+import '../data/models/song.dart';
 import '../services/kugou_api/kugou_api_client.dart';
 import '../services/kugou_api/kugou_models.dart';
 import '../utils/playlist_order_utils.dart';
@@ -21,6 +25,10 @@ Future<void> showAddToPlaylistDialog(
   BuildContext context,
   dynamic song,
 ) async {
+  if (song is Song && !song.supportsLibraryWrite) {
+    showToast('云盘歌曲不支持添加到歌单', long: true);
+    return;
+  }
   final api = KugouApiClient();
   if (!api.isLoggedIn) {
     showToast('请先登录', long: true);
@@ -138,7 +146,8 @@ Future<void> showAddToPlaylistDialog(
 Future<List<Map<String, dynamic>>?> loadUserPlaylistsSorted(
   KugouApiClient api,
 ) async {
-  final resp = await api.getUserPlaylist(pagesize: 50);
+  // 拉全全部用户歌单并绕过服务端 apicache，避免自建歌单被 50 条截断或刚建的歌单不可见。
+  final resp = await api.getAllUserPlaylists(noCache: true);
   if (resp == null) return null;
   final data = resp['data'];
   List<dynamic> rawPlaylists = [];
@@ -232,17 +241,18 @@ Future<void> addSongToPlaylist(
     '[AddToPlaylist] listid=$listid name=${playlist['name']} songData=$songData',
   );
 
-  // 后台同步，不阻塞 UI
-  api
-      .addPlaylistTracks(listid, songData)
-      .then((result) {
-        debugPrint('[AddToPlaylist] result=$result');
-        // 同步失败时提示用户（静默失败，不影响已显示的乐观更新）
-        if (result == null) {
-          showToast('同步到服务器失败，将在下次启动时重试', long: true);
-        }
-      })
-      .catchError((_) {
-        // 网络错误等，同样静默处理
-      });
+  // 后台同步，不阻塞 UI：返回 null 时本次每 2min 重试共 3 轮（第 2/4/6 分钟），
+  // 任一次成功即停止后续重试并清出持久化队列；仍失败留给下次启动重试。
+  unawaited(
+    PlaylistTrackAddRetryService.instance.syncNewAdd(
+      listid: listid,
+      globalCollectionId: globalCollectionId,
+      listName: name,
+      songData: songData,
+      songHash: song.id?.toString().toLowerCase() ?? '',
+      onSyncFailed: () {
+        showToast('同步到服务器失败，将在下次启动时重试', long: true);
+      },
+    ),
+  );
 }

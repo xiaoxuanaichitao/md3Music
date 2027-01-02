@@ -83,6 +83,9 @@ import '../services/kugou_api/kugou_models.dart';
 
 enum AppLoopMode { off, one, all }
 
+/// 统一播放模式（含心动模式，用于模式按钮图标与长按直选面板）。
+enum PlayerPlayMode { off, all, one, shuffle, heartbeat }
+
 /// 睡眠定时模式（与倒计时互斥，同一时刻只保留一种）。
 enum SleepTimerMode {
   /// 未启用。
@@ -1068,6 +1071,192 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
   AppLoopMode get loopMode => _loopMode;
   bool get shuffleEnabled => _shuffleEnabled;
   double get volume => _volume;
+
+  /// 心动模式：下一首不看原队列，以当前歌为种子向酷狗私人 FM 推荐续播。
+  bool _heartbeatEnabled = false;
+
+  /// 进入心动模式前的原队列：退出时还原，避免把用户歌单永久替换为推荐列表。
+  List<Song>? _heartbeatRestoredPlaylist;
+  int _heartbeatRestoredIndex = 0;
+
+  /// 心动代次：每次进入/退出自增，丢弃已退出心动后的迟到推荐响应。
+  int _heartbeatGeneration = 0;
+
+  /// 模式切换串行队列：防止连点/长按直选交错改写队列与循环状态。
+  Future<void> _modeSwitchTail = Future<void>.value();
+
+  /// 心动模式开关状态。
+  bool get heartbeatEnabled => _heartbeatEnabled;
+
+  /// 当前对外播放模式：心动 > 随机 > 循环档位。
+  PlayerPlayMode get currentPlayMode {
+    if (_heartbeatEnabled) return PlayerPlayMode.heartbeat;
+    if (_shuffleEnabled) return PlayerPlayMode.shuffle;
+    return switch (_loopMode) {
+      AppLoopMode.off => PlayerPlayMode.off,
+      AppLoopMode.all => PlayerPlayMode.all,
+      AppLoopMode.one => PlayerPlayMode.one,
+    };
+  }
+
+  @visibleForTesting
+  KugouProvider? kugouProviderForTest;
+
+  KugouProvider? _readKugouProvider() {
+    final testOverride = kugouProviderForTest;
+    if (testOverride != null) return testOverride;
+    final ctx = appNavigatorKey.currentContext;
+    if (ctx == null || !ctx.mounted) return null;
+    try {
+      return ctx.read<KugouProvider>();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _enqueueModeSwitch(Future<void> Function() action) {
+    final completer = Completer<void>();
+    _modeSwitchTail = _modeSwitchTail.then((_) async {
+      try {
+        if (!_isDisposed) await action();
+        completer.complete();
+      } catch (e, st) {
+        completer.completeError(e, st);
+      }
+    });
+    return completer.future;
+  }
+
+  Future<void> setHeartbeat(bool enabled) =>
+      _enqueueModeSwitch(() => _setHeartbeatNow(enabled));
+
+  Future<void> _setHeartbeatNow(bool enabled) async {
+    if (enabled == _heartbeatEnabled) return;
+    _heartbeatGeneration++;
+    _resetCrossfadePrepared();
+    if (enabled) {
+      _heartbeatRestoredPlaylist = List.of(_playlist);
+      _heartbeatRestoredIndex = _currentIndex < 0 ? 0 : _currentIndex;
+      _heartbeatEnabled = true;
+      onPlaylistEnd = _heartbeatPlaylistEnd;
+      notifyListeners();
+      await _heartbeatRefill(resetQueue: true);
+      if (_isDisposed || !_heartbeatEnabled) return;
+      if (_currentSong == null && _playlist.isNotEmpty) {
+        await playOnlinePlaylist(List.of(_playlist), 0);
+      }
+    } else {
+      _heartbeatEnabled = false;
+      if (onPlaylistEnd == _heartbeatPlaylistEnd) onPlaylistEnd = null;
+      _restoreHeartbeatQueue();
+      notifyListeners();
+      _updateNotification();
+    }
+  }
+
+  /// 退出心动模式时还原进入前的队列（保证 _playlist[_currentIndex] == _currentSong）。
+  void _restoreHeartbeatQueue() {
+    final restored = _heartbeatRestoredPlaylist;
+    _heartbeatRestoredPlaylist = null;
+    if (restored == null) return;
+    _queueRevision++;
+    _prefetchedUrlQuality.clear();
+    _resetCrossfadePrepared();
+    _playlist = List.from(restored);
+    final current = _currentSong;
+    if (_playlist.isEmpty) {
+      _currentIndex = -1;
+      if (current != null) {
+        _playlist.add(current);
+        _currentIndex = 0;
+      }
+    } else {
+      var idx = current == null
+          ? -1
+          : _playlist.indexWhere((s) => s.id == current.id);
+      if (current != null && idx < 0) {
+        final insertAt = _heartbeatRestoredIndex.clamp(0, _playlist.length);
+        _playlist.insert(insertAt, current);
+        idx = insertAt;
+      }
+      _currentIndex = idx >= 0
+          ? idx
+          : _heartbeatRestoredIndex.clamp(0, _playlist.length - 1);
+    }
+    _originalPlaylist = List.from(_playlist);
+    _savePlaylistIfChanged();
+  }
+
+  Future<void> _heartbeatPlaylistEnd() async {
+    final gen = _heartbeatGeneration;
+    for (var attempt = 0; attempt < 3; attempt++) {
+      if (!_heartbeatEnabled || gen != _heartbeatGeneration || _isDisposed) {
+        return;
+      }
+      await _heartbeatRefill();
+      if (!_heartbeatEnabled || gen != _heartbeatGeneration || _isDisposed) {
+        return;
+      }
+      if (_currentIndex < 0 || _playlist.length - 1 > _currentIndex) break;
+      await Future.delayed(const Duration(milliseconds: 600));
+    }
+    if (_heartbeatEnabled && gen == _heartbeatGeneration && !_isDisposed) {
+      await next();
+    }
+  }
+
+  Future<void> _heartbeatMaybeRefill() async {
+    if (!_heartbeatEnabled) return;
+    if (_currentIndex < 0 || _playlist.length - _currentIndex <= 2) {
+      await _heartbeatRefill();
+    }
+  }
+
+  Future<void> _heartbeatRefill({bool resetQueue = false}) async {
+    if (!_heartbeatEnabled || _isDisposed) return;
+    final gen = _heartbeatGeneration;
+    bool isStale() =>
+        !_heartbeatEnabled || gen != _heartbeatGeneration || _isDisposed;
+    final kugou = _readKugouProvider();
+    if (kugou == null) return;
+    List<KugouSongDetail> candidates;
+    try {
+      if (kugou.personalFmSongs.isNotEmpty) {
+        final extra = await kugou.fetchMorePersonalFm(
+          mode: 'normal',
+          songPoolId: 0,
+        );
+        if (isStale()) return;
+        candidates = extra ?? kugou.personalFmSongs;
+      } else {
+        await kugou.getPersonalFm(mode: 'normal', songPoolId: 0);
+        if (isStale()) return;
+        candidates = kugou.personalFmSongs;
+      }
+    } catch (_) {
+      return;
+    }
+    if (isStale() || candidates.isEmpty) return;
+    final songs = candidates.map((e) => e.toSong()).toList();
+    final currentId = _currentSong?.id;
+    if (currentId != null) songs.removeWhere((s) => s.id == currentId);
+    if (songs.isEmpty || isStale()) return;
+    _queueRevision++;
+    _prefetchedUrlQuality.clear();
+    if (resetQueue) {
+      _playlist = [if (_currentSong != null) _currentSong!, ...songs];
+      _originalPlaylist = List.from(_playlist);
+      _currentIndex = 0;
+      _savePlaylistIfChanged();
+      notifyListeners();
+      return;
+    }
+    _playlist.removeWhere((s) => songs.any((n) => n.id == s.id));
+    _playlist.addAll(songs);
+    _originalPlaylist = List.from(_playlist);
+    _savePlaylistIfChanged();
+    notifyListeners();
+  }
 
   /// 更新播放位置并同步到 [positionNotifier]。
   /// 高频路径（positionStream ~200ms）只通知 positionNotifier，不触发全量 notifyListeners。
@@ -6383,6 +6572,10 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       PlayerProvider.onPlaybackSourceStopped?.call(_currentSong!.id);
     }
 
+    // 心动模式下余量不足时先按推荐补货，再做队列末尾判定
+    await _heartbeatMaybeRefill();
+    if (!_isPlaybackRequestCurrent(playbackRequest)) return;
+
     // 已到末尾且非列表循环,停止播放(不静默跳到下一首)。
     // 单曲循环例外：手动"下一首"必须能切歌（自动重播由 _handlePlaybackCompleted
     // 负责，这里不再拦截）——多首歌时经下方循环绕回队首，仅一首时重播当前曲，
@@ -6650,6 +6843,12 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     await _audioService?.stop();
     _playlist = [];
     _originalPlaylist = [];
+    if (_heartbeatEnabled) {
+      _heartbeatGeneration++;
+      _heartbeatEnabled = false;
+      _heartbeatRestoredPlaylist = null;
+      if (onPlaylistEnd == _heartbeatPlaylistEnd) onPlaylistEnd = null;
+    }
     // 队列清空 = 停止播放：来源歌单标记一并清除（clearState 同步移除持久化键）。
     _setPlayingSource(null);
     _currentIndex = -1;
@@ -7208,15 +7407,24 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   /// 合并后的播放模式循环（播放器底部只有一个模式按钮）：
-  /// 不循环 → 列表循环 → 单曲循环 → 随机播放 → 不循环。
+  /// 不循环 → 列表循环 → 单曲循环 → 随机播放 → 心动模式 → 列表循环。
   ///
   /// 随机播放视作「列表循环 + 打乱顺序」，因此进入随机时同时把 loopMode
-  /// 置为 all，退出随机时恢复原始列表顺序并回到不循环。
-  Future<void> cyclePlayMode() async {
+  /// 置为 all，退出随机时恢复原始列表顺序。随机之后是心动（推荐接管队列），
+  /// 心动再按一次回到列表循环并还原进入前的歌单。
+  Future<void> cyclePlayMode() => _enqueueModeSwitch(_cyclePlayModeNow);
+
+  Future<void> _cyclePlayModeNow() async {
+    if (_heartbeatEnabled) {
+      await _setHeartbeatNow(false);
+      await _applyLoopMode(AppLoopMode.all);
+      return;
+    }
     if (_shuffleEnabled) {
-      // 随机 → 不循环：先恢复原始顺序，再关掉循环
+      // 随机 → 心动：先恢复原始顺序并关掉循环，再接管队列按推荐续播
       await toggleShuffle();
       await _applyLoopMode(AppLoopMode.off);
+      await _setHeartbeatNow(true);
       return;
     }
     switch (_loopMode) {
@@ -7230,6 +7438,37 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
         // 单曲循环 → 随机播放
         await _applyLoopMode(AppLoopMode.all);
         await toggleShuffle();
+        break;
+    }
+  }
+
+  /// 长按模式键直选目标播放模式（与 [cyclePlayMode] 走同一条串行切换队列）。
+  Future<void> selectPlayMode(PlayerPlayMode target) =>
+      _enqueueModeSwitch(() => _selectPlayModeNow(target));
+
+  Future<void> _selectPlayModeNow(PlayerPlayMode target) async {
+    if (target == currentPlayMode) return;
+    switch (target) {
+      case PlayerPlayMode.heartbeat:
+        if (_shuffleEnabled) await toggleShuffle();
+        await _applyLoopMode(AppLoopMode.off);
+        await _setHeartbeatNow(true);
+        break;
+      case PlayerPlayMode.shuffle:
+        if (_heartbeatEnabled) await _setHeartbeatNow(false);
+        await _applyLoopMode(AppLoopMode.all);
+        if (!_shuffleEnabled) await toggleShuffle();
+        break;
+      case PlayerPlayMode.off:
+      case PlayerPlayMode.all:
+      case PlayerPlayMode.one:
+        if (_heartbeatEnabled) await _setHeartbeatNow(false);
+        if (_shuffleEnabled) await toggleShuffle();
+        await _applyLoopMode(switch (target) {
+          PlayerPlayMode.off => AppLoopMode.off,
+          PlayerPlayMode.one => AppLoopMode.one,
+          _ => AppLoopMode.all,
+        });
         break;
     }
   }

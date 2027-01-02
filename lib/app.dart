@@ -40,6 +40,7 @@ import 'core/services/external_media_intent_service.dart';
 import 'core/services/fm_widget_sync.dart';
 import 'core/services/lock_screen_action_service.dart';
 import 'core/services/login_expiry_monitor.dart';
+import 'core/services/playlist_track_add_retry_service.dart';
 import 'core/services/lyricon_provider_service.dart';
 import 'core/services/media_notification_service.dart';
 import 'core/services/music_haptics_service.dart';
@@ -53,6 +54,7 @@ import 'core/theme/app_theme.dart';
 import 'core/theme/motion_constants.dart';
 import 'core/utils/artwork_color_extractor.dart';
 import 'core/utils/app_toast.dart';
+import 'core/utils/windows_smooth_wheel.dart';
 import 'core/widgets/app_background.dart';
 import 'core/widgets/desktop_input_layer.dart';
 import 'core/widgets/desktop_playback_keys.dart';
@@ -468,6 +470,8 @@ class _AppViewState extends State<_AppView> {
       // 当前账号登录态后台检查：首帧后开始计时，10 分钟后首次检查，
       // 确定过期才复用账号过期弹窗（无网络/未知不弹）。
       LoginExpiryMonitor.instance.attach();
+      // 「添加到歌单」跨启动补同步：上次未成功写入的歌单在登录态就绪后自动重试一次。
+      unawaited(PlaylistTrackAddRetryService.instance.restoreOnStartup());
     });
     // 预测性返回 + 封面连贯过渡：两个开关互斥，冷启动一起载入并纠正历史同开的值
     // （裁决见 resolveCoverBackExclusivity，封面连贯过渡优先）。
@@ -1088,18 +1092,22 @@ class _AppViewState extends State<_AppView> {
         // 档位（标准/极致/自定义）与自定义覆盖一起订阅：设置页切换或拖动参数时
         // 即时重建玻璃宿主。自定义档的参数面板在任何档位都能调，数据持久保留，
         // 仅自定义档生效（非自定义档由 glassPillStyleOf 忽略）。
-        return ListenableBuilder(
-          listenable: Listenable.merge([
-            kLiquidGlassEnabled,
-            kGlassTier,
-            kGlassStyleOverrides,
-          ]),
-          builder: (context, child) => GlassLayer(
-            enabled: kLiquidGlassEnabled.value,
-            tier: kGlassTier.value,
-            child: child!,
+        // Windows 便携版鼠标滚轮平滑滚动：在应用外层接管标准列表的滚轮增量，
+        // 非 Windows 平台组件内部原样返回 child，行为不变。
+        return WindowsSmoothWheelScope(
+          child: ListenableBuilder(
+            listenable: Listenable.merge([
+              kLiquidGlassEnabled,
+              kGlassTier,
+              kGlassStyleOverrides,
+            ]),
+            builder: (context, child) => GlassLayer(
+              enabled: kLiquidGlassEnabled.value,
+              tier: kGlassTier.value,
+              child: child!,
+            ),
+            child: content,
           ),
-          child: content,
         );
       },
       navigatorKey: appNavigatorKey,

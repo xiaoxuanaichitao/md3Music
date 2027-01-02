@@ -36,6 +36,8 @@ import 'player_lyrics_loader.dart';
 import 'player_page_role.dart';
 import 'sleep_timer_sheet.dart';
 import 'song_info_page.dart';
+import 'play_mode_picker_sheet.dart';
+import 'player_blacklist_section.dart';
 import 'speed_picker_sheet.dart';
 
 const _wine = Color(0xff3e1824);
@@ -2149,8 +2151,8 @@ class _Controls extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.read<PlayerProvider>();
-    final (shuffle, loop) = context.select(
-      (PlayerProvider p) => (p.shuffleEnabled, p.loopMode),
+    final (shuffle, loop, heartbeat) = context.select(
+      (PlayerProvider p) => (p.shuffleEnabled, p.loopMode, p.heartbeatEnabled),
     );
     final s = song;
     final favorite =
@@ -2177,6 +2179,7 @@ class _Controls extends StatelessWidget {
           String label,
           IconData icon,
           VoidCallback? tap, {
+          VoidCallback? onLongPress,
           bool main = false,
           bool active = false,
           bool heart = false,
@@ -2193,6 +2196,23 @@ class _Controls extends StatelessWidget {
               : active
               ? _white(.28)
               : _white(.12);
+          final buttonWidget = IconButton(
+            tooltip: label,
+            padding: EdgeInsets.zero,
+            hoverColor: main ? _black(.07) : _white(.10),
+            highlightColor: main ? _black(.10) : _white(.08),
+            splashColor: main ? _black(.12) : _white(.16),
+            onPressed: tap,
+            icon: Icon(
+              icon,
+              size: math.min(side * .72, main ? 32 : 24),
+              color: main
+                  ? _ink
+                  : heart
+                  ? Colors.redAccent
+                  : Colors.white,
+            ),
+          );
           return SizedBox(
             width: main ? side * 1.1 : side,
             height: h,
@@ -2207,23 +2227,13 @@ class _Controls extends StatelessWidget {
                       side: BorderSide(color: borderColor, width: 0.75),
                     ),
               clipBehavior: Clip.antiAlias,
-              child: IconButton(
-                tooltip: label,
-                padding: EdgeInsets.zero,
-                hoverColor: main ? _black(.07) : _white(.10),
-                highlightColor: main ? _black(.10) : _white(.08),
-                splashColor: main ? _black(.12) : _white(.16),
-                onPressed: tap,
-                icon: Icon(
-                  icon,
-                  size: math.min(side * .72, main ? 32 : 24),
-                  color: main
-                      ? _ink
-                      : heart
-                      ? Colors.redAccent
-                      : Colors.white,
-                ),
-              ),
+              child: onLongPress == null
+                  ? buttonWidget
+                  : GestureDetector(
+                      onLongPress: onLongPress,
+                      onSecondaryTap: onLongPress,
+                      child: buttonWidget,
+                    ),
             ),
           );
         }
@@ -2276,16 +2286,25 @@ class _Controls extends StatelessWidget {
               ),
             ),
             icon(
-              switch (loop) {
-                AppLoopMode.off => '顺序播放',
-                AppLoopMode.one => '单曲循环',
-                AppLoopMode.all => '列表循环',
-              },
-              loop == AppLoopMode.one
+              heartbeat
+                  ? '心动模式（长按直选）'
+                  : switch (loop) {
+                      AppLoopMode.off => '顺序播放（长按直选）',
+                      AppLoopMode.one => '单曲循环（长按直选）',
+                      AppLoopMode.all => '列表循环（长按直选）',
+                    },
+              heartbeat
+                  ? Icons.favorite_rounded
+                  : loop == AppLoopMode.one
                   ? Icons.repeat_one_rounded
                   : Icons.repeat_rounded,
-              p.toggleLoopMode,
-              active: loop != AppLoopMode.off,
+              heartbeat ? () => p.setHeartbeat(false) : p.toggleLoopMode,
+              onLongPress: () => showPlayModePickerSheet(
+                context: context,
+                currentMode: p.currentPlayMode,
+                onSelected: p.selectPlayMode,
+              ),
+              active: heartbeat || loop != AppLoopMode.off,
             ),
             icon(
               favorite ? '取消收藏' : '收藏',
@@ -2373,6 +2392,15 @@ class _Controls extends StatelessWidget {
                     onSelected: p.setSpeed,
                   ),
                 ),
+                if (canBlacklistSong(song))
+                  item(
+                    Icons.block_rounded,
+                    '拉黑歌曲 / 歌手',
+                    () => showPlayerBlacklistSheet(
+                      context: context,
+                      song: song,
+                    ),
+                  ),
                 if (song.isOnline)
                   item(
                     Icons.equalizer,

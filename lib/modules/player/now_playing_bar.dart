@@ -21,6 +21,7 @@ import '../../providers/theme_provider.dart';
 import '../../widgets/player_playlist_view.dart';
 import '../../widgets/smart_artwork_image.dart';
 import 'full_player_route.dart';
+import 'play_mode_picker_sheet.dart';
 import 'playback_center_sheet.dart';
 import 'player_volume_state.dart';
 
@@ -404,6 +405,7 @@ class _NowPlayingControlsState extends State<_NowPlayingControls> {
   }
 
   IconData _loopIcon(PlayerProvider player) {
+    if (player.heartbeatEnabled) return Icons.favorite_rounded;
     if (player.shuffleEnabled) return Icons.shuffle_rounded;
     switch (player.loopMode) {
       case AppLoopMode.one:
@@ -416,14 +418,15 @@ class _NowPlayingControlsState extends State<_NowPlayingControls> {
   }
 
   String _loopTooltip(PlayerProvider player) {
-    if (player.shuffleEnabled) return '随机播放（点击切换）';
+    if (player.heartbeatEnabled) return '心动模式（点击切换，长按直选）';
+    if (player.shuffleEnabled) return '随机播放（点击切换，长按直选）';
     switch (player.loopMode) {
       case AppLoopMode.one:
-        return '单曲循环（点击切换）';
+        return '单曲循环（点击切换，长按直选）';
       case AppLoopMode.all:
-        return '列表循环（点击切换）';
+        return '列表循环（点击切换，长按直选）';
       case AppLoopMode.off:
-        return '顺序播放（点击切换）';
+        return '顺序播放（点击切换，长按直选）';
     }
   }
 
@@ -432,7 +435,9 @@ class _NowPlayingControlsState extends State<_NowPlayingControls> {
     final player = widget.player;
     final cs = Theme.of(context).colorScheme;
     final modeActive =
-        player.shuffleEnabled || player.loopMode != AppLoopMode.off;
+        player.heartbeatEnabled ||
+        player.shuffleEnabled ||
+        player.loopMode != AppLoopMode.off;
 
     return Column(
       mainAxisAlignment: MainAxisAlignment.center,
@@ -441,20 +446,36 @@ class _NowPlayingControlsState extends State<_NowPlayingControls> {
         Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            IconButton(
-              iconSize: 18,
-              visualDensity: VisualDensity.compact,
-              tooltip: _loopTooltip(player),
-              icon: Icon(
-                _loopIcon(player),
-                color: modeActive ? cs.primary : cs.onSurfaceVariant,
-              ),
-              onPressed: widget.hasSong
-                  ? () {
-                      AppHaptics.click(HapticCategory.transport);
-                      player.cyclePlayMode();
-                    }
+            GestureDetector(
+              onLongPress: widget.hasSong
+                  ? () => showPlayModePickerSheet(
+                      context: context,
+                      currentMode: player.currentPlayMode,
+                      onSelected: player.selectPlayMode,
+                    )
                   : null,
+              onSecondaryTap: widget.hasSong
+                  ? () => showPlayModePickerSheet(
+                      context: context,
+                      currentMode: player.currentPlayMode,
+                      onSelected: player.selectPlayMode,
+                    )
+                  : null,
+              child: IconButton(
+                iconSize: 18,
+                visualDensity: VisualDensity.compact,
+                tooltip: _loopTooltip(player),
+                icon: Icon(
+                  _loopIcon(player),
+                  color: modeActive ? cs.primary : cs.onSurfaceVariant,
+                ),
+                onPressed: widget.hasSong
+                    ? () {
+                        AppHaptics.click(HapticCategory.transport);
+                        player.cyclePlayMode();
+                      }
+                    : null,
+              ),
             ),
             const SizedBox(width: 4),
             IconButton(

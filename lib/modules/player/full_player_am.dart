@@ -69,6 +69,8 @@ import 'accompany_toggle.dart';
 import 'widgets/low_res_blur.dart';
 import 'audio_quality_dialog.dart';
 import 'sleep_timer_sheet.dart';
+import 'play_mode_picker_sheet.dart';
+import 'player_blacklist_section.dart';
 import 'speed_picker_sheet.dart';
 import 'song_info_page.dart';
 import 'am_artist_photo_cover.dart';
@@ -4651,12 +4653,18 @@ class _AmStyleFullPlayerState extends State<AmStyleFullPlayer>
                 // 不再每 200ms 因 position 变化重建
                 Selector<
                   PlayerProvider,
-                  ({bool isPlaying, bool shuffleEnabled, AppLoopMode loopMode})
+                  ({
+                    bool isPlaying,
+                    bool shuffleEnabled,
+                    AppLoopMode loopMode,
+                    bool heartbeatEnabled,
+                  })
                 >(
                   selector: (_, p) => (
                     isPlaying: p.isPlaying,
                     shuffleEnabled: p.shuffleEnabled,
                     loopMode: p.loopMode,
+                    heartbeatEnabled: p.heartbeatEnabled,
                   ),
                   builder: (context, state, _) => _buildMainControls(
                     playerProvider,
@@ -4665,6 +4673,7 @@ class _AmStyleFullPlayerState extends State<AmStyleFullPlayer>
                     isPlaying: state.isPlaying,
                     shuffleEnabled: state.shuffleEnabled,
                     loopMode: state.loopMode,
+                    heartbeatEnabled: state.heartbeatEnabled,
                   ),
                 ),
               ],
@@ -4737,12 +4746,18 @@ class _AmStyleFullPlayerState extends State<AmStyleFullPlayer>
   ) {
     return Selector<
       PlayerProvider,
-      ({bool isPlaying, bool shuffleEnabled, AppLoopMode loopMode})
+      ({
+        bool isPlaying,
+        bool shuffleEnabled,
+        AppLoopMode loopMode,
+        bool heartbeatEnabled,
+      })
     >(
       selector: (_, p) => (
         isPlaying: p.isPlaying,
         shuffleEnabled: p.shuffleEnabled,
         loopMode: p.loopMode,
+        heartbeatEnabled: p.heartbeatEnabled,
       ),
       builder: (context, state, _) => _buildMainControls(
         playerProvider,
@@ -4751,6 +4766,7 @@ class _AmStyleFullPlayerState extends State<AmStyleFullPlayer>
         isPlaying: state.isPlaying,
         shuffleEnabled: state.shuffleEnabled,
         loopMode: state.loopMode,
+        heartbeatEnabled: state.heartbeatEnabled,
       ),
     );
   }
@@ -4836,12 +4852,18 @@ class _AmStyleFullPlayerState extends State<AmStyleFullPlayer>
         // （skip 38 / play 54 / 间距 12，比常驻档的 30/44 明显放大）
         transport: Selector<
           PlayerProvider,
-          ({bool isPlaying, bool shuffleEnabled, AppLoopMode loopMode})
+          ({
+            bool isPlaying,
+            bool shuffleEnabled,
+            AppLoopMode loopMode,
+            bool heartbeatEnabled,
+          })
         >(
           selector: (_, p) => (
             isPlaying: p.isPlaying,
             shuffleEnabled: p.shuffleEnabled,
             loopMode: p.loopMode,
+            heartbeatEnabled: p.heartbeatEnabled,
           ),
           builder: (context, state, _) => _buildMainControls(
             playerProvider,
@@ -4850,6 +4872,7 @@ class _AmStyleFullPlayerState extends State<AmStyleFullPlayer>
             isPlaying: state.isPlaying,
             shuffleEnabled: state.shuffleEnabled,
             loopMode: state.loopMode,
+            heartbeatEnabled: state.heartbeatEnabled,
           ),
         ),
         swipeLock: _lockSliderRowSwipe,
@@ -4931,6 +4954,7 @@ class _AmStyleFullPlayerState extends State<AmStyleFullPlayer>
     required bool isPlaying,
     required bool shuffleEnabled,
     required AppLoopMode loopMode,
+    bool heartbeatEnabled = false,
   }) {
     // Apple Music HIG 风格：大按钮居中，白色图标，圆形白色播放按钮
     final spacing = isExpanded ? 8.0 : 12.0;
@@ -4966,14 +4990,23 @@ class _AmStyleFullPlayerState extends State<AmStyleFullPlayer>
             alignment: Alignment.centerLeft,
             child: _buildEdgeAction(
               debugLabel: 'tv/play-mode',
-              icon: _playModeIcon(shuffleEnabled, loopMode),
-              color: (!shuffleEnabled && loopMode == AppLoopMode.off)
+              icon: _playModeIcon(
+                shuffleEnabled,
+                loopMode,
+                heartbeatEnabled: heartbeatEnabled,
+              ),
+              color: (!heartbeatEnabled && !shuffleEnabled && loopMode == AppLoopMode.off)
                   ? Colors.white.withValues(alpha: 0.45)
                   : Colors.white,
               onTap: () {
                 AppHaptics.tick(HapticCategory.transport);
                 playerProvider.cyclePlayMode();
               },
+              onLongPress: () => showPlayModePickerSheet(
+                context: context,
+                currentMode: playerProvider.currentPlayMode,
+                onSelected: playerProvider.selectPlayMode,
+              ),
             ),
           ),
         ),
@@ -5074,8 +5107,13 @@ class _AmStyleFullPlayerState extends State<AmStyleFullPlayer>
     );
   }
 
-  /// 合并后的播放模式图标：随机优先，其次看循环模式。
-  IconData _playModeIcon(bool shuffleEnabled, AppLoopMode loopMode) {
+  /// 合并后的播放模式图标：心动优先，其次随机，再看循环模式。
+  IconData _playModeIcon(
+    bool shuffleEnabled,
+    AppLoopMode loopMode, {
+    bool heartbeatEnabled = false,
+  }) {
+    if (heartbeatEnabled) return Icons.favorite;
     if (shuffleEnabled) return Icons.shuffle;
     switch (loopMode) {
       case AppLoopMode.off:
@@ -5842,6 +5880,11 @@ class _AmStyleFullPlayerState extends State<AmStyleFullPlayer>
                                 },
                               );
                             },
+                          ),
+                          PlayerBlacklistSection(
+                            song: song,
+                            hostContext: rootContext,
+                            onCloseMenu: () => Navigator.pop(sheetContext),
                           ),
                           // 车机面板没有「播放与输出」入口（窄容器塞不下），
                           // 投屏只能留这一格；触屏形态一律走顶栏音质格打开的面板。
